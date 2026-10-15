@@ -23,22 +23,15 @@ struct AudioCapturePreparationActivationResult: Sendable {
 
 enum AudioCaptureError: LocalizedError {
     case microphonePermissionDenied
-    case noInputChannels
-    case unsupportedBufferFormat
     case noDeferredCapture
     case noDefaultInputDevice
     case noAudioReceived
     case inputDeviceUnavailable(AudioDeviceID)
-    case failedToSelectInput(OSStatus)
 
     var errorDescription: String? {
         switch self {
         case .microphonePermissionDenied:
             return "Microphone permission was not granted."
-        case .noInputChannels:
-            return "The selected input device has no available channels."
-        case .unsupportedBufferFormat:
-            return "The selected input format is not supported by VoicePanel."
         case .noDeferredCapture:
             return "The microphone session is no longer available to resume."
         case .noAudioReceived:
@@ -47,8 +40,6 @@ enum AudioCaptureError: LocalizedError {
             return "No system input device is currently available."
         case .inputDeviceUnavailable(let deviceID):
             return "The selected input device is no longer available (device \(deviceID))."
-        case .failedToSelectInput(let status):
-            return "The selected input device could not be activated (Core Audio error \(status))."
         }
     }
 }
@@ -90,7 +81,7 @@ final class AudioCaptureService: @unchecked Sendable {
         set { callbacksLock.performLocked { callbacks.onChunk = newValue } }
     }
 
-    private var engine: AVAudioEngine?
+    private var inputCapture: AudioInputCapture?
     private var chunkPipeline = RecognitionAudioChunkPipeline()
     private var transmissionPolicy = RecognitionAudioTransmissionPolicy()
     private var pendingRecognitionBuffers:
@@ -209,7 +200,7 @@ final class AudioCaptureService: @unchecked Sendable {
         }
 
         do {
-            try startAudioEngine(selectedDeviceID: selectedDeviceID)
+            try startAudioInput(selectedDeviceID: selectedDeviceID)
             processingLock.performLocked { sessionActive = true }
         } catch {
             processingLock.performLocked {
@@ -239,7 +230,7 @@ final class AudioCaptureService: @unchecked Sendable {
         }
 
         do {
-            try startAudioEngine(selectedDeviceID: selectedDeviceID)
+            try startAudioInput(selectedDeviceID: selectedDeviceID)
             processingLock.performLocked { sessionActive = true }
         } catch {
             processingLock.performLocked {
@@ -253,7 +244,7 @@ final class AudioCaptureService: @unchecked Sendable {
         }
     }
 
-    /// Installs the real VAD/chunking pipeline without restarting AVAudioEngine,
+    /// Installs the real VAD/chunking pipeline without restarting microphone I/O,
     /// then drains every preparation buffer in order before live processing.
     func activatePreparedCapture(
         vadConfiguration: VoiceActivityDetector.Configuration,
@@ -361,7 +352,7 @@ final class AudioCaptureService: @unchecked Sendable {
             sessionActive && captureMode != .inactive && running
         }
         if shouldPause {
-            suspendAudioEnginePreservingPipeline()
+            suspendAudioInputPreservingPipeline()
         }
     }
 
@@ -375,7 +366,7 @@ final class AudioCaptureService: @unchecked Sendable {
         }
         if state.alreadyRunning { return true }
         guard state.canResume else { return false }
-        try startAudioEngine(selectedDeviceID: selectedDeviceID)
+        try startAudioInput(selectedDeviceID: selectedDeviceID)
         return true
     }
 
@@ -392,7 +383,7 @@ final class AudioCaptureService: @unchecked Sendable {
             throw AudioCaptureError.noDeferredCapture
         }
         let mode = processingLock.performLocked { captureMode }
-        suspendAudioEnginePreservingPipeline()
+        suspendAudioInputPreservingPipeline()
         if closeCurrentInputTail, mode == .active {
             flushPendingRecognitionBuffers()
 
@@ -405,7 +396,7 @@ final class AudioCaptureService: @unchecked Sendable {
             }
         }
 
-        return try startAudioEngine(selectedDeviceID: selectedDeviceID)
+        return try startAudioInput(selectedDeviceID: selectedDeviceID)
     }
 
     @discardableResult
@@ -413,7 +404,7 @@ final class AudioCaptureService: @unchecked Sendable {
         flushFinalChunk: Bool = true,
         forceChunkIfDurationAtLeast minimumDuration: TimeInterval? = nil
     ) -> AudioCaptureStopResult {
-        suspendAudioEnginePreservingPipeline()
+        suspendAudioInputPreservingPipeline()
 
         let stopped = processingLock.performLocked {
             let result = chunkPipeline.stop(
@@ -468,27 +459,21 @@ final class AudioCaptureService: @unchecked Sendable {
     }
 
     @discardableResult
-    private func startAudioEngine(selectedDeviceID: AudioDeviceID) throws -> AudioDeviceID {
+    private func startAudioInput(selectedDeviceID: AudioDeviceID) throws -> AudioDeviceID {
         let resolvedDeviceID = try AudioInputDeviceManager.resolveInputDeviceID(selectedDeviceID)
-        let engine = AVAudioEngine()
-        let inputNode = engine.inputNode
-        try selectInputDevice(resolvedDeviceID, on: inputNode)
-
-        let format = try selectedInputFormat(on: inputNode)
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+        let capture = AudioInputCapture { [weak self] buffer in
             guard let self, self.beginAudioCallback() else { return }
             defer { self.endAudioCallback() }
             self.consume(buffer)
         }
 
-        engine.prepare()
         processingLock.performLocked {
             liveness.start(at: ProcessInfo.processInfo.systemUptime)
         }
         callbackCondition.performLocked { acceptsAudioCallbacks = true }
         do {
-            try engine.start()
-            self.engine = engine
+            try capture.start(deviceID: resolvedDeviceID)
+            self.inputCapture = capture
             processingLock.performLocked {
                 running = true
                 activeRequestedDeviceSelection = selectedDeviceID
@@ -501,20 +486,18 @@ final class AudioCaptureService: @unchecked Sendable {
                 running = false
                 liveness.suspend()
             }
-            inputNode.removeTap(onBus: 0)
-            self.engine = nil
+            capture.stop()
+            self.inputCapture = nil
             throw error
         }
     }
 
-    private func suspendAudioEnginePreservingPipeline() {
+    private func suspendAudioInputPreservingPipeline() {
+        // Stop device I/O and drain its processing queue while callbacks are
+        // still accepted, including audio queued just before a key release.
+        inputCapture?.stop()
         callbackCondition.performLocked { acceptsAudioCallbacks = false }
-
-        if let engine {
-            engine.inputNode.removeTap(onBus: 0)
-            engine.stop()
-        }
-        self.engine = nil
+        inputCapture = nil
 
         // Do not set `running` to false before this drain. A callback that
         // already passed beginAudioCallback() owns accepted audio and must be
@@ -836,58 +819,6 @@ final class AudioCaptureService: @unchecked Sendable {
             memcpy(destinationData, sourceData, byteCount)
         }
         return copy
-    }
-
-    private func selectInputDevice(_ deviceID: AudioDeviceID, on inputNode: AVAudioInputNode) throws {
-        guard let audioUnit = inputNode.audioUnit else {
-            throw AudioCaptureError.failedToSelectInput(kAudio_ParamError)
-        }
-        var mutableDeviceID = deviceID
-        let status = AudioUnitSetProperty(
-            audioUnit,
-            kAudioOutputUnitProperty_CurrentDevice,
-            kAudioUnitScope_Global,
-            0,
-            &mutableDeviceID,
-            UInt32(MemoryLayout<AudioDeviceID>.size)
-        )
-        guard status == noErr else {
-            throw AudioCaptureError.failedToSelectInput(status)
-        }
-    }
-
-    private func selectedInputFormat(on inputNode: AVAudioInputNode) throws -> AVAudioFormat {
-        guard let audioUnit = inputNode.audioUnit else {
-            throw AudioCaptureError.unsupportedBufferFormat
-        }
-
-        // outputFormat(forBus:) may still describe the previous output route while
-        // AUHAL is switching devices. The hardware side of AUHAL input element 1 is
-        // updated synchronously by kAudioOutputUnitProperty_CurrentDevice, so use it
-        // as the source of truth for the tap's sample rate and channel count.
-        var hardwareFormat = AudioStreamBasicDescription()
-        var dataSize = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
-        let status = AudioUnitGetProperty(
-            audioUnit,
-            kAudioUnitProperty_StreamFormat,
-            kAudioUnitScope_Input,
-            1,
-            &hardwareFormat,
-            &dataSize
-        )
-        guard status == noErr,
-            hardwareFormat.mSampleRate > 0,
-            hardwareFormat.mChannelsPerFrame > 0,
-            let format = AVAudioFormat(
-                commonFormat: .pcmFormatFloat32,
-                sampleRate: hardwareFormat.mSampleRate,
-                channels: AVAudioChannelCount(hardwareFormat.mChannelsPerFrame),
-                interleaved: false
-            )
-        else {
-            throw AudioCaptureError.unsupportedBufferFormat
-        }
-        return format
     }
 
     private static func decibels(fromLinear value: Float) -> Float {
