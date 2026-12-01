@@ -57,6 +57,9 @@ protocol RecognitionEngine: AnyObject {
     func finishCurrentSegment()
     func finish()
     func cancel()
+    /// The caller must stop admission and join session preparation first.
+    /// Unlike cancel(), this waits for previously admitted work to terminate.
+    func cancelAndDrain() async
 }
 
 extension RecognitionEngine {

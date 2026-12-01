@@ -4,6 +4,9 @@ final class GlobalHotKey {
     private static weak var activeInstance: GlobalHotKey?
 
     private var hotKeyRef: EventHotKeyRef?
+    private var pasteLastRef: EventHotKeyRef?
+    private var onPasteLast: (@MainActor () -> Void)?
+    private var pasteLastPressed = false
     private var eventHandlerRef: EventHandlerRef?
     private var onPressed: (@MainActor () -> Void)?
     private var onReleased: (@MainActor () -> Void)?
@@ -24,11 +27,13 @@ final class GlobalHotKey {
     func register(
         preset: AppSettings.HotKeyPreset,
         onPressed: @escaping @MainActor () -> Void,
-        onReleased: @escaping @MainActor () -> Void
+        onReleased: @escaping @MainActor () -> Void,
+        onPasteLast: (@MainActor () -> Void)? = nil
     ) {
         unregister()
         self.onPressed = onPressed
         self.onReleased = onReleased
+        self.onPasteLast = onPasteLast
 
         let mapping = Self.mapping(for: preset)
         let hotKeyID = EventHotKeyID(signature: OSType(0x5650_4E4C), id: 1)  // "VPNL"
@@ -40,6 +45,13 @@ final class GlobalHotKey {
             0,
             &hotKeyRef
         )
+        if onPasteLast != nil {
+            RegisterEventHotKey(
+                UInt32(kVK_ANSI_V), UInt32(controlKey | optionKey | shiftKey),
+                EventHotKeyID(signature: OSType(0x5650_4E4C), id: 2),
+                GetApplicationEventTarget(), 0, &pasteLastRef
+            )
+        }
     }
 
     func unregister() {
@@ -47,6 +59,9 @@ final class GlobalHotKey {
             UnregisterEventHotKey(hotKeyRef)
         }
         hotKeyRef = nil
+        if let pasteLastRef { UnregisterEventHotKey(pasteLastRef) }
+        pasteLastRef = nil
+        pasteLastPressed = false
         isPressed = false
     }
 
@@ -74,11 +89,23 @@ final class GlobalHotKey {
                 nil,
                 &hotKeyID
             )
-            guard status == noErr, hotKeyID.id == 1 else { return noErr }
+            guard status == noErr, hotKeyID.signature == OSType(0x5650_4E4C),
+                hotKeyID.id == 1 || hotKeyID.id == 2
+            else { return noErr }
+            let id = hotKeyID.id
 
             let kind = GetEventKind(event)
             Task { @MainActor in
                 guard let instance = GlobalHotKey.activeInstance else { return }
+                if id == 2 {
+                    if kind == UInt32(kEventHotKeyPressed) {
+                        instance.pasteLastPressed = true
+                    } else if kind == UInt32(kEventHotKeyReleased), instance.pasteLastPressed {
+                        instance.pasteLastPressed = false
+                        instance.onPasteLast?()
+                    }
+                    return
+                }
                 switch kind {
                 case UInt32(kEventHotKeyPressed):
                     guard !instance.isPressed else { return }

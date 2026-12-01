@@ -270,6 +270,8 @@ final class AppSettings: ObservableObject {
     enum HotKeyCompletionBehavior: String, CaseIterable, Identifiable {
         case copyAndClose
         case copyAndOpenEditor
+        case paste
+        case pasteAndRestore
 
         var id: String { rawValue }
 
@@ -277,6 +279,8 @@ final class AppSettings: ObservableObject {
             switch self {
             case .copyAndClose: return "Copy and close"
             case .copyAndOpenEditor: return "Copy and open editor"
+            case .paste: return "Paste"
+            case .pasteAndRestore: return "Paste & restore clipboard"
             }
         }
     }
@@ -395,6 +399,8 @@ final class AppSettings: ObservableObject {
         static let voicePostRollDuration = "voicePostRollDurationV1"
         static let hallucinationProtectionEnabled = "hallucinationProtectionEnabledV1"
         static let finalTranscriptCleanupEnabled = "finalTranscriptCleanupEnabledV1"
+        static let removeSpeechFillersEnabled = "removeSpeechFillersEnabledV1"
+        static let spokenFormattingEnabled = "spokenFormattingEnabledV1"
         static let gigaAMRussianCorrectionEnabled = "gigaAMRussianCorrectionEnabledV1"
         static let whisperCompatibilityDefaultsMigrated = "whisperCompatibilityDefaultsMigratedV1"
         static let gigaAMPreferredChunkDuration = "gigaAMPreferredChunkDuration"
@@ -418,6 +424,7 @@ final class AppSettings: ObservableObject {
         static let appleSpeechLanguageIdentifier = "appleSpeechLanguageIdentifier"
         static let whisperLanguageCode = "whisperLanguageCode"
         static let hotKeyPreset = "hotKeyPreset"
+        static let pasteLastEnabled = "pasteLastEnabledV1"
         static let hotKeyReleaseTailEnabled = "hotKeyReleaseTailEnabledV1"
         static let hotKeyReleaseTailDuration = "hotKeyReleaseTailDurationV1"
         static let includeAudioCapturedWhilePreparing =
@@ -731,6 +738,21 @@ final class AppSettings: ObservableObject {
         }
     }
 
+    @Published var removeSpeechFillersEnabled: Bool {
+        didSet { defaults.set(removeSpeechFillersEnabled, forKey: Key.removeSpeechFillersEnabled) }
+    }
+
+    @Published var spokenFormattingEnabled: Bool {
+        didSet { defaults.set(spokenFormattingEnabled, forKey: Key.spokenFormattingEnabled) }
+    }
+
+    var conservativeSpeechCleanup: ConservativeSpeechCleanup {
+        ConservativeSpeechCleanup(
+            removesFillers: removeSpeechFillersEnabled,
+            formatsSpokenCommands: spokenFormattingEnabled
+        )
+    }
+
     @Published var finalTranscriptCleanupEnabled: Bool {
         didSet {
             defaults.set(finalTranscriptCleanupEnabled, forKey: Key.finalTranscriptCleanupEnabled)
@@ -807,6 +829,10 @@ final class AppSettings: ObservableObject {
 
     @Published var whisperLanguageCode: String {
         didSet { defaults.set(whisperLanguageCode, forKey: Key.whisperLanguageCode) }
+    }
+
+    @Published var pasteLastEnabled: Bool {
+        didSet { defaults.set(pasteLastEnabled, forKey: Key.pasteLastEnabled) }
     }
 
     @Published var hotKeyPreset: HotKeyPreset {
@@ -1140,6 +1166,8 @@ final class AppSettings: ObservableObject {
             defaults.object(forKey: Key.voicePostRollDuration) as? Double ?? 0.15
         hallucinationProtectionEnabled =
             defaults.object(forKey: Key.hallucinationProtectionEnabled) as? Bool ?? false
+        removeSpeechFillersEnabled = defaults.object(forKey: Key.removeSpeechFillersEnabled) as? Bool ?? false
+        spokenFormattingEnabled = defaults.object(forKey: Key.spokenFormattingEnabled) as? Bool ?? false
         finalTranscriptCleanupEnabled =
             defaults.object(forKey: Key.finalTranscriptCleanupEnabled) as? Bool ?? false
         gigaAMRussianCorrectionEnabled =
@@ -1201,6 +1229,7 @@ final class AppSettings: ObservableObject {
             ?? legacyLanguage?.split(separator: "-").first.map(String.init)
             ?? "auto"
 
+        pasteLastEnabled = defaults.bool(forKey: Key.pasteLastEnabled)
         hotKeyPreset = HotKeyPreset(rawValue: defaults.string(forKey: Key.hotKeyPreset) ?? "") ?? .controlOptionSpace
         hotKeyReleaseTailEnabled =
             defaults.object(forKey: Key.hotKeyReleaseTailEnabled) as? Bool ?? true
@@ -1663,6 +1692,8 @@ final class AppSettings: ObservableObject {
         pauseBalancedChunkingEnabled = source.pauseBalancedChunkingEnabled
         whisperOverlapDuration = source.whisperOverlapDuration
         hallucinationProtectionEnabled = source.hallucinationProtectionEnabled
+        removeSpeechFillersEnabled = source.removeSpeechFillersEnabled
+        spokenFormattingEnabled = source.spokenFormattingEnabled
         finalTranscriptCleanupEnabled = source.finalTranscriptCleanupEnabled
         gigaAMRussianCorrectionEnabled = source.gigaAMRussianCorrectionEnabled
         whisperCustomDecodingEnabled = source.whisperCustomDecodingEnabled

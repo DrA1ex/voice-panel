@@ -86,8 +86,6 @@ final class ChunkDraftRefinementRecognitionEngine: RecognitionEngine, @unchecked
     }
 
     func cancel() {
-        draftEngine.cancel()
-        finalEngine.cancel()
         lock.performLocked {
             active = false
             finishing = false
@@ -96,6 +94,14 @@ final class ChunkDraftRefinementRecognitionEngine: RecognitionEngine, @unchecked
             didFinish = false
             alignment.reset()
         }
+        draftEngine.cancel()
+        finalEngine.cancel()
+    }
+
+    func cancelAndDrain() async {
+        cancel()
+        await draftEngine.cancelAndDrain()
+        await finalEngine.cancelAndDrain()
     }
 
     private func configureChildren() {

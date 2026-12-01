@@ -157,8 +157,6 @@ final class AppleDraftRefinementRecognitionEngine: RecognitionEngine, @unchecked
     }
 
     func cancel() {
-        draft.cancel()
-        finalEngine.cancel()
         lock.performLocked {
             active = false
             finishing = false
@@ -169,6 +167,14 @@ final class AppleDraftRefinementRecognitionEngine: RecognitionEngine, @unchecked
             timedDraftTimeline.reset()
             usesTimedDraft = false
         }
+        draft.cancel()
+        finalEngine.cancel()
+    }
+
+    func cancelAndDrain() async {
+        cancel()
+        await draft.cancelAndDrain()
+        await finalEngine.cancelAndDrain()
     }
 
     private func configureChildren() {

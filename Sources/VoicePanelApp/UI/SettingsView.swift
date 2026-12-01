@@ -2265,6 +2265,15 @@ struct SettingsView: View {
             .foregroundStyle(.secondary)
         }
         importedWhisperFilesSection
+        Section("Speech Cleanup") {
+            Toggle("Remove unambiguous hesitation sounds", isOn: $settings.removeSpeechFillersEnabled)
+            Toggle("Recognize explicit spoken formatting", isOn: $settings.spokenFormattingEnabled)
+            Text(
+                "Both are optional local passes. Say dictation comma, dictation new line, or dictation bullet to format text. Quoted and code-like text is left unchanged."
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
     }
 
     @ViewBuilder
@@ -3451,13 +3460,16 @@ struct SettingsView: View {
                     Text(behavior.title).tag(behavior)
                 }
             }
+            Toggle("Paste last dictation (⌃⌥⇧V)", isOn: $settings.pasteLastEnabled)
+                .onChange(of: settings.pasteLastEnabled) { _, _ in onHotKeyChanged() }
             Picker("Menu recording", selection: $settings.menuCompletionBehavior) {
                 ForEach(AppSettings.MenuCompletionBehavior.allCases) { behavior in
                     Text(behavior.title).tag(behavior)
                 }
             }
             Text(
-                "Hot-key results are copied automatically after all queued chunks finish. Menu recordings can remain in the compact result or open directly in the editor."
+                "Paste requires Accessibility permission and only targets the app active when recording began. "
+                    + "If unavailable, the text is copied. Menu recordings retain their existing review options."
             )
             .font(.caption)
             .foregroundStyle(.secondary)

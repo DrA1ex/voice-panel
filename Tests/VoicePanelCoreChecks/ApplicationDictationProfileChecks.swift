@@ -77,6 +77,23 @@ let applicationDictationProfileChecks: [CheckCase] = [
         try expectEqual(resolutionCount, 2)
         try expectEqual(global.tuning, .recommended)
     },
+    CheckCase(name: "profile and delivery share the original target through completion") {
+        let original = DictationTarget(
+            processID: 10, bundleIdentifier: "org.example.editor", launchDate: Date(timeIntervalSince1970: 1)
+        )
+        let replacement = DictationTarget(
+            processID: 10, bundleIdentifier: "org.example.editor", launchDate: Date(timeIntervalSince1970: 2)
+        )
+        let profiles = ["org.example.editor": ApplicationDictationProfile(hotKeyCompletion: "pasteAndRestore")]
+        var session = ApplicationDictationSession<ApplicationDictationProfile>()
+        session.begin(bundleIdentifier: original.bundleIdentifier, profiles: profiles) { $0 }
+        let completion = session.configuration?.hotKeyCompletion
+        session.end()
+        try expectEqual(completion, "pasteAndRestore")
+        try expectEqual(session.configuration, nil)
+        try expect(!original.permitsPaste(to: replacement, trusted: true), "restarted app is not original target")
+        try expect(original.permitsPaste(to: original, trusted: true), "original target remains eligible")
+    },
     CheckCase(name: "unmapped and missing applications use global settings") {
         let profiles = ["org.example.editor": ApplicationDictationProfile(recognitionProfileKey: "quality")]
         var session = ApplicationDictationSession<ApplicationDictationProfile>()
