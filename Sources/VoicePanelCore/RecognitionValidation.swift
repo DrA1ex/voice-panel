@@ -31,6 +31,36 @@ public struct RecognitionValidationTarget: Codable, Equatable, Sendable {
 /// Snapshot of the deterministic final text stage for a single benchmark run.
 /// Raw model measurements never execute presentation replacements or scripts.
 public struct RecognitionBenchmarkFinalization: Sendable {
+    /// Nonsecret recorded options. Excluded and legacy absent fields do not
+    /// override local settings when restoring a setup.
+    public struct RecordedOptions: Sendable {
+        public let replacementsEnabled: Bool?
+        public let removesFillers: Bool?
+        public let formatsSpokenCommands: Bool?
+
+        public init(target: RecognitionValidationTarget) {
+            func enabled(_ key: String) -> Bool? {
+                switch target.configuration?[key] {
+                case "enabled": return true
+                case "disabled": return false
+                default: return nil
+                }
+            }
+            replacementsEnabled = enabled("pronunciationReplacements")
+            removesFillers = enabled("removeSpeechFillers")
+            formatsSpokenCommands = enabled("spokenFormatting")
+        }
+
+        public func matches(
+            replacementsEnabled: Bool,
+            speechCleanup: ConservativeSpeechCleanup
+        ) -> Bool {
+            (self.replacementsEnabled ?? replacementsEnabled) == replacementsEnabled
+                && (removesFillers ?? speechCleanup.removesFillers) == speechCleanup.removesFillers
+                && (formatsSpokenCommands ?? speechCleanup.formatsSpokenCommands) == speechCleanup.formatsSpokenCommands
+        }
+    }
+
     private let dictionary: PronunciationDictionary?
     private let speechCleanup: ConservativeSpeechCleanup?
     private let replacementScope: String
