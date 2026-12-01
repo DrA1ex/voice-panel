@@ -1,5 +1,5 @@
-# Temporary epic C research validation; remove before merging.
-name: Epic C issue 8 macOS validation
+# Targeted real-ASR research only; the full suite is owned by shared macOS CI.
+name: Epic C Whisper research benchmark
 on:
   pull_request:
     branches: [main]
@@ -7,20 +7,6 @@ on:
 permissions:
   contents: read
 jobs:
-  checks:
-    if: github.head_ref == 'agent-c/issue-8-short-utterance-experiment'
-    runs-on: macos-15
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-      - name: Toolchain and host
-        run: |
-          sw_vers
-          uname -m
-          swift --version
-      - name: Full project validation
-        run: ./scripts/test.sh
-
   benchmark:
     if: github.head_ref == 'agent-c/issue-8-short-utterance-experiment'
     runs-on: macos-15
@@ -32,7 +18,7 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/asr-fixtures" "$RUNNER_TEMP/asr-results"
           # The fixture/scoring tools are pinned to the independently reviewed #18 branch commit.
-          git fetch --depth=1 origin e0582aa875d38f75174a141f19eb206a3be1de6a
+          git fetch --depth=1 origin 965510d19ae4d35ff1bec2d19dc7ca6f6b9515c5
           git show FETCH_HEAD:scripts/generate-asr-fixtures.py > "$RUNNER_TEMP/generate-asr-fixtures.py"
           git show FETCH_HEAD:scripts/score-asr-fixture.py > "$RUNNER_TEMP/score-asr-fixture.py"
           brew install espeak-ng
@@ -47,14 +33,7 @@ jobs:
       - name: Build and execute real Whisper comparison
         run: |
           set -euo pipefail
-          # Replace only the entry point in this disposable CI checkout; all
-          # recognition, decoder and benchmark code is the production source.
-          main=Sources/VoicePanelApp/VoicePanelMain.swift
-          cp "$main" "$RUNNER_TEMP/VoicePanelMain.original.swift"
-          trap 'cp "$RUNNER_TEMP/VoicePanelMain.original.swift" "$main"' EXIT
-          cp scripts/research/HeadlessASRBenchmark.swift "$main"
-          app="$(./scripts/build-app.sh)"
-          /usr/bin/time -l "$app/Contents/MacOS/VoicePanel" "$RUNNER_TEMP/ggml-tiny.bin" "$RUNNER_TEMP/asr-fixtures/manifest.json" "$RUNNER_TEMP/asr-results" 2> >(tee "$RUNNER_TEMP/asr-results/process.log" >&2)
+          bash scripts/research/run-headless-asr-benchmark.sh "$RUNNER_TEMP/ggml-tiny.bin" "$RUNNER_TEMP/asr-fixtures/manifest.json" "$RUNNER_TEMP/asr-results" 2> >(tee "$RUNNER_TEMP/asr-results/process.log" >&2)
           for fixture in en-short ru-short mixed-short en-long ru-long mixed-long silence; do
             python3 "$RUNNER_TEMP/score-asr-fixture.py" "$RUNNER_TEMP/asr-fixtures/manifest.json" "$fixture" "$RUNNER_TEMP/asr-results/$fixture.json" > "$RUNNER_TEMP/asr-results/$fixture-score.json"
           done
