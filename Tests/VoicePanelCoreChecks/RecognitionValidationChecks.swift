@@ -75,6 +75,32 @@ let recognitionValidationChecks: [CheckCase] = [
         )
         try expectEqual(legacy.sourceAudioSHA256, nil)
     },
+    CheckCase(name: "pipeline finalization snapshots explicit aliases but excludes raw model and scripts") {
+        let mappings = "свифт ю ай => SwiftUI\nprivate alias => PrivateValue"
+        let pipeline = RecognitionBenchmarkFinalization(
+            pipelineValidation: true, mappings: mappings, replacementsEnabled: true
+        )
+        let raw = RecognitionBenchmarkFinalization(
+            pipelineValidation: false, mappings: mappings, replacementsEnabled: true
+        )
+        let disabled = RecognitionBenchmarkFinalization(
+            pipelineValidation: true, mappings: mappings, replacementsEnabled: false
+        )
+        let text = "Свифт ю ай"
+        try expectEqual(pipeline.finalize(text), "SwiftUI")
+        try expectEqual(raw.finalize(text), text)
+        try expectEqual(disabled.finalize(text), text)
+        try expectEqual(pipeline.finalize(""), "")
+        let target = pipeline.annotate(sampleValidationTarget)
+        try expectEqual(target.configuration?["pronunciationReplacements"], "enabled")
+        try expectEqual(target.configuration?["outputScripts"], "excluded")
+        try expectEqual(raw.annotate(sampleValidationTarget).configuration?["pronunciationReplacements"], "excluded")
+        try expectEqual(
+            disabled.annotate(sampleValidationTarget).configuration?["pronunciationReplacements"], "disabled"
+        )
+        let exported = String(decoding: try JSONEncoder().encode(target), as: UTF8.self)
+        try expect(!exported.contains("private alias") && !exported.contains("PrivateValue"), "mapping leaked")
+    },
     CheckCase(name: "offline timing without readiness decodes as unknown") {
         let data = Data(#"{"audioAnalysisDuration":0.5,"passes":[]}"#.utf8)
         let timing = try JSONDecoder().decode(RecognitionBenchmarkTiming.self, from: data)
