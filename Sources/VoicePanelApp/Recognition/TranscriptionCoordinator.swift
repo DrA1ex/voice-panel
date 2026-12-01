@@ -2340,7 +2340,8 @@ final class TranscriptionCoordinator {
             state.statusMessage = "Completed with an issue"
             return
         }
-        state.completionPresentation = hasText ? .success : .noSpeech
+        state.completionPresentation =
+            hasText && recordingInitiator == .hotKeyHold ? .none : (hasText ? .success : .noSpeech)
         if hasText, settings.pasteLastEnabled { lastDictation = currentResultText }
 
         switch recordingInitiator {
@@ -2362,7 +2363,6 @@ final class TranscriptionCoordinator {
             }
             // Only publish success once the actual clipboard transaction has
             // completed, including an asynchronously delayed rapid paste.
-            state.completionPresentation = .none
             state.statusMessage = "Delivering transcript…"
             dictationDelivery.submit(
                 currentResultText,

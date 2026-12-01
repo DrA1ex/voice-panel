@@ -64,7 +64,14 @@ final class DictationDeliveryService {
         isDraining = true
         defer { isDraining = false }
 
-        while let request = deliveryQueue.takeReady(at: ProcessInfo.processInfo.systemUptime) {
+        while true {
+            // Use one clock sample for dequeue and remaining time. If the
+            // deadline passes between separate samples, a request could stall.
+            let now = ProcessInfo.processInfo.systemUptime
+            guard let request = deliveryQueue.takeReady(at: now) else {
+                scheduleDrain(after: deliveryQueue.remaining(at: now))
+                return
+            }
             guard request.isCurrent() else { continue }
             let outcome: DictationDeliveryOutcome
             switch request.mode {
@@ -78,8 +85,9 @@ final class DictationDeliveryService {
             }
             request.completion(outcome)
         }
+    }
 
-        let remaining = deliveryQueue.remaining(at: ProcessInfo.processInfo.systemUptime)
+    private func scheduleDrain(after remaining: TimeInterval) {
         guard remaining > 0 else { return }
         drainTask = Task { [weak self] in
             do {
