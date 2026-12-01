@@ -174,7 +174,8 @@ final class AudioCaptureService: @unchecked Sendable {
 
     var adaptiveReleaseTailShouldFinish: Bool {
         processingLock.performLocked {
-            adaptiveReleaseTail.shouldFinish(at: Self.captureClockNow, captureAvailable: running)
+            !adaptiveReleaseTail.isActive
+                || adaptiveReleaseTail.shouldFinish(at: Self.captureClockNow, captureAvailable: running)
         }
     }
 

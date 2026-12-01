@@ -216,6 +216,7 @@ final class TranscriptionCoordinator {
             try? await Task.sleep(for: .seconds(delay))
             guard let self else { return }
             while adaptive, !Task.isCancelled, self.operationID == expectedOperationID,
+                self.recordingControlPhase == .preparing || self.recordingControlPhase == .listening,
                 !self.audioCapture.adaptiveReleaseTailShouldFinish
             {
                 try? await Task.sleep(for: .milliseconds(20))

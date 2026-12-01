@@ -76,6 +76,7 @@ let hotKeyReleaseTailPolicyChecks: [CheckCase] = [
             accuracy: 0.000_001
         )
     },
+
     CheckCase(name: "Adaptive tail waits for fresh quiet audio and finishes at base") {
         var tail = HotKeyReleaseTailPolicy.Adaptive()
         tail.begin(at: 10)
@@ -124,6 +125,7 @@ let hotKeyReleaseTailPolicyChecks: [CheckCase] = [
         tail.begin(at: 10)
         tail.observe(captureRange: 10..<10.2, isQuiet: true)
         tail.cancel()
+        try expect(!tail.isActive, "reset invalidates the release")
         try expect(!tail.shouldFinish(at: 11, captureAvailable: false), "cancelled release cannot stop")
         tail.begin(at: 12)
         try expect(!tail.shouldFinish(at: 12.1, captureAvailable: false), "allow preparation to start")

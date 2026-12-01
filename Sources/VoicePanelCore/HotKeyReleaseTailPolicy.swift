@@ -19,6 +19,8 @@ public enum HotKeyReleaseTailPolicy {
 
         public init() {}
 
+        public var isActive: Bool { releasedAt != nil }
+
         public mutating func begin(at time: TimeInterval) {
             releasedAt = time
             receivedThrough = nil
