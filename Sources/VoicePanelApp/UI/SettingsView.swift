@@ -152,6 +152,7 @@ struct SettingsView: View {
     @State private var speechAuthorizationStatus = SFSpeechRecognizer.authorizationStatus()
     @State private var showsInstalledModels = false
     @State private var asksToDisableHistory = false
+    @State private var asksToEnableOutputScript = false
     @State private var showsContextEditor = false
     @State private var showsVocabularyEditor = false
     @State private var showsSaveRecognitionPreset = false
@@ -290,6 +291,19 @@ struct SettingsView: View {
                     right: comparison.right
                 )
             }
+        }
+        .confirmationDialog(
+            "Trust this output script?",
+            isPresented: $asksToEnableOutputScript
+        ) {
+            Button("Trust and Enable", role: .destructive) {
+                settings.outputScriptEnabled = true
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(
+                "This executable receives your completed transcript, can access your files and network, and is not sandboxed. Enable only code you trust, including future changes to the executable at this path."
+            )
         }
         .confirmationDialog(
             "Disable and delete transcript history?",
@@ -2264,6 +2278,10 @@ struct SettingsView: View {
             )
             .font(.caption)
             .foregroundStyle(.secondary)
+            Toggle("Review vocabulary corrections in the editor", isOn: $settings.recognitionVocabularyLearningEnabled)
+            Text("Save an individually approved mapping from your own edits. No other app or field is read.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
         importedWhisperFilesSection
         Section("Speech Cleanup") {
@@ -2271,6 +2289,34 @@ struct SettingsView: View {
             Toggle("Recognize explicit spoken formatting", isOn: $settings.spokenFormattingEnabled)
             Text(
                 "Both are optional local passes. Say dictation comma, dictation new line, or dictation bullet to format text. Quoted and code-like text is left unchanged."
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+        outputScriptSection
+    }
+
+    private var outputScriptSection: some View {
+        Section("Output Script (Experimental)") {
+            TextField("Absolute executable path", text: $settings.outputScriptPath)
+            TextField("Arguments (one per line)", text: $settings.outputScriptArguments, axis: .vertical)
+                .lineLimit(2...5)
+            Toggle(
+                "Run trusted output script",
+                isOn: Binding(
+                    get: { settings.outputScriptEnabled },
+                    set: { enabled in
+                        if enabled {
+                            asksToEnableOutputScript = true
+                        } else {
+                            settings.outputScriptEnabled = false
+                        }
+                    }
+                )
+            )
+            .disabled(!settings.outputScriptPath.hasPrefix("/"))
+            Text(
+                "Receives completed dictations and imports on stdin, returns text on stdout. May access files or network. Timeout: 5 seconds. Changed output requires review; errors keep the original. Editing the command revokes approval and cancels a running script."
             )
             .font(.caption)
             .foregroundStyle(.secondary)
