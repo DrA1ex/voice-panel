@@ -86,6 +86,19 @@ context and reinforce an earlier recognition mistake.
 
 ## Vocabulary
 
+In Advanced → Vocabulary Replacements, add explicit `sounds like => canonical term`
+mappings, one per line (for example `кью вен => Qwen`). Enable the separate
+replacement switch to apply them locally after boundary cleanup and optional
+Russian correction, regardless of recognition engine. The switch is off by
+default; the existing recognition vocabulary and engine bias are unchanged.
+Matching is case-insensitive, literal and token-boundary aware. Embedded
+identifiers, dotfiles, addresses and numeric substrings are protected; an
+explicitly configured complete token is still eligible. Longer aliases
+at the same position take precedence. Conflicting or malformed mappings are
+ignored and replacement output is never searched again. Use distinctive aliases
+rather than ordinary words. These replacements do not send text to a service.
+
+
 Vocabulary is a list of names, abbreviations, product terms, and uncommon words.
 Use **Edit** to open a large multiline editor, then separate entries with
 commas, semicolons, or new lines.
