@@ -103,6 +103,7 @@ private struct TranscriptPresentationChecks {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.prohibited)
         try checkExclusiveRecognitionAdmission()
+        try checkPrivateLocalImportResult()
         try checkDraftAndFinalLifetime()
         try checkCallbackOrderingAndReset()
         try checkContinuousFinalAcknowledgement()
@@ -113,7 +114,7 @@ private struct TranscriptPresentationChecks {
         try checkNativeWrappedRendering()
         try checkAnimationCatchup()
         try checkLongTranscriptUpdates()
-        print("All 11 native transcript presentation checks passed.")
+        print("All 12 native transcript presentation checks passed.")
     }
 
     @MainActor
@@ -141,6 +142,31 @@ private struct TranscriptPresentationChecks {
         try require(!state.releaseRecognitionAdmission(first), "stale completion released new owner")
         try require(state.releaseRecognitionAdmission(second), "second owner could not release")
         try require(state.canStartRecording, "recording was not restored after release")
+    }
+
+    @MainActor
+    private static func checkPrivateLocalImportResult() throws {
+        let visible = AppState()
+        guard let admission = visible.reserveRecognitionAdmission() else {
+            throw PresentationCheckFailure.failed("could not reserve local import")
+        }
+        var outcomes: [LocalTranscriptionOutcome] = []
+        let session = LocalFileTranscriptionSession(
+            id: UUID(), admissionID: admission, completion: { outcomes.append($0) }
+        )
+        session.state.phase = .finalizing
+        session.state.applyRecognitionUpdate(update(id: UUID(), sequence: 0, text: "private audio text"))
+        try require(session.state.combinedTranscript == "private audio text", "private result was lost")
+        try require(visible.combinedTranscript.isEmpty, "local text appeared in public state")
+        try require(session.beginTermination(.completed("private audio text")), "termination was not started")
+        try require(session.state.combinedTranscript.isEmpty, "private working transcript was retained")
+        try require(outcomes.isEmpty, "completion escaped before drain")
+        try require(!visible.canStartRecording, "termination released the recognition lease")
+        try require(!session.beginTermination(.cancelled), "cancellation started another drain")
+        try require(visible.releaseRecognitionAdmission(admission), "drained lease did not release")
+        session.completeAfterDrain()
+        session.completeAfterDrain()
+        try require(outcomes == [.cancelled], "cancelled private result escaped or completed twice")
     }
 
     @MainActor

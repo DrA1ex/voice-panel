@@ -63,6 +63,15 @@ final class TranscriptionCoordinator {
     private let debugAudioRecordingStore = DebugAudioRecordingStore()
     private var debugAudioRecordingSessionID: UUID?
     private var recognitionEngine: RecognitionEngine?
+    private var localFileRequest: LocalFileTranscriptionSession?
+    // No implicit or synchronous substitute for actual engine termination.
+    // The production adapter is supplied once the reviewed engine drain
+    // contract is integrated; until then local admission is unavailable.
+    private let recognitionEngineDrain: (@MainActor (RecognitionEngine) async -> Void)?
+
+    private var recognitionState: AppState {
+        localFileRequest?.state ?? state
+    }
 
     private var startTask: Task<Void, Never>?
     private var inputReconnectTask: Task<Void, Never>?
@@ -124,7 +133,8 @@ final class TranscriptionCoordinator {
         russianCorrectionModels: RussianCorrectionModelManager,
         russianCorrectionRuntime: RussianTextCorrectionRuntimeManager,
         audioCapture: AudioCaptureService = AudioCaptureService(),
-        monitorsAudioInputDevices: Bool = true
+        monitorsAudioInputDevices: Bool = true,
+        recognitionEngineDrain: (@MainActor (RecognitionEngine) async -> Void)? = nil
     ) {
         self.state = state
         self.settings = settings
@@ -141,6 +151,7 @@ final class TranscriptionCoordinator {
         self.russianCorrectionModels = russianCorrectionModels
         self.russianCorrectionRuntime = russianCorrectionRuntime
         self.audioCapture = audioCapture
+        self.recognitionEngineDrain = recognitionEngineDrain
         if monitorsAudioInputDevices {
             inputDeviceMonitor.onChange = { [weak self] event in
                 Task { @MainActor in self?.audioInputDeviceDidChange(event) }
@@ -505,10 +516,92 @@ final class TranscriptionCoordinator {
         }
     }
 
+    var canStartLocalFileRequest: Bool {
+        recognitionEngineDrain != nil
+            && localFileRequest == nil
+            && state.phase == .idle
+            && state.canStartRecording
+            && !audioCapture.hasActiveSession
+            && recognitionEngine == nil
+    }
+
+    @discardableResult
+    func startLocalFileRequest(
+        id: UUID,
+        url: URL,
+        completion: @escaping LocalTranscriptionService.Completion
+    ) -> Bool {
+        guard canStartLocalFileRequest,
+            LocalTranscriptionInput.fileURL(path: url.path) != nil,
+            let admissionID = state.reserveRecognitionAdmission()
+        else { return false }
+
+        localFileRequest = LocalFileTranscriptionSession(
+            id: id, admissionID: admissionID, completion: completion
+        )
+        // Public state exposes only busy status. All text/progress from the
+        // file import is stored in the private session state.
+        state.phase = .finalizing
+        state.statusMessage = "Local transcription in progress"
+        startFileImport(at: url)
+        return true
+    }
+
+    func cancelLocalFileRequest(id: UUID) {
+        guard localFileRequest?.id == id else { return }
+        finishLocalFileRequest(.cancelled)
+    }
+
+    private func finishLocalFileRequest(_ outcome: LocalTranscriptionOutcome) {
+        guard let request = localFileRequest, let drain = recognitionEngineDrain,
+            request.beginTermination(outcome)
+        else { return }
+
+        // Immediately invalidate callbacks, but keep the admission lease until
+        // both coordinator tasks and the actual engine have terminated.
+        operationID = UUID()
+        let importTask = startTask
+        let postProcessingTask = transcriptPostProcessingTask
+        let engine = recognitionEngine
+        importTask?.cancel()
+        postProcessingTask?.cancel()
+        finalizationTimeoutTask?.cancel()
+        finalizationCompletionTask?.cancel()
+        finalizationTimeoutTask = nil
+        finalizationCompletionTask = nil
+        startTask = nil
+        transcriptPostProcessingTask = nil
+        engine?.cancel()
+        recognitionEngine = nil
+        cancelImportedChunkWaiters()
+        cancelRecognitionUpdateFlush(discardPending: true)
+
+        Task { [weak self] in
+            await importTask?.value
+            await postProcessingTask?.value
+            if let engine { await drain(engine) }
+            guard let self, self.localFileRequest === request else { return }
+            self.localFileRequest = nil
+            self.recordingInitiator = nil
+            self.recordingStartedAt = nil
+            self.importedAudioDuration = nil
+            self.importFallbackDescription = nil
+            self.engineDidFinish = false
+            self.finalizationStartedAt = nil
+            self.state.phase = .idle
+            self.state.statusMessage = "Ready"
+            self.state.releaseRecognitionAdmission(request.admissionID)
+            request.completeAfterDrain()
+        }
+    }
+
     func transcribeAudioFile(at url: URL) {
         guard state.canStartRecording else { return }
-
         persistEditedResultIfNeeded()
+        startFileImport(at: url)
+    }
+
+    private func startFileImport(at url: URL) {
         hotKeyReleaseStopTask?.cancel()
         hotKeyReleaseStopTask = nil
         finalizationTimeoutTask?.cancel()
@@ -534,17 +627,17 @@ final class TranscriptionCoordinator {
             isWhisper: settings.recognitionBackend == .whisper,
             mode: settings.whisperFileTranscriptionMode
         )
-        let displayName = url.lastPathComponent
-        state.resetForNewSession(source: .menu)
-        state.phase = .preparing
-        state.activeEngineName = settings.recognitionBackend.title
-        state.updatePreparation(
+        let displayName = localFileRequest == nil ? url.lastPathComponent : "local audio"
+        recognitionState.resetForNewSession(source: .menu)
+        recognitionState.phase = .preparing
+        recognitionState.activeEngineName = settings.recognitionBackend.title
+        recognitionState.updatePreparation(
             status: "Waiting for the recognizer before importing \(displayName)…",
             waitingForRecognizer: false,
             importingAudioFile: true
         )
-        state.updateAudioImportProgress(AudioImportProgress(stage: .preparing))
-        onShowCompactPanel?()
+        recognitionState.updateAudioImportProgress(AudioImportProgress(stage: .preparing))
+        if localFileRequest == nil { onShowCompactPanel?() }
         diagnostics.info(
             "Audio file transcription preparation started",
             metadata: [
@@ -568,7 +661,8 @@ final class TranscriptionCoordinator {
                     route: importRoute,
                     prepareEngine: { boundaryStrategyOverride in
                         let engine = try await self.prepareImportedRecognitionEngine(
-                            boundaryStrategyOverride: boundaryStrategyOverride
+                            boundaryStrategyOverride: boundaryStrategyOverride,
+                            operationID: currentOperationID
                         )
                         try Task.checkCancellation()
                         guard self.operationID == currentOperationID else {
@@ -602,7 +696,11 @@ final class TranscriptionCoordinator {
                         )
                     },
                     cancelEngine: { engine in
-                        engine.cancel()
+                        if self.localFileRequest != nil, let drain = self.recognitionEngineDrain {
+                            await drain(engine)
+                        } else {
+                            engine.cancel()
+                        }
                         if self.recognitionEngine === engine {
                             self.recognitionEngine = nil
                         }
@@ -613,8 +711,16 @@ final class TranscriptionCoordinator {
                 )
                 guard outcome == .completed else { throw CancellationError() }
             } catch is CancellationError {
+                if self.operationID == currentOperationID, self.localFileRequest != nil {
+                    self.finishLocalFileRequest(.cancelled)
+                }
                 return
             } catch {
+                guard self.operationID == currentOperationID else { return }
+                if self.localFileRequest != nil {
+                    self.finishLocalFileRequest(.failed)
+                    return
+                }
                 self.cancelImportedChunkWaiters()
                 self.recognitionEngine?.cancel()
                 self.recognitionEngine = nil
@@ -625,32 +731,39 @@ final class TranscriptionCoordinator {
                         "error": error.localizedDescription,
                     ]
                 )
-                self.state.fail(error.localizedDescription)
+                self.recognitionState.fail(error.localizedDescription)
             }
         }
     }
 
     private func prepareImportedRecognitionEngine(
-        boundaryStrategyOverride: WhisperBoundaryStrategy?
+        boundaryStrategyOverride: WhisperBoundaryStrategy?,
+        operationID expectedOperationID: UUID
     ) async throws -> RecognitionEngine {
         let engine = try await makeRecognitionEngine(
             includeDraft: false,
             boundaryStrategyOverride: boundaryStrategyOverride
         )
+        try Task.checkCancellation()
+        guard operationID == expectedOperationID else { throw CancellationError() }
         do {
             recognitionEngine = engine
             currentEngineName = engine.displayName
-            state.activeEngineName = engine.displayName
+            recognitionState.activeEngineName = engine.displayName
             configureRecognitionCallbacks(for: engine)
             try await engine.requestAuthorization()
             try Task.checkCancellation()
-            state.hasLiveDraftText = engine.providesLiveDraft
-            state.recognitionUsesAudioChunks = engine.audioInputMode != .continuousBuffers
+            recognitionState.hasLiveDraftText = engine.providesLiveDraft
+            recognitionState.recognitionUsesAudioChunks = engine.audioInputMode != .continuousBuffers
             try await engine.start(localeIdentifier: settings.activeLanguageIdentifier)
             try Task.checkCancellation()
             return engine
         } catch {
-            engine.cancel()
+            if let request = localFileRequest, let drain = recognitionEngineDrain {
+                if !request.isTerminating { await drain(engine) }
+            } else {
+                engine.cancel()
+            }
             if recognitionEngine === engine { recognitionEngine = nil }
             throw error
         }
@@ -661,25 +774,27 @@ final class TranscriptionCoordinator {
         displayName: String,
         operationID expectedOperationID: UUID
     ) async throws -> DecodedAudioFile {
-        state.updatePreparation(
+        recognitionState.updatePreparation(
             status: "Converting \(displayName)…",
             progress: 0,
             waitingForRecognizer: false,
             importingAudioFile: true
         )
-        let decoded = try await AudioFileDecoder.decode(url: url) { [weak self] progress in
+        let maximumSamples =
+            localFileRequest == nil ? nil : LocalTranscriptionProtocol.maximumDecodedSamples
+        let decoded = try await AudioFileDecoder.decode(url: url, maximumSamples: maximumSamples) { [weak self] progress in
             Task { @MainActor in
                 guard let self,
                     self.operationID == expectedOperationID,
-                    self.state.phase == .preparing
+                    self.recognitionState.phase == .preparing
                 else { return }
-                self.state.updatePreparation(
+                self.recognitionState.updatePreparation(
                     status: "Converting \(displayName)… \(Int(progress * 100))%",
                     progress: progress,
                     waitingForRecognizer: false,
                     importingAudioFile: true
                 )
-                self.state.updateAudioImportProgress(
+                self.recognitionState.updateAudioImportProgress(
                     AudioImportProgress(
                         stage: .converting,
                         fallbackDescription: self.importFallbackDescription
@@ -719,8 +834,8 @@ final class TranscriptionCoordinator {
             totalAudioDuration: chunk.duration,
             startedAt: startedAt
         )
-        state.emittedChunkCount += 1
-        state.queueRecognitionChunk(chunk)
+        recognitionState.emittedChunkCount += 1
+        recognitionState.queueRecognitionChunk(chunk)
         let outcome = await appendImportedChunkAndWait(chunk, to: engine)
         try Task.checkCancellation()
         guard operationID == expectedOperationID else { throw CancellationError() }
@@ -728,7 +843,7 @@ final class TranscriptionCoordinator {
         let resolution = WhisperFileImportOutcomeInterpreter.continuousResolution(
             after: outcome,
             recoverFailure: { id in
-                state.recoverRecognitionChunkFailure(id: id)
+                recognitionState.recoverRecognitionChunkFailure(id: id)
             }
         )
 
@@ -775,12 +890,12 @@ final class TranscriptionCoordinator {
         try Task.checkCancellation()
         guard operationID == expectedOperationID else { throw CancellationError() }
 
-        state.updatePreparation(
+        recognitionState.updatePreparation(
             status: "Detecting speech and splitting audio…",
             waitingForRecognizer: false,
             importingAudioFile: true
         )
-        state.updateAudioImportProgress(
+        recognitionState.updateAudioImportProgress(
             AudioImportProgress(
                 stage: .analyzing,
                 fallbackDescription: importFallbackDescription
@@ -845,7 +960,7 @@ final class TranscriptionCoordinator {
                 totalAudioDuration: totalChunkDuration,
                 startedAt: transcriptionStartedAt
             )
-            state.emittedChunkCount += 1
+            recognitionState.emittedChunkCount += 1
 
             let outcome: RecognitionChunkOutcome?
             switch engine.audioInputMode {
@@ -860,12 +975,12 @@ final class TranscriptionCoordinator {
                 guard let buffer = chunk.makePCMBuffer() else {
                     throw AudioFileDecoderError.unsupportedFormat
                 }
-                state.queueRecognitionChunk(chunk)
+                recognitionState.queueRecognitionChunk(chunk)
                 engine.append(buffer)
                 outcome = await appendImportedChunkAndWait(chunk, to: engine)
 
             case .vadChunks:
-                state.queueRecognitionChunk(chunk)
+                recognitionState.queueRecognitionChunk(chunk)
                 outcome = await appendImportedChunkAndWait(chunk, to: engine)
             }
 
@@ -899,13 +1014,13 @@ final class TranscriptionCoordinator {
     }
 
     private func beginImportedAudioTranscription() {
-        state.updatePreparation(
+        recognitionState.updatePreparation(
             status: "Transcribing imported audio…",
             waitingForRecognizer: false,
             importingAudioFile: true
         )
-        state.phase = .finalizing
-        state.finishAudioCapture()
+        recognitionState.phase = .finalizing
+        recognitionState.finishAudioCapture()
         finalizationStartedAt = Date()
         engineDidFinish = false
     }
@@ -917,8 +1032,8 @@ final class TranscriptionCoordinator {
         displayName: String
     ) {
         let completedDuration = chunks.reduce(0) { $0 + $1.duration }
-        state.statusMessage = "Assembling imported transcript…"
-        state.updateAudioImportProgress(
+        recognitionState.statusMessage = "Assembling imported transcript…"
+        recognitionState.updateAudioImportProgress(
             AudioImportProgress(
                 stage: .finalizing,
                 currentChunk: chunks.count,
@@ -946,9 +1061,9 @@ final class TranscriptionCoordinator {
 
     private func beginImportedAudioFallback(_ reason: WhisperFileImportFallbackReason) {
         importFallbackDescription = WhisperFileImportPolicy.fallbackDescription(for: reason)
-        state.phase = .preparing
-        state.lastError = nil
-        state.updateAudioImportProgress(
+        recognitionState.phase = .preparing
+        recognitionState.lastError = nil
+        recognitionState.updateAudioImportProgress(
             AudioImportProgress(
                 stage: .preparing,
                 fallbackDescription: importFallbackDescription
@@ -992,8 +1107,8 @@ final class TranscriptionCoordinator {
             estimatedRemainingDuration: remaining,
             fallbackDescription: importFallbackDescription
         )
-        state.updateAudioImportProgress(progress)
-        state.statusMessage = importedAudioProgressStatus(progress)
+        recognitionState.updateAudioImportProgress(progress)
+        recognitionState.statusMessage = importedAudioProgressStatus(progress)
     }
 
     private func importedAudioProgressStatus(_ progress: AudioImportProgress) -> String {
@@ -1089,7 +1204,7 @@ final class TranscriptionCoordinator {
     }
 
     private func refreshRuntimePreparationStatus() {
-        guard state.phase == .preparing else { return }
+        guard recognitionState.phase == .preparing else { return }
         let display: PreparationDisplay?
         switch settings.recognitionBackend {
         case .appleSpeech:
@@ -1110,11 +1225,11 @@ final class TranscriptionCoordinator {
     }
 
     private func setPreparationStatus(_ status: String, progress: Double? = nil) {
-        state.updatePreparation(
+        recognitionState.updatePreparation(
             status: status,
             progress: progress,
-            waitingForRecognizer: !state.isImportingAudioFile,
-            importingAudioFile: state.isImportingAudioFile
+            waitingForRecognizer: !recognitionState.isImportingAudioFile,
+            importingAudioFile: recognitionState.isImportingAudioFile
         )
     }
 
@@ -1559,16 +1674,20 @@ final class TranscriptionCoordinator {
                 let engine,
                 self.recognitionEngine === engine,
                 self.operationID == operationAtStop,
-                self.state.phase == .finalizing
+                self.recognitionState.phase == .finalizing
             else { return }
             guard RecognitionFinalizationPolicy.action(for: .timeout) == .fail else { return }
+            if self.localFileRequest != nil {
+                self.finishLocalFileRequest(.failed)
+                return
+            }
             engine.cancel()
             self.diagnostics.error(
                 "Recognition finalization timed out",
-                metadata: ["pendingChunks": String(self.state.pendingRecognitionWork.chunkCount)]
+                metadata: ["pendingChunks": String(self.recognitionState.pendingRecognitionWork.chunkCount)]
             )
             self.persistCurrentTranscriptCheckpoint(reason: "recognition timeout", force: true)
-            self.state.fail(
+            self.recognitionState.fail(
                 "Recognition did not finish all queued audio in time. The partial transcript was preserved.")
         }
     }
@@ -1631,6 +1750,10 @@ final class TranscriptionCoordinator {
     }
 
     func cancelCurrentSession(showFeedback: Bool = true) {
+        if let request = localFileRequest {
+            cancelLocalFileRequest(id: request.id)
+            return
+        }
         guard state.exclusiveRecognitionAdmission == nil else { return }
         inputReconnectTask?.cancel()
         inputReconnectTask = nil
@@ -2087,6 +2210,7 @@ final class TranscriptionCoordinator {
     }
 
     func copyResultToPasteboard() {
+        guard localFileRequest == nil else { return }
         guard state.phase == .result || state.phase == .failed else {
             switch state.phase {
             case .stopping, .finalizing:
@@ -2104,16 +2228,19 @@ final class TranscriptionCoordinator {
     }
 
     func copyFromTranscriptWindow() {
+        guard localFileRequest == nil else { return }
         if state.phase == .result || state.phase == .failed { copyAndDismissResult() } else { copyResultToPasteboard() }
     }
 
     func copyAndDismissResult() {
+        guard localFileRequest == nil else { return }
         persistEditedResultIfNeeded()
         copyResultToPasteboard()
         dismissResult()
     }
 
     func copyResultWithFeedback() {
+        guard localFileRequest == nil else { return }
         persistEditedResultIfNeeded()
         let text = currentResultText
         guard !text.isEmpty else { return }
@@ -2122,6 +2249,7 @@ final class TranscriptionCoordinator {
     }
 
     func dismissResult() {
+        guard localFileRequest == nil else { return }
         persistEditedResultIfNeeded()
         if state.phase == .result || state.phase == .failed {
             state.phase = .idle
@@ -2146,20 +2274,20 @@ final class TranscriptionCoordinator {
     }
 
     private var currentResultText: String {
-        if state.phase == .result {
-            return state.editableText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if recognitionState.phase == .result {
+            return recognitionState.editableText.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         let source: String
         if recognitionEngine?.finalTextPolicy == .finalizedSegmentsOnly {
-            source = state.transcriptSession.finalizedText
+            source = recognitionState.transcriptSession.finalizedText
         } else {
-            source = state.transcriptSession.combinedText
+            source = recognitionState.transcriptSession.combinedText
         }
         return source.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private func finalizeCurrentResult() {
-        guard state.phase == .finalizing, finalizedOperationID != operationID else { return }
+        guard recognitionState.phase == .finalizing, finalizedOperationID != operationID else { return }
         finalizationTimeoutTask?.cancel()
         finalizationTimeoutTask = nil
         finalizationCompletionTask?.cancel()
@@ -2169,7 +2297,7 @@ final class TranscriptionCoordinator {
 
         let finalizationOperationID = operationID
         let finalizedSegmentsOnly = recognitionEngine?.finalTextPolicy == .finalizedSegmentsOnly
-        let segments = state.transcriptSession.segments.compactMap {
+        let segments = recognitionState.transcriptSession.segments.compactMap {
             segment -> TranscriptPostProcessingSegment? in
             let text: String?
             if finalizedSegmentsOnly {
@@ -2180,13 +2308,13 @@ final class TranscriptionCoordinator {
             guard let text else { return nil }
             return TranscriptPostProcessingSegment(
                 text: text,
-                boundaryMetadata: state.boundaryMetadata(forTranscriptSegment: segment)
+                boundaryMetadata: recognitionState.boundaryMetadata(forTranscriptSegment: segment)
             )
         }
         let cleanupConfiguration = settings.transcriptPostProcessingConfiguration
         let pronunciationDictionary = settings.pronunciationDictionary
         let shouldRunRussianCorrection = settings.usesGigaAMRussianCorrection
-        state.statusMessage =
+        recognitionState.statusMessage =
             cleanupConfiguration.isEnabled
             ? "Cleaning up transcript…"
             : "Preparing transcript…"
@@ -2204,7 +2332,7 @@ final class TranscriptionCoordinator {
             var correctionFailure: String?
 
             if shouldRunRussianCorrection, !finalText.isEmpty, !Task.isCancelled {
-                self.state.statusMessage =
+                self.recognitionState.statusMessage =
                     self.russianCorrectionModels.isInstalled(.sageFREDT5Int8)
                     ? "Correcting Russian text…"
                     : "Downloading Russian correction model…"
@@ -2233,37 +2361,46 @@ final class TranscriptionCoordinator {
                 } catch is CancellationError {
                     guard !Task.isCancelled,
                         self.operationID == finalizationOperationID,
-                        self.state.phase == .finalizing
+                        self.recognitionState.phase == .finalizing
                     else { return }
                     correctionFailure = "Russian correction preparation was cancelled."
                     self.diagnostics.warning(
                         "Russian transcript correction was cancelled; using the cleaned ASR result"
                     )
                 } catch {
-                    correctionFailure = error.localizedDescription
+                    correctionFailure =
+                        self.localFileRequest == nil ? error.localizedDescription : "Correction failed"
                     self.diagnostics.warning(
                         "Russian transcript correction failed; using the cleaned ASR result",
-                        metadata: ["error": error.localizedDescription]
+                        metadata: ["error": correctionFailure ?? ""]
                     )
                 }
             }
 
             guard !Task.isCancelled,
                 self.operationID == finalizationOperationID,
-                self.state.phase == .finalizing
+                self.recognitionState.phase == .finalizing
             else { return }
 
             finalText = pronunciationDictionary.replacing(in: finalText)
+            if self.localFileRequest != nil {
+                let outcome: LocalTranscriptionOutcome =
+                    self.recognitionState.pendingRecognitionWork.failedChunkCount == 0
+                    ? .completed(finalText.trimmingCharacters(in: .whitespacesAndNewlines))
+                    : .failed
+                self.finishLocalFileRequest(outcome)
+                return
+            }
             self.transcriptPostProcessingTask = nil
-            self.state.finalizeResult(
+            self.recognitionState.finalizeResult(
                 finalizedSegmentsOnly: finalizedSegmentsOnly,
                 processedText: finalText
             )
             var metadata = [
                 "characters": String(self.currentResultText.count),
                 "finalizedOnly": String(finalizedSegmentsOnly),
-                "failedChunks": String(self.state.pendingRecognitionWork.failedChunkCount),
-                "segments": String(self.state.transcriptSession.segments.count),
+                "failedChunks": String(self.recognitionState.pendingRecognitionWork.failedChunkCount),
+                "segments": String(self.recognitionState.transcriptSession.segments.count),
                 "cleanupEnabled": String(cleanupConfiguration.isEnabled),
                 "removedSegments": String(cleanup.removedSegmentCount),
                 "stitchedBoundaries": String(cleanup.stitchedBoundaryCount),
@@ -2376,7 +2513,7 @@ final class TranscriptionCoordinator {
         reason: String,
         force: Bool = false
     ) {
-        guard settings.historyStorageMode == .encrypted else { return }
+        guard localFileRequest == nil, settings.historyStorageMode == .encrypted else { return }
         flushRecognitionUpdates()
         let text = currentResultText
         guard !text.isEmpty else { return }
@@ -2432,7 +2569,7 @@ final class TranscriptionCoordinator {
     }
 
     private func persistEditedResultIfNeeded() {
-        guard let currentHistoryRecordID, state.phase == .result else { return }
+        guard localFileRequest == nil, let currentHistoryRecordID, state.phase == .result else { return }
         history.updateText(id: currentHistoryRecordID, text: state.editableText)
     }
 
@@ -2458,7 +2595,7 @@ final class TranscriptionCoordinator {
         guard !pendingRecognitionUpdates.isEmpty else { return }
         let updates = pendingRecognitionUpdates
         pendingRecognitionUpdates.removeAll(keepingCapacity: true)
-        state.applyRecognitionUpdates(updates)
+        recognitionState.applyRecognitionUpdates(updates)
     }
 
     private func cancelRecognitionUpdateFlush(discardPending: Bool) {
@@ -2481,24 +2618,24 @@ final class TranscriptionCoordinator {
         engine.onFinished = { [weak self, weak engine] in
             DispatchQueue.main.async {
                 guard let self, let engine, self.recognitionEngine === engine,
-                    self.state.phase == .finalizing,
+                    self.recognitionState.phase == .finalizing,
                     RecognitionFinalizationPolicy.action(for: .engineFinished) == .complete
                 else { return }
                 self.flushRecognitionUpdates()
                 self.engineDidFinish = true
                 self.diagnostics.info("Recognition engine finished")
-                self.state.finishRecognitionEngine()
+                self.recognitionState.finishRecognitionEngine()
                 self.completeRecognitionIfReady()
             }
         }
         engine.onMetrics = { [weak self, weak engine] metrics in
             DispatchQueue.main.async {
                 guard let self, let engine, self.recognitionEngine === engine else { return }
-                self.state.applyRecognitionMetrics(metrics)
-                if self.state.phase == .listening, metrics.queueDepth > 0 {
-                    self.state.statusMessage = "Listening · \(metrics.engineName) · queue \(metrics.queueDepth)"
-                } else if self.state.phase == .finalizing, self.importedAudioDuration == nil {
-                    self.state.statusMessage =
+                self.recognitionState.applyRecognitionMetrics(metrics)
+                if self.recognitionState.phase == .listening, metrics.queueDepth > 0 {
+                    self.recognitionState.statusMessage = "Listening · \(metrics.engineName) · queue \(metrics.queueDepth)"
+                } else if self.recognitionState.phase == .finalizing, self.importedAudioDuration == nil {
+                    self.recognitionState.statusMessage =
                         metrics.queueDepth > 0
                         ? "Processing remaining \(metrics.engineName) chunks… queue \(metrics.queueDepth)"
                         : "Completing transcript…"
@@ -2514,19 +2651,22 @@ final class TranscriptionCoordinator {
                 case .completed(let id):
                     chunkID = id
                     self.diagnostics.info("Recognition chunk completed", metadata: ["chunk": id.uuidString])
-                    self.state.resolveRecognitionChunk(id: id, failed: false)
+                    self.recognitionState.resolveRecognitionChunk(id: id, failed: false)
                 case .failed(let id, let message):
                     chunkID = id
                     self.diagnostics.error(
                         "Recognition chunk failed",
-                        metadata: ["chunk": id.uuidString, "error": message]
+                        metadata: [
+                            "chunk": id.uuidString,
+                            "error": self.localFileRequest == nil ? message : "Recognition failed",
+                        ]
                     )
-                    self.state.resolveRecognitionChunk(id: id, failed: true)
-                    self.state.lastError = message
-                    self.state.statusMessage = "A chunk failed; continuing with the remaining audio…"
+                    self.recognitionState.resolveRecognitionChunk(id: id, failed: true)
+                    self.recognitionState.lastError = self.localFileRequest == nil ? message : "Recognition failed"
+                    self.recognitionState.statusMessage = "A chunk failed; continuing with the remaining audio…"
                 case .cancelled(let id):
                     chunkID = id
-                    self.state.resolveRecognitionChunk(id: id, failed: true)
+                    self.recognitionState.resolveRecognitionChunk(id: id, failed: true)
                 }
                 self.resolveImportedChunkWaiter(outcome, id: chunkID)
                 self.persistCurrentTranscriptCheckpoint(reason: "recognition chunk completed")
@@ -2536,6 +2676,10 @@ final class TranscriptionCoordinator {
         engine.onError = { [weak self, weak engine] error in
             DispatchQueue.main.async {
                 guard let self, let engine, self.recognitionEngine === engine else { return }
+                if self.localFileRequest != nil {
+                    self.finishLocalFileRequest(.failed)
+                    return
+                }
                 self.flushRecognitionUpdates()
                 self.diagnostics.error(
                     "Recognition engine error",
@@ -2547,23 +2691,23 @@ final class TranscriptionCoordinator {
                     self.startTask?.cancel()
                     engine.cancel()
                     self.recognitionEngine = nil
-                    self.state.fail(error.localizedDescription)
-                } else if self.state.phase == .finalizing {
-                    self.state.lastError = error.localizedDescription
-                    self.state.statusMessage = "A chunk failed; finishing the remaining recognition queue…"
+                    self.recognitionState.fail(error.localizedDescription)
+                } else if self.recognitionState.phase == .finalizing {
+                    self.recognitionState.lastError = error.localizedDescription
+                    self.recognitionState.statusMessage = "A chunk failed; finishing the remaining recognition queue…"
                 } else {
                     _ = self.audioCapture.stop(flushFinalChunk: false)
                     engine.cancel()
-                    self.state.fail(error.localizedDescription)
+                    self.recognitionState.fail(error.localizedDescription)
                 }
             }
         }
     }
 
     private func completeRecognitionIfReady() {
-        guard state.phase == .finalizing,
+        guard recognitionState.phase == .finalizing,
             engineDidFinish,
-            state.pendingRecognitionWork.chunkCount == 0
+            recognitionState.pendingRecognitionWork.chunkCount == 0
         else { return }
 
         let elapsed = Date().timeIntervalSince(finalizationStartedAt ?? Date())
@@ -2585,9 +2729,9 @@ final class TranscriptionCoordinator {
             guard let self,
                 !Task.isCancelled,
                 self.operationID == completionOperation,
-                self.state.phase == .finalizing,
+                self.recognitionState.phase == .finalizing,
                 self.engineDidFinish,
-                self.state.pendingRecognitionWork.chunkCount == 0
+                self.recognitionState.pendingRecognitionWork.chunkCount == 0
             else { return }
             self.finalizationCompletionTask = nil
             self.finalizeCurrentResult()

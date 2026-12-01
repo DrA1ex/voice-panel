@@ -485,6 +485,49 @@ final class AppState: ObservableObject {
     }
 }
 
+
+/// A noninteractive import has its own unpublished transcript state, never the
+/// AppState observed by windows. The coordinator remains the sole engine owner.
+@MainActor
+final class LocalFileTranscriptionSession {
+    let id: UUID
+    let admissionID: UUID
+    let state = AppState()
+    private var completion: (@MainActor (LocalTranscriptionOutcome) -> Void)?
+    private var outcome: LocalTranscriptionOutcome?
+
+    var isTerminating: Bool { outcome != nil }
+
+    init(
+        id: UUID,
+        admissionID: UUID,
+        completion: @escaping @MainActor (LocalTranscriptionOutcome) -> Void
+    ) {
+        self.id = id
+        self.admissionID = admissionID
+        self.completion = completion
+    }
+
+    /// The first terminal event starts cleanup. Cancellation during cleanup
+    /// overrides a pending result, but never starts another drain.
+    func beginTermination(_ result: LocalTranscriptionOutcome) -> Bool {
+        guard outcome == nil else {
+            if result == .cancelled { outcome = .cancelled }
+            return false
+        }
+        outcome = result
+        state.discardTranscriptContent()
+        return true
+    }
+
+    func completeAfterDrain() {
+        guard let outcome, let completion else { return }
+        self.completion = nil
+        self.outcome = nil
+        completion(outcome)
+    }
+}
+
 #if DEBUG
     extension AppState {
         func configurePreview(
