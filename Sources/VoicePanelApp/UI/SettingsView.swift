@@ -393,8 +393,10 @@ struct SettingsView: View {
 
             Toggle("macOS voice processing (experimental)", isOn: $settings.voiceProcessingEnabled)
                 .accessibilityIdentifier("general.voice-processing")
-                .disabled(stateActivity.phase.isRecordingRelated || stateActivity.phase == .monitoring
-                    || modelBenchmark.isRunning)
+                .disabled(
+                    stateActivity.phase.isRecordingRelated || stateActivity.phase == .monitoring
+                        || modelBenchmark.isRunning
+                )
             Text(
                 "Uses system voice processing and allows Voice Isolation where supported. VoicePanel uses raw input if the processed microphone cannot start. May change Bluetooth routing or playback volume."
             )

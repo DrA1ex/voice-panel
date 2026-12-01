@@ -95,6 +95,7 @@ final class AudioCaptureService: @unchecked Sendable {
     }
 
     private var engine: AVAudioEngine?
+    private var processedStartupGate: AudioInputStartupGate<(AVAudioPCMBuffer, AVAudioTime)>?
     private var chunkPipeline = RecognitionAudioChunkPipeline()
     private var transmissionPolicy = RecognitionAudioTransmissionPolicy()
     private var pendingRecognitionBuffers:
@@ -401,7 +402,7 @@ final class AudioCaptureService: @unchecked Sendable {
         guard hasActiveSession else {
             throw AudioCaptureError.noDeferredCapture
         }
-        let mode = processingLock.performLocked {
+        let previous = processingLock.performLocked {
             // A processed graph can report a successful start but stop
             // delivering PCM. Fall back for this session rather than retrying
             // the same stalled graph on every liveness recovery.
@@ -409,11 +410,12 @@ final class AudioCaptureService: @unchecked Sendable {
                 liveness.status(at: ProcessInfo.processInfo.systemUptime) == .stalled
             {
                 sessionPrefersVoiceProcessing = false
+                DiagnosticLogger.shared.warning("Processed input stalled; using raw input for this session")
             }
-            return captureMode
+            return (mode: captureMode, wasProcessed: usingVoiceProcessing)
         }
         suspendAudioEnginePreservingPipeline()
-        if closeCurrentInputTail, mode == .active {
+        if closeCurrentInputTail || previous.wasProcessed, previous.mode == .active {
             flushPendingRecognitionBuffers()
 
             let boundaryChunks = processingLock.performLocked {
@@ -559,28 +561,29 @@ final class AudioCaptureService: @unchecked Sendable {
         // buffers until the native bridge verifies the actual input device.
         // Failed startup never feeds the recognizer or debug recording.
         let gate = AudioInputStartupGate<(AVAudioPCMBuffer, AVAudioTime)>()
-        let accept: ((AVAudioPCMBuffer, AVAudioTime)) -> Void = { [weak self] item in
+        let accept: @Sendable ((AVAudioPCMBuffer, AVAudioTime)) -> Void = { [weak self] item in
             guard let self, self.beginAudioCallback() else { return }
             defer { self.endAudioCallback() }
             self.consume(item.0, at: item.1)
         }
         do {
-            if let error = VPConfigureVoiceProcessing(engine, resolvedDeviceID, { [weak self] buffer, time in
+            let setupError = VPConfigureVoiceProcessing(engine, resolvedDeviceID) { [weak self] buffer, time in
                 guard let self else { return }
                 gate.deliver(
                     (buffer, time),
                     copy: { item in self.copyBuffer(item.0).map { ($0, item.1) } },
                     accept: accept
                 )
-            }) {
-                throw AudioCaptureError.voiceProcessingFailed(error)
+            }
+            if let setupError {
+                throw AudioCaptureError.voiceProcessingFailed(setupError as String)
             }
 
             processingLock.performLocked {
                 liveness.start(at: ProcessInfo.processInfo.systemUptime)
             }
             if let error = VPStartVoiceProcessing(engine, resolvedDeviceID) {
-                throw AudioCaptureError.voiceProcessingFailed(error)
+                throw AudioCaptureError.voiceProcessingFailed(error as String)
             }
 
             callbackCondition.performLocked { acceptsAudioCallbacks = true }
@@ -588,6 +591,7 @@ final class AudioCaptureService: @unchecked Sendable {
                 throw AudioCaptureError.voiceProcessingFailed("Startup audio could not be buffered safely.")
             }
             self.engine = engine
+            processedStartupGate = gate
             processingLock.performLocked {
                 running = true
                 usingVoiceProcessing = true
@@ -611,6 +615,8 @@ final class AudioCaptureService: @unchecked Sendable {
 
     private func suspendAudioEnginePreservingPipeline() {
         callbackCondition.performLocked { acceptsAudioCallbacks = false }
+        processedStartupGate?.discard()
+        processedStartupGate = nil
 
         if let engine {
             if processingLock.performLocked({ usingVoiceProcessing }) {

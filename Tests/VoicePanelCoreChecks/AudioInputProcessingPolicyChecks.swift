@@ -10,8 +10,14 @@ let audioInputProcessingPolicyChecks: [CheckCase] = [
         var attempts: [String] = []
         let result = try AudioInputProcessingPolicy.start(
             preferProcessed: false,
-            processed: { attempts.append("processed"); return "processed" },
-            raw: { attempts.append("raw"); return "raw" },
+            processed: {
+                attempts.append("processed")
+                return "processed"
+            },
+            raw: {
+                attempts.append("raw")
+                return "raw"
+            },
             onFallback: { _ in attempts.append("fallback") }
         )
         try expectEqual(result, "raw")
@@ -22,12 +28,36 @@ let audioInputProcessingPolicyChecks: [CheckCase] = [
         var attempts: [String] = []
         let result = try AudioInputProcessingPolicy.start(
             preferProcessed: true,
-            processed: { attempts.append("processed"); return "processed" },
-            raw: { attempts.append("raw"); return "raw" },
+            processed: {
+                attempts.append("processed")
+                return "processed"
+            },
+            raw: {
+                attempts.append("raw")
+                return "raw"
+            },
             onFallback: { _ in attempts.append("fallback") }
         )
         try expectEqual(result, "processed")
         try expectEqual(attempts, ["processed"])
+    },
+
+    CheckCase(name: "Processed input refusal returns the raw input when it succeeds") {
+        var attempts: [String] = []
+        let result: String = try AudioInputProcessingPolicy.start(
+            preferProcessed: true,
+            processed: {
+                attempts.append("processed")
+                throw InputStartFailure.processed
+            },
+            raw: {
+                attempts.append("raw")
+                return "raw"
+            },
+            onFallback: { _ in attempts.append("fallback") }
+        )
+        try expectEqual(result, "raw")
+        try expectEqual(attempts, ["processed", "fallback", "raw"])
     },
 
     CheckCase(name: "Processed input refusal falls back exactly once and raw failure propagates") {
@@ -35,8 +65,14 @@ let audioInputProcessingPolicyChecks: [CheckCase] = [
         do {
             let _: Int = try AudioInputProcessingPolicy.start(
                 preferProcessed: true,
-                processed: { attempts.append("processed"); throw InputStartFailure.processed },
-                raw: { attempts.append("raw"); throw InputStartFailure.raw },
+                processed: {
+                    attempts.append("processed")
+                    throw InputStartFailure.processed
+                },
+                raw: {
+                    attempts.append("raw")
+                    throw InputStartFailure.raw
+                },
                 onFallback: { _ in attempts.append("fallback") }
             )
             throw CheckFailure(description: "raw failure was swallowed")
