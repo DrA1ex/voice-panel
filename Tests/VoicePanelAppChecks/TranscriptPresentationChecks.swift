@@ -129,6 +129,7 @@ private struct TranscriptPresentationChecks {
             throw PresentationCheckFailure.failed("No proposal for explicit edit")
         }
         try require(proposal.canonical == "SwiftUI", "Unexpected proposed mapping")
+        try require(state.pendingVocabularyProposal == proposal, "Pending review was not exposed")
         state.editableText = "Try SwiftUI tomorrow"
         try require(state.approveVocabularyReview(proposal, enabled: true) == nil, "Stale edit was approved")
         state.editableText = "Try SwiftUI today"
@@ -141,6 +142,7 @@ private struct TranscriptPresentationChecks {
         _ = state.requestVocabularyReview(enabled: true)
         state.phase = .idle
         try require(!state.canReviewVocabularyCorrection, "Dismissal retained baseline")
+        try require(state.pendingVocabularyProposal == nil, "Dismissal retained pending proposal")
         state.finalizeResult(processedText: "Try swiftui today")
         state.beginVocabularyLearning(sessionID: UUID(), enabled: true)
         state.editableText = "Try SwiftUI today"

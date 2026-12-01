@@ -13,7 +13,6 @@ struct FullTranscriptView: View {
     let onClose: () -> Void
 
     @State private var isAudioDropTargeted = false
-    @State private var vocabularyProposal: VocabularyLearningProposal?
     @State private var showsVocabularyReview = false
     @StateObject private var transcriptScroll = TranscriptScrollCoordinator()
 
@@ -65,14 +64,14 @@ struct FullTranscriptView: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("transcript-window.root")
         .alert("Review Vocabulary Correction", isPresented: $showsVocabularyReview) {
-            if let proposal = vocabularyProposal {
+            if let proposal = state.pendingVocabularyProposal {
                 Button("Save Mapping") { saveVocabularyCorrection(proposal) }
                 Button("Cancel", role: .cancel) { dismissVocabularyReview() }
             } else {
                 Button("OK", role: .cancel) {}
             }
         } message: {
-            if let proposal = vocabularyProposal {
+            if let proposal = state.pendingVocabularyProposal {
                 Text("Save “\(proposal.alias)” → “\(proposal.canonical)” in unencrypted local vocabulary preferences?")
             } else {
                 Text("No single technical correction was found. You can edit the dictionary in Settings.")
@@ -224,8 +223,7 @@ struct FullTranscriptView: View {
                 settings.recognitionVocabularyLearningEnabled
             {
                 Button("Review Correction") {
-                    vocabularyProposal = state.requestVocabularyReview(
-                        enabled: settings.recognitionVocabularyLearningEnabled)
+                    _ = state.requestVocabularyReview(enabled: settings.recognitionVocabularyLearningEnabled)
                     showsVocabularyReview = true
                 }
                 .accessibilityIdentifier("transcript-window.review-correction")
@@ -250,11 +248,9 @@ struct FullTranscriptView: View {
         } else {
             state.statusMessage = "Mapping not saved; review the dictionary or current edit"
         }
-        vocabularyProposal = nil
     }
 
-    private func dismissVocabularyReview() {
-        vocabularyProposal = nil
+    private func dismissVocabularyReview()
         showsVocabularyReview = false
         state.rejectVocabularyReview()
     }

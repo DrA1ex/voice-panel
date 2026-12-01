@@ -90,6 +90,7 @@ final class AppState: ObservableObject {
     @Published var editableText = ""
     @Published private var vocabularyLearning = VocabularyLearningSession()
     var canReviewVocabularyCorrection: Bool { vocabularyLearning.hasBaseline }
+    var pendingVocabularyProposal: VocabularyLearningProposal? { vocabularyLearning.pendingProposal }
     private var vocabularyLearningID: UUID?
     @Published var statusMessage = "Ready"
     @Published private(set) var preparationProgress: Double?

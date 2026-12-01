@@ -99,6 +99,7 @@ public struct VocabularyLearningSession: Sendable {
     public init() {}
 
     public var hasBaseline: Bool { baseline != nil }
+    public var pendingProposal: VocabularyLearningProposal? { pending?.proposal }
 
     public mutating func begin(sessionID: UUID, presentedText: String, enabled: Bool) {
         clear()
