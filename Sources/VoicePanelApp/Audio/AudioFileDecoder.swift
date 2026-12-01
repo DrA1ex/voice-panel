@@ -1,6 +1,7 @@
 import AVFoundation
 import AudioToolbox
 import CoreMedia
+import CryptoKit
 import Foundation
 
 struct DecodedAudioFile: Sendable {
@@ -41,6 +42,39 @@ enum AudioFileDecoderError: LocalizedError {
 
 enum AudioFileDecoder {
     static let outputSampleRate: Double = 16_000
+
+    /// Hash and decode the same private snapshot, not two reads of a mutable source URL.
+    static func decodeBenchmarkSample(
+        url: URL,
+        progress: @escaping @Sendable (Double) -> Void
+    ) async throws -> (audio: DecodedAudioFile, sourceAudioSHA256: String) {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(
+            at: directory,
+            withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700]
+        )
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let snapshot = directory.appendingPathComponent(url.lastPathComponent)
+        let hash = try await Task.detached(priority: .userInitiated) {
+            let input = try FileHandle(forReadingFrom: url)
+            defer { try? input.close() }
+            guard FileManager.default.createFile(atPath: snapshot.path, contents: nil) else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            let output = try FileHandle(forWritingTo: snapshot)
+            defer { try? output.close() }
+            var digest = SHA256()
+            while let data = try input.read(upToCount: 1_048_576), !data.isEmpty {
+                try output.write(contentsOf: data)
+                digest.update(data: data)
+            }
+            return digest.finalize().map { String(format: "%02x", $0) }.joined()
+        }.value
+        try Task.checkCancellation()
+        let decoded = try await decode(url: snapshot, progress: progress)
+        return (decoded, hash)
+    }
 
     static func decode(
         url: URL,
