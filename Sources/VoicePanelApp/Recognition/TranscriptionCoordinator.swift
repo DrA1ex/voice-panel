@@ -2174,6 +2174,7 @@ final class TranscriptionCoordinator {
             )
         }
         let cleanupConfiguration = settings.transcriptPostProcessingConfiguration
+        let pronunciationDictionary = settings.pronunciationDictionary
         let shouldRunRussianCorrection = settings.usesGigaAMRussianCorrection
         let scriptConfiguration = settings.outputScriptConfiguration
         state.statusMessage =
@@ -2243,6 +2244,7 @@ final class TranscriptionCoordinator {
                 self.state.phase == .finalizing
             else { return }
 
+            finalText = pronunciationDictionary.replacing(in: finalText)
             var preOutputScriptText: String?
             if scriptConfiguration.enabled, !finalText.isEmpty,
                 self.state.pendingRecognitionWork.failedChunkCount == 0,
@@ -2413,7 +2415,8 @@ final class TranscriptionCoordinator {
     ) {
         guard settings.historyStorageMode == .encrypted else { return }
         flushRecognitionUpdates()
-        let text = state.phase == .result
+        let text =
+            state.phase == .result
             ? state.resultTextForHistory.trimmingCharacters(in: .whitespacesAndNewlines)
             : currentResultText
         guard !text.isEmpty else { return }
