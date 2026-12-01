@@ -15,6 +15,16 @@ Downloads contact GitHub and Hugging Face to retrieve model packages. Initial
 source builds also download pinned binary frameworks. The downloadable local engines
 do not send audio or transcript text to a hosted transcription service.
 
+## Optional vocabulary correction review
+
+Off by default. When enabled, VoicePanel keeps the current presented result
+in memory for explicit review of edits in its own transcript editor. Only
+an individually approved alias and canonical term are added to the existing
+local vocabulary replacement preferences. These preferences are not encrypted
+history: do not approve sensitive terms. The review baseline and pending
+proposal are discarded on session reset, result dismissal or opt-out.
+No other application or focused field is read, and no context is transmitted.
+
 ## Audio
 
 Normal microphone sessions, imported audio, and benchmark samples are processed

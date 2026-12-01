@@ -4,6 +4,22 @@ import Foundation
 public struct VocabularyLearningProposal: Equatable, Sendable {
     public let alias: String
     public let canonical: String
+
+    /// Persist only the approved pair; never overwrite an existing alias, including
+    /// conflicting rules which the pronunciation dictionary itself ignores.
+    public func appending(to dictionary: String) -> String? {
+        let key = alias.folding(options: .caseInsensitive, locale: nil)
+        for line in dictionary.components(separatedBy: .newlines) {
+            let parts = line.components(separatedBy: "=>")
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else { continue }
+            if parts[0].folding(options: .caseInsensitive, locale: nil) == key {
+                return nil
+            }
+        }
+        let separator = dictionary.isEmpty || dictionary.last?.isNewline == true ? "" : "\n"
+        return dictionary + separator + alias + " => " + canonical
+    }
 }
 
 public enum VocabularyLearningReview {
@@ -81,6 +97,8 @@ public struct VocabularyLearningSession: Sendable {
     private var pending: (edited: String, proposal: VocabularyLearningProposal)?
 
     public init() {}
+
+    public var hasBaseline: Bool { baseline != nil }
 
     public mutating func begin(sessionID: UUID, presentedText: String, enabled: Bool) {
         clear()

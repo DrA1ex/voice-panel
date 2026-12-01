@@ -2261,6 +2261,10 @@ struct SettingsView: View {
             )
             .font(.caption)
             .foregroundStyle(.secondary)
+            Toggle("Review vocabulary corrections in the editor", isOn: $settings.recognitionVocabularyLearningEnabled)
+            Text("Save an individually approved mapping from your own edits. No other app or field is read.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
         importedWhisperFilesSection
     }

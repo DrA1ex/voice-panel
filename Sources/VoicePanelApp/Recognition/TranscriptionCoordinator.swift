@@ -141,6 +141,11 @@ final class TranscriptionCoordinator {
             .autoconnect()
             .sink { [weak self] _ in self?.checkAudioCaptureLiveness() }
             .store(in: &cancellables)
+        settings.$recognitionVocabularyLearningEnabled
+            .sink { [weak self] enabled in
+                if !enabled { self?.state.clearVocabularyLearning() }
+            }
+            .store(in: &cancellables)
         observeRuntimePreparation()
     }
 
@@ -2238,6 +2243,9 @@ final class TranscriptionCoordinator {
             self.state.finalizeResult(
                 finalizedSegmentsOnly: finalizedSegmentsOnly,
                 processedText: finalText
+            )
+            self.state.beginVocabularyLearning(
+                sessionID: finalizationOperationID, enabled: self.settings.recognitionVocabularyLearningEnabled
             )
             var metadata = [
                 "characters": String(self.currentResultText.count),

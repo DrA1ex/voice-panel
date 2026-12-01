@@ -183,6 +183,18 @@ Use the two stages in order:
 The latest result stays in the fixed workspace. Same-sample history and **Scoring & Report** are collapsed by default. An exact reference transcript enables WER/CER; notes should capture room, microphone distance, and speaking style. Exported reports include system and target metadata but never audio.
 
 Do not tune Balanced or Quality from one recording or one device. First fix functional regressions, then collect repeatable results across representative Apple Silicon and Intel systems.
+### Review vocabulary corrections
+
+Enable **Review vocabulary corrections in the editor** under Advanced →
+Vocabulary Replacements, then edit a completed transcript and choose
+**Review Correction**. If one small technical substitution is detected,
+review the exact alias and canonical term before selecting Save Mapping.
+Existing aliases are not overwritten. Learning is independent of the
+replacement switch: approving a pair does not enable automatic replacement.
+The baseline is the presented result, not raw ASR; no focused-field observation
+or external data transfer occurs. Disable the review option to discard its
+transient state. Delete approved pairs in the existing mapping editor.
+
 ## Final transcript cleanup
 
 `finalTranscriptCleanupEnabled` runs the conservative language-independent boundary pass after all chunks finish. Balanced and Quality enable it; Vanilla and Low Latency preserve the previous merger behavior. The pass uses only neighboring segment relationships and does not rewrite general grammar.

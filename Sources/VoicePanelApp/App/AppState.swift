@@ -79,11 +79,18 @@ final class AppState: ObservableObject {
         case partialIssue
     }
 
-    @Published var phase: Phase = .idle
+    @Published var phase: Phase = .idle {
+        didSet {
+            if phase != .result && oldValue == .result { clearVocabularyLearning() }
+        }
+    }
     @Published var completionPresentation: CompletionPresentation = .none
     private(set) var transcriptSession = TranscriptSession()
     @Published private(set) var transcriptPresentation = TranscriptPresentation()
     @Published var editableText = ""
+    @Published private(set) var canReviewVocabularyCorrection = false
+    private var vocabularyLearning = VocabularyLearningSession()
+    private var vocabularyLearningID: UUID?
     @Published var statusMessage = "Ready"
     @Published private(set) var preparationProgress: Double?
     @Published private(set) var isWaitingForRecognizer = false
@@ -151,6 +158,7 @@ final class AppState: ObservableObject {
     }
 
     func resetForNewSession(source: RecordingControlSource? = nil) {
+        clearVocabularyLearning()
         transcriptSession.reset()
         dimmedDraftSegmentIDs.removeAll(keepingCapacity: true)
         transcriptPresentation = TranscriptPresentation()
@@ -219,6 +227,7 @@ final class AppState: ObservableObject {
     }
 
     func discardTranscriptContent() {
+        clearVocabularyLearning()
         transcriptSession.reset()
         dimmedDraftSegmentIDs.removeAll(keepingCapacity: true)
         transcriptPresentation = TranscriptPresentation()
@@ -454,6 +463,44 @@ final class AppState: ObservableObject {
             completionPresentation = text.isEmpty ? .noSpeech : .success
             statusMessage = text.isEmpty ? "No speech recognized" : "Transcript ready"
         }
+    }
+
+    func beginVocabularyLearning(sessionID: UUID, enabled: Bool) {
+        clearVocabularyLearning()
+        guard phase == .result, pendingRecognitionWork.failedChunkCount == 0 else { return }
+        vocabularyLearning.begin(sessionID: sessionID, presentedText: editableText, enabled: enabled)
+        if vocabularyLearning.hasBaseline {
+            vocabularyLearningID = sessionID
+            canReviewVocabularyCorrection = true
+        }
+    }
+
+    func requestVocabularyReview(enabled: Bool) -> VocabularyLearningProposal? {
+        guard phase == .result else { return nil }
+        return vocabularyLearning.requestReview(
+            edited: editableText, activeSessionID: vocabularyLearningID, enabled: enabled
+        )
+    }
+
+    func approveVocabularyReview(
+        _ expected: VocabularyLearningProposal, enabled: Bool
+    ) -> VocabularyLearningProposal? {
+        guard phase == .result else { return nil }
+        let approved = vocabularyLearning.approve(
+            edited: editableText, activeSessionID: vocabularyLearningID, enabled: enabled
+        )
+        if !vocabularyLearning.hasBaseline { clearVocabularyLearning() }
+        return approved == expected ? approved : nil
+    }
+
+    func rejectVocabularyReview() {
+        vocabularyLearning.rejectReview()
+    }
+
+    func clearVocabularyLearning() {
+        vocabularyLearning.clear()
+        vocabularyLearningID = nil
+        canReviewVocabularyCorrection = false
     }
 
     func fail(_ message: String) {

@@ -5,6 +5,7 @@ import VoicePanelCore
 
 struct FullTranscriptView: View {
     @ObservedObject var state: AppState
+    @ObservedObject var settings: AppSettings
 
     let onImportAudioFile: @MainActor (URL) -> Void
     let onCancel: () -> Void
@@ -12,6 +13,8 @@ struct FullTranscriptView: View {
     let onClose: () -> Void
 
     @State private var isAudioDropTargeted = false
+    @State private var vocabularyProposal: VocabularyLearningProposal?
+    @State private var showsVocabularyReview = false
     @StateObject private var transcriptScroll = TranscriptScrollCoordinator()
 
     var body: some View {
@@ -61,6 +64,26 @@ struct FullTranscriptView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("transcript-window.root")
+        .alert("Review Vocabulary Correction", isPresented: $showsVocabularyReview) {
+            if let proposal = vocabularyProposal {
+                Button("Save Mapping") { saveVocabularyCorrection(proposal) }
+                Button("Cancel", role: .cancel) { state.rejectVocabularyReview() }
+            } else {
+                Button("OK", role: .cancel) {}
+            }
+        } message: {
+            if let proposal = vocabularyProposal {
+                Text("Save “\(proposal.alias)” → “\(proposal.canonical)” in Vocabulary Replacements?")
+            } else {
+                Text("No single technical correction was found. You can edit the dictionary in Settings.")
+            }
+        }
+        .onChange(of: state.phase) { _, phase in
+            if phase != .result { dismissVocabularyReview() }
+        }
+        .onChange(of: settings.recognitionVocabularyLearningEnabled) { _, enabled in
+            if !enabled { dismissVocabularyReview() }
+        }
     }
 
     private var header: some View {
@@ -197,6 +220,16 @@ struct FullTranscriptView: View {
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.tertiary)
             Spacer()
+            if state.phase == .result, state.canReviewVocabularyCorrection,
+                settings.recognitionVocabularyLearningEnabled
+            {
+                Button("Review Correction") {
+                    vocabularyProposal = state.requestVocabularyReview(
+                        enabled: settings.recognitionVocabularyLearningEnabled)
+                    showsVocabularyReview = true
+                }
+                .accessibilityIdentifier("transcript-window.review-correction")
+            }
             Button(state.phase == .result ? "Copy & Close" : "Copy", action: onCopy)
                 .buttonStyle(.borderedProminent)
                 .disabled(
@@ -208,6 +241,22 @@ struct FullTranscriptView: View {
                 .keyboardShortcut(.cancelAction)
         }
         .padding(12)
+    }
+
+    private func saveVocabularyCorrection(_ proposal: VocabularyLearningProposal) {
+        let approved = state.approveVocabularyReview(proposal, enabled: settings.recognitionVocabularyLearningEnabled)
+        if let approved, settings.saveApprovedVocabularyCorrection(approved) {
+            state.statusMessage = "Vocabulary mapping saved"
+        } else {
+            state.statusMessage = "Mapping not saved; review the dictionary or current edit"
+        }
+        vocabularyProposal = nil
+    }
+
+    private func dismissVocabularyReview() {
+        vocabularyProposal = nil
+        showsVocabularyReview = false
+        state.rejectVocabularyReview()
     }
 
     private func importProgressFraction(_ progress: AudioImportProgress) -> Double? {
@@ -330,6 +379,7 @@ struct FullTranscriptView: View {
         var body: some View {
             FullTranscriptView(
                 state: environment.state,
+                settings: environment.settings,
                 onImportAudioFile: { _ in },
                 onCancel: {},
                 onCopy: {},

@@ -384,6 +384,7 @@ final class AppSettings: ObservableObject {
         static let recognitionVocabulary = "recognitionVocabularyV1"
         static let recognitionVocabularyReplacements = "recognitionVocabularyReplacementsV1"
         static let recognitionVocabularyReplacementsEnabled = "recognitionVocabularyReplacementsEnabledV1"
+        static let recognitionVocabularyLearningEnabled = "recognitionVocabularyLearningEnabledV1"
         static let recognitionContextEnabled = "recognitionContextEnabledV1"
         static let recognitionVocabularyEnabled = "recognitionVocabularyEnabledV1"
         static let voiceActivityDetectionMode = "voiceActivityDetectionModeV1"
@@ -648,6 +649,20 @@ final class AppSettings: ObservableObject {
         didSet {
             defaults.set(recognitionVocabularyReplacementsEnabled, forKey: Key.recognitionVocabularyReplacementsEnabled)
         }
+    }
+
+    @Published var recognitionVocabularyLearningEnabled: Bool {
+        didSet {
+            defaults.set(recognitionVocabularyLearningEnabled, forKey: Key.recognitionVocabularyLearningEnabled)
+        }
+    }
+
+    func saveApprovedVocabularyCorrection(_ proposal: VocabularyLearningProposal) -> Bool {
+        guard recognitionVocabularyLearningEnabled,
+            let updated = proposal.appending(to: recognitionVocabularyReplacements)
+        else { return false }
+        recognitionVocabularyReplacements = updated
+        return true
     }
 
     @Published var recognitionContextEnabled: Bool {
@@ -1105,6 +1120,8 @@ final class AppSettings: ObservableObject {
         recognitionVocabularyReplacements = defaults.string(forKey: Key.recognitionVocabularyReplacements) ?? ""
         recognitionVocabularyReplacementsEnabled =
             defaults.object(forKey: Key.recognitionVocabularyReplacementsEnabled) as? Bool ?? false
+        recognitionVocabularyLearningEnabled =
+            defaults.object(forKey: Key.recognitionVocabularyLearningEnabled) as? Bool ?? false
         recognitionContextEnabled =
             defaults.object(forKey: Key.recognitionContextEnabled) as? Bool ?? true
         recognitionVocabularyEnabled =
