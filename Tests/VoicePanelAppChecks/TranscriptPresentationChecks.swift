@@ -323,7 +323,10 @@ private struct TranscriptPresentationChecks {
         scroll.schedule { events.append("снова") }
         try await waitForEvent("снова")
         try require(events.last == "снова", "Reopening the preview did not resume scrolling")
-        try require(events.count == count + 1 && !events.contains("закрыто"), "A cancelled scroll executed after reopening")
+        try require(
+            events.count == count + 1 && !events.contains("закрыто"),
+            "A cancelled scroll executed after reopening"
+        )
         print("PASS  Continuous, same-length, cancelled, and resumed transcript scrolling")
     }
 
@@ -438,4 +441,3 @@ private struct TranscriptPresentationChecks {
         print("PASS  Rapid animation catch-up, immediate large revisions, and reduced motion")
     }
 }
-
