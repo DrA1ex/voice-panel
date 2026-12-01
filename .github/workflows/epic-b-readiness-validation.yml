@@ -24,10 +24,12 @@ jobs:
       - name: Full project validation
         run: ./scripts/test.sh
       - name: Native readiness probe CPU smoke
+        if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
           ROOT_DIR="$PWD"
           source scripts/internal/swift-toolchain-env.sh
+          "$SWIFT_BIN" build "${VOICEPANEL_SWIFT_BUILD_ARGS[@]}" --target VoicePanelCore
           export VOICEPANEL_CORE_BIN_DIR="$("$SWIFT_BIN" build "${VOICEPANEL_SWIFT_BUILD_ARGS[@]}" --show-bin-path)"
           framework="$(find .build/artifacts -type d -name whisper.framework -path '*macos*' -print | head -n 1)"
           test -n "$framework"
