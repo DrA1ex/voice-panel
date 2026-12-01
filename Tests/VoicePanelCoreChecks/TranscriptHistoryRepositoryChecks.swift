@@ -341,4 +341,53 @@ let transcriptHistoryRepositoryChecks: [CheckCase] = [
         let storedAfterPrune = try repository.store(audio, for: second)
         try expectEqual(storedAfterPrune, .stored)
     },
+
+    CheckCase(name: "History audio PCM encodes bounded playback data and decodes the original samples") {
+        let input: [Float] = [-1, -0.5, 0, 0.5, 1, .nan]
+        let encoded = HistoryAudioPCM.encode(samples: input, maximumBytes: 56)
+        guard let encoded else { throw CheckFailure(description: "missing WAV") }
+        try expectEqual(encoded.count, 56)
+        let decoded = HistoryAudioPCM.decode(encoded)
+        guard let decoded else { throw CheckFailure(description: "invalid WAV") }
+        try expectEqual(decoded, [-1, -0.5, 0, 0.5, 32767.0 / 32768.0, 0])
+        try expectEqual(HistoryAudioPCM.encode(samples: input, maximumBytes: 55), nil)
+        var malformed = encoded
+        malformed[22] = 2
+        try expectEqual(HistoryAudioPCM.decode(malformed), nil)
+        try expectEqual(HistoryAudioPCM.decode(Data(encoded.dropLast())), nil)
+    },
+    CheckCase(name: "History audio capture is bounded and ignores late or discarded callbacks") {
+        let capture = HistoryAudioCaptureBuffer(maximumBytes: 52)
+        capture.append(samples: [0, 0.5], sampleRate: 16_000)
+        capture.append(samples: [-0.5, 0], sampleRate: 16_000)
+        guard let audio = capture.finish() else {
+            throw CheckFailure(description: "missing completed recording")
+        }
+        try expectEqual(HistoryAudioPCM.decode(audio), [0, 0.5, -0.5, 0])
+        capture.append(samples: [1], sampleRate: 16_000)
+        try expectEqual(capture.finish(), nil)
+
+        let overflow = HistoryAudioCaptureBuffer(maximumBytes: 48)
+        overflow.append(samples: [0, 0.5], sampleRate: 16_000)
+        overflow.append(samples: [-0.5], sampleRate: 16_000)
+        try expectEqual(overflow.finish(), nil)
+
+        let cancelled = HistoryAudioCaptureBuffer(maximumBytes: 52)
+        cancelled.append(samples: [0, 0.5], sampleRate: 16_000)
+        cancelled.discard()
+        cancelled.append(samples: [1], sampleRate: 16_000)
+        try expectEqual(cancelled.finish(), nil)
+    },
+    CheckCase(name: "History audio capture preserves streaming resampling across input buffers") {
+        let capture = HistoryAudioCaptureBuffer(maximumBytes: 1024)
+        capture.append(samples: [0, 0.5], sampleRate: 8_000)
+        capture.append(samples: [-0.5, 0], sampleRate: 8_000)
+        guard let audio = capture.finish() else {
+            throw CheckFailure(description: "missing resampled recording")
+        }
+        var reference = StreamingLinearAudioResampler(targetSampleRate: 16_000)
+        let expected = reference.process(samples: [0, 0.5, -0.5, 0], from: 8_000)
+        let expectedAudio = HistoryAudioPCM.encode(samples: expected, maximumBytes: 1024)
+        try expectEqual(HistoryAudioPCM.decode(audio), expectedAudio.flatMap(HistoryAudioPCM.decode))
+    },
 ]
