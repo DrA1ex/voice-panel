@@ -2420,9 +2420,10 @@ final class TranscriptionCoordinator {
 
     private func persistFinalResult(rawText: String?) {
         defer { discardHistoryAudio() }
-        guard persistCurrentTranscriptCheckpoint(
-            reason: "final result", force: true, rawText: rawText, isFinalResult: true
-        ), let id = currentHistoryRecordID, let audio = pendingHistoryAudio
+        guard
+            persistCurrentTranscriptCheckpoint(
+                reason: "final result", force: true, rawText: rawText, isFinalResult: true
+            ), let id = currentHistoryRecordID, let audio = pendingHistoryAudio
         else { return }
         history.storeSourceAudio(audio, id: id)
     }
@@ -2435,11 +2436,13 @@ final class TranscriptionCoordinator {
         isFinalResult: Bool = false
     ) -> Bool {
         guard settings.historyStorageMode == .encrypted else { return false }
-        guard TranscriptHistoryRetryPolicy.shouldPersist(
-            sourceHistoryRecordID: sourceHistoryRecordID,
-            isFinalResult: isFinalResult,
-            failedChunkCount: state.pendingRecognitionWork.failedChunkCount
-        ) else { return false }
+        guard
+            TranscriptHistoryRetryPolicy.shouldPersist(
+                sourceHistoryRecordID: sourceHistoryRecordID,
+                isFinalResult: isFinalResult,
+                failedChunkCount: state.pendingRecognitionWork.failedChunkCount
+            )
+        else { return false }
         flushRecognitionUpdates()
         let text = currentResultText
         guard !text.isEmpty else { return false }
