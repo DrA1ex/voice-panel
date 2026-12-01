@@ -1088,13 +1088,11 @@ struct SettingsView: View {
             // Runs created before configuration signatures were introduced remain viewable.
             return true
         }
-        if let scope = result.target.configuration?["pronunciationReplacements"],
-            scope != "excluded", performanceTestMode == .pipelineValidation
-        {
-            guard (scope == "enabled") == performanceSettings.recognitionVocabularyReplacementsEnabled else {
-                return false
-            }
-        }
+        let recordedOptions = RecognitionBenchmarkFinalization.RecordedOptions(target: result.target)
+        guard recordedOptions.matches(
+            replacementsEnabled: performanceSettings.recognitionVocabularyReplacementsEnabled,
+            speechCleanup: performanceSettings.conservativeSpeechCleanup
+        ) else { return false }
         return performanceTestMode(for: result) == performanceTestMode
             && storedSignature == currentPerformanceConfigurationSignature
     }
@@ -2780,6 +2778,10 @@ struct SettingsView: View {
     private var performanceConfigurationMatchesGeneral: Bool {
         completePerformanceConfigurationSignature(for: performanceSettings)
             == completePerformanceConfigurationSignature(for: settings)
+            && performanceSettings.removeSpeechFillersEnabled == settings.removeSpeechFillersEnabled
+            && performanceSettings.spokenFormattingEnabled == settings.spokenFormattingEnabled
+            && performanceSettings.recognitionVocabularyReplacementsEnabled == settings.recognitionVocabularyReplacementsEnabled
+            && performanceSettings.recognitionVocabularyReplacements == settings.recognitionVocabularyReplacements
     }
 
     private var modelBenchmarkTargetMatchesGeneral: Bool {
@@ -3007,6 +3009,16 @@ struct SettingsView: View {
         guard performanceSettings.applyPerformanceConfigurationSnapshot(snapshot) else {
             showPerformanceConfigurationMessage("The selected run setup could not be restored.")
             return
+        }
+        let recordedOptions = RecognitionBenchmarkFinalization.RecordedOptions(target: run.target)
+        if let enabled = recordedOptions.replacementsEnabled {
+            performanceSettings.recognitionVocabularyReplacementsEnabled = enabled
+        }
+        if let enabled = recordedOptions.removesFillers {
+            performanceSettings.removeSpeechFillersEnabled = enabled
+        }
+        if let enabled = recordedOptions.formatsSpokenCommands {
+            performanceSettings.spokenFormattingEnabled = enabled
         }
         restoredPerformanceRunID = run.id
         installPerformanceSileroVADIfNeeded()
