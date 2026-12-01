@@ -47,3 +47,14 @@ OUTPUT_FILE="$TMP_DIR/whisper-file-import-checks"
     -o "$OUTPUT_FILE"
 
 DYLD_LIBRARY_PATH="$TMP_DIR${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}" "$OUTPUT_FILE"
+
+if [[ "$(uname -s)" == "Darwin" ]]; then
+    "$SWIFTC_BIN" \
+        "${VOICEPANEL_SWIFTC_ARGS[@]}" \
+        -swift-version 5 \
+        -parse-as-library \
+        "$ROOT_DIR/Sources/VoicePanelApp/Audio/AudioFileDecoder.swift" \
+        "$ROOT_DIR/Tests/VoicePanelAppChecks/AudioBenchmarkProvenanceChecks.swift" \
+        -o "$TMP_DIR/audio-benchmark-provenance-checks"
+    "$TMP_DIR/audio-benchmark-provenance-checks"
+fi
