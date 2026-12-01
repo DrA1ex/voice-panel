@@ -167,6 +167,11 @@ final class TranscriptionCoordinator {
             .autoconnect()
             .sink { [weak self] _ in self?.checkAudioCaptureLiveness() }
             .store(in: &cancellables)
+        settings.$recognitionVocabularyLearningEnabled
+            .sink { [weak self] enabled in
+                if !enabled { self?.state.clearVocabularyLearning() }
+            }
+            .store(in: &cancellables)
         observeRuntimePreparation()
     }
 
@@ -2138,6 +2143,10 @@ final class TranscriptionCoordinator {
             completion: { [weak self] outcome in
                 guard let self else { return }
                 if outcome == .copied {
+                    if self.state.preOutputScriptText != nil {
+                        self.state.acceptOutputScriptReview()
+                        self.persistEditedResultIfNeeded()
+                    }
                     self.state.statusMessage = "Copied"
                     onSuccess()
                 } else {
@@ -2262,6 +2271,7 @@ final class TranscriptionCoordinator {
         let shouldRunRussianCorrection =
             applicationConfiguration?.usesRussianCorrection ?? settings.usesGigaAMRussianCorrection
         let speechCleanup = settings.conservativeSpeechCleanup
+        let scriptConfiguration = settings.outputScriptConfiguration
         state.statusMessage =
             cleanupConfiguration.isEnabled
             ? "Cleaning up transcript…"
@@ -2331,10 +2341,52 @@ final class TranscriptionCoordinator {
             else { return }
 
             finalText = pronunciationDictionary.replacing(in: finalText)
+            var preOutputScriptText: String?
+            if scriptConfiguration.enabled, !finalText.isEmpty,
+                self.state.pendingRecognitionWork.failedChunkCount == 0,
+                self.settings.outputScriptConfiguration == scriptConfiguration
+            {
+                self.state.statusMessage = "Running output script…"
+                let scriptInput = finalText
+                let worker = Task.detached(priority: .userInitiated) {
+                    LocalOutputScriptRunner.run(original: scriptInput, configuration: scriptConfiguration) {
+                        Task.isCancelled
+                    }
+                }
+                // Consent revocation (including command edits) also stops the
+                // current worker, not just future invocations.
+                let revocation = self.settings.$outputScriptEnabled.sink { enabled in
+                    if !enabled { worker.cancel() }
+                }
+                defer { revocation.cancel() }
+                let result = await withTaskCancellationHandler {
+                    await worker.value
+                } onCancel: {
+                    worker.cancel()
+                }
+                guard !Task.isCancelled,
+                    self.operationID == finalizationOperationID,
+                    self.state.phase == .finalizing
+                else { return }
+                if !worker.isCancelled, self.settings.outputScriptConfiguration == scriptConfiguration,
+                    result.outcome == .applied, result.text != result.original
+                {
+                    preOutputScriptText = result.original
+                    finalText = result.text
+                }
+                self.diagnostics.info(
+                    "Output script completed",
+                    metadata: ["outcome": String(describing: result.outcome)]
+                )
+            }
             self.transcriptPostProcessingTask = nil
             self.state.finalizeResult(
                 finalizedSegmentsOnly: finalizedSegmentsOnly,
-                processedText: finalText
+                processedText: finalText,
+                preOutputScriptText: preOutputScriptText
+            )
+            self.state.beginVocabularyLearning(
+                sessionID: finalizationOperationID, enabled: self.settings.recognitionVocabularyLearningEnabled
             )
             var metadata = [
                 "characters": String(self.currentResultText.count),
@@ -2359,6 +2411,13 @@ final class TranscriptionCoordinator {
         let completionOperation = operationID
         let hasText = !currentResultText.isEmpty
         let hasChunkFailures = state.pendingRecognitionWork.failedChunkCount > 0
+        if state.preOutputScriptText != nil {
+            state.completionPresentation = .interactive
+            state.statusMessage = "Review output script result"
+            onHideCompactPanel?()
+            onShowFullTranscript?()
+            return
+        }
         if importedAudioDuration != nil {
             switch WhisperFileImportPolicy.terminalPresentation(
                 hasText: hasText,
@@ -2505,7 +2564,10 @@ final class TranscriptionCoordinator {
     ) {
         guard settings.historyStorageMode == .encrypted else { return }
         flushRecognitionUpdates()
-        let text = currentResultText
+        let text =
+            state.phase == .result
+            ? state.resultTextForHistory.trimmingCharacters(in: .whitespacesAndNewlines)
+            : currentResultText
         guard !text.isEmpty else { return }
 
         let now = Date()
@@ -2560,7 +2622,7 @@ final class TranscriptionCoordinator {
 
     private func persistEditedResultIfNeeded() {
         guard let currentHistoryRecordID, state.phase == .result else { return }
-        history.updateText(id: currentHistoryRecordID, text: state.editableText)
+        history.updateText(id: currentHistoryRecordID, text: state.resultTextForHistory)
     }
 
     private func enqueueRecognitionUpdate(_ update: RecognitionUpdate) {
