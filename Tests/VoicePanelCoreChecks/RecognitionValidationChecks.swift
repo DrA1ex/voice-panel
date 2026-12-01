@@ -69,7 +69,9 @@ let recognitionValidationChecks: [CheckCase] = [
         let encoded = try JSONEncoder().encode(report)
         let decoded = try JSONDecoder().decode(RecognitionValidationReport.self, from: encoded)
         try expectEqual(decoded.sourceAudioSHA256, hash)
-        let legacy = try JSONDecoder().decode(
+        let legacyDecoder = JSONDecoder()
+        legacyDecoder.dateDecodingStrategy = .iso8601
+        let legacy = try legacyDecoder.decode(
             RecognitionValidationReport.self,
             from: Data(schemaVersionOneFixture.utf8)
         )
