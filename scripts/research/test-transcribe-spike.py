@@ -69,7 +69,10 @@ from pathlib import Path
 args = sys.argv[1:]
 assert args[args.index('--threads') + 1] == '3'
 assert args[args.index('--backend') + 1] == 'cpu'
-assert args[args.index('--language') + 1] == 'ru'
+if os.environ.get('FAKE_AUTO'):
+    assert '--language' not in args and '-l' not in args
+else:
+    assert args[args.index('--language') + 1] == 'ru'
 assert args[args.index('--batch-size') + 1] == '1'
 assert args[args.index('--timestamps') + 1] == 'none'
 assert '--batch-jsonl' in args
@@ -85,11 +88,11 @@ for i, sample in enumerate(samples):
 ''', encoding='utf-8')
         self.cli.chmod(0o700)
 
-    def run_harness(self, **env):
+    def run_harness(self, language='ru', **env):
         return subprocess.run(
             [sys.executable, str(Path(spike.__file__)), str(self.cli), str(self.model),
              str(self.sample), str(self.report), '--revision', 'fixture', '--variant', 'fixture',
-             '--language', 'ru', '--backend', 'cpu', '--threads', '3', '--passes', '2'],
+             '--language', language, '--backend', 'cpu', '--threads', '3', '--passes', '2'],
             env=dict(os.environ, FAKE_MARKER=str(self.marker), **env),
             capture_output=True, text=True, timeout=10)
 
@@ -99,9 +102,23 @@ for i, sample in enumerate(samples):
         report = json.loads(self.report.read_text())
         self.assertEqual(report['threads'], 3)
         self.assertEqual(report['timestamps'], 'none')
+        self.assertEqual(report['language_hint'], 'ru')
         self.assertEqual(report['sample']['sha256'], hashlib.sha256(self.sample.read_bytes()).hexdigest())
         self.assertEqual(report['duration_seconds'], 1)
         self.assertEqual([row['compute_rtf'] for row in report['passes']], [0.1, 0.09])
+
+    def test_auto_omits_hint_and_records_request(self):
+        result = self.run_harness(language='auto', FAKE_AUTO='1')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(self.report.read_text())
+        self.assertEqual(report['language'], 'auto')
+        self.assertIsNone(report['language_hint'])
+
+    def test_auto_failure_does_not_retry_with_forced_language(self):
+        result = self.run_harness(language='auto', FAKE_AUTO='1', FAKE_FAILURE='1')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('truncated', result.stderr)
+        self.assertFalse(self.report.exists())
 
     def test_failed_result_does_not_publish_report(self):
         result = self.run_harness(FAKE_FAILURE='1')
