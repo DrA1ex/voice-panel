@@ -2207,6 +2207,7 @@ final class TranscriptionCoordinator {
         }
         let cleanupConfiguration =
             applicationConfiguration?.postProcessing ?? settings.transcriptPostProcessingConfiguration
+        let pronunciationDictionary = settings.pronunciationDictionary
         let shouldRunRussianCorrection =
             applicationConfiguration?.usesRussianCorrection ?? settings.usesGigaAMRussianCorrection
         state.statusMessage =
@@ -2276,6 +2277,7 @@ final class TranscriptionCoordinator {
                 self.state.phase == .finalizing
             else { return }
 
+            finalText = pronunciationDictionary.replacing(in: finalText)
             self.transcriptPostProcessingTask = nil
             self.state.finalizeResult(
                 finalizedSegmentsOnly: finalizedSegmentsOnly,
