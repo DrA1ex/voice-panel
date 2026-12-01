@@ -49,6 +49,8 @@ public enum VocabularyLearningReview {
 
     private static func phrase(_ words: ArraySlice<Substring>) -> String? {
         let punctuation = CharacterSet(charactersIn: ".,!?;:…")
+        // A leading dot may identify a hidden file rather than sentence punctuation.
+        guard !words.contains(where: { $0.hasPrefix(".") }) else { return nil }
         let terms = words.map { $0.trimmingCharacters(in: punctuation) }
         guard
             terms.allSatisfy({ term in
@@ -69,5 +71,69 @@ public enum VocabularyLearningReview {
             alias.unicodeScalars.contains(where: isCyrillic)
             != canonical.unicodeScalars.contains(where: isCyrillic)
         return marker || changesScript
+    }
+}
+
+/// Owns only the current result's transient review state. Never writes a dictionary,
+/// observes another application, or learns from automatic post-processing.
+public struct VocabularyLearningSession: Sendable {
+    private var baseline: (id: UUID, text: String)?
+    private var pending: (edited: String, proposal: VocabularyLearningProposal)?
+
+    public init() {}
+
+    public mutating func begin(sessionID: UUID, presentedText: String, enabled: Bool) {
+        clear()
+        guard enabled, !presentedText.isEmpty, presentedText.utf8.count <= 65_536 else { return }
+        baseline = (sessionID, presentedText)
+    }
+
+    /// Call only from an explicit Review action, with the current edited text.
+    public mutating func requestReview(
+        edited: String, activeSessionID: UUID?, enabled: Bool
+    ) -> VocabularyLearningProposal? {
+        pending = nil
+        guard enabled, let baseline, baseline.id == activeSessionID else {
+            clear()
+            return nil
+        }
+        guard
+            let proposal = VocabularyLearningReview.propose(
+                original: baseline.text,
+                edited: edited,
+                sessionID: baseline.id,
+                activeSessionID: activeSessionID,
+                enabled: enabled,
+                explicitlyRequested: true
+            )
+        else { return nil }
+        pending = (edited, proposal)
+        return proposal
+    }
+
+    /// Consume exactly one approved proposal. A changed editor or session needs
+    /// a new explicit review; opting out discards the entire transient baseline.
+    public mutating func approve(
+        edited: String, activeSessionID: UUID?, enabled: Bool
+    ) -> VocabularyLearningProposal? {
+        guard enabled, let baseline, baseline.id == activeSessionID else {
+            clear()
+            return nil
+        }
+        guard let pending, pending.edited == edited else {
+            rejectReview()
+            return nil
+        }
+        clear()
+        return pending.proposal
+    }
+
+    public mutating func rejectReview() {
+        pending = nil
+    }
+
+    public mutating func clear() {
+        baseline = nil
+        pending = nil
     }
 }

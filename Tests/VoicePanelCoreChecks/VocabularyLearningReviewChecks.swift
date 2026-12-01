@@ -210,6 +210,73 @@ let vocabularyLearningReviewChecks: [CheckCase] = [
         try expectEqual(result?.alias, nil)
         try expectEqual(result?.canonical, nil)
     },
+    CheckCase(name: "dotfile is not learned as a normal term") {
+        let sessionID = UUID()
+        let result = VocabularyLearningReview.propose(
+            original: "Read .env now",
+            edited: "Read SwiftUI now",
+            sessionID: sessionID,
+            activeSessionID: sessionID,
+            enabled: true,
+            explicitlyRequested: true
+        )
+        try expectEqual(result, nil)
+    },
+    CheckCase(name: "learning approval is explicit and one-shot") {
+        let id = UUID()
+        var session = VocabularyLearningSession()
+        session.begin(sessionID: id, presentedText: "Try swiftui today", enabled: true)
+        try expectEqual(session.approve(edited: "Try SwiftUI today", activeSessionID: id, enabled: true), nil)
+        let proposal = session.requestReview(edited: "Try SwiftUI today", activeSessionID: id, enabled: true)
+        try expectEqual(proposal?.canonical, "SwiftUI")
+        try expectEqual(session.approve(edited: "Try SwiftUI today", activeSessionID: id, enabled: true), proposal)
+        try expectEqual(session.approve(edited: "Try SwiftUI today", activeSessionID: id, enabled: true), nil)
+    },
+    CheckCase(name: "learning approval cannot apply after editor changes") {
+        let id = UUID()
+        var session = VocabularyLearningSession()
+        session.begin(sessionID: id, presentedText: "Try swiftui today", enabled: true)
+        try expectEqual(
+            session.requestReview(edited: "Try SwiftUI today", activeSessionID: id, enabled: true)?.canonical,
+            "SwiftUI"
+        )
+        try expectEqual(session.approve(edited: "Try SwiftUI tomorrow", activeSessionID: id, enabled: true), nil)
+        try expectEqual(session.approve(edited: "Try SwiftUI today", activeSessionID: id, enabled: true), nil)
+    },
+    CheckCase(name: "new session invalidates prior learning proposal") {
+        let old = UUID()
+        let new = UUID()
+        var session = VocabularyLearningSession()
+        session.begin(sessionID: old, presentedText: "Try swiftui today", enabled: true)
+        _ = session.requestReview(edited: "Try SwiftUI today", activeSessionID: old, enabled: true)
+        session.begin(sessionID: new, presentedText: "Different session", enabled: true)
+        try expectEqual(session.approve(edited: "Try SwiftUI today", activeSessionID: new, enabled: true), nil)
+    },
+    CheckCase(name: "learning opt-out clears session and pending approval") {
+        let id = UUID()
+        var session = VocabularyLearningSession()
+        session.begin(sessionID: id, presentedText: "Try swiftui today", enabled: true)
+        _ = session.requestReview(edited: "Try SwiftUI today", activeSessionID: id, enabled: true)
+        try expectEqual(session.approve(edited: "Try SwiftUI today", activeSessionID: id, enabled: false), nil)
+        try expectEqual(session.requestReview(edited: "Try SwiftUI today", activeSessionID: id, enabled: true), nil)
+    },
+    CheckCase(name: "disabled learning never captures presented text") {
+        let id = UUID()
+        var session = VocabularyLearningSession()
+        session.begin(sessionID: id, presentedText: "Try swiftui today", enabled: false)
+        try expectEqual(session.requestReview(edited: "Try SwiftUI today", activeSessionID: id, enabled: true), nil)
+    },
+    CheckCase(name: "rejecting review does not save and permits a fresh review") {
+        let id = UUID()
+        var session = VocabularyLearningSession()
+        session.begin(sessionID: id, presentedText: "Try swiftui today", enabled: true)
+        let proposal = session.requestReview(edited: "Try SwiftUI today", activeSessionID: id, enabled: true)
+        session.rejectReview()
+        try expectEqual(session.approve(edited: "Try SwiftUI today", activeSessionID: id, enabled: true), nil)
+        try expectEqual(session.requestReview(edited: "Try SwiftUI today", activeSessionID: id, enabled: true), proposal)
+        session.clear()
+        try expectEqual(session.approve(edited: "Try SwiftUI today", activeSessionID: id, enabled: true), nil)
+    },
     CheckCase(name: "sentence punctuation not learned") {
         let sessionID = UUID()
         let result = VocabularyLearningReview.propose(
