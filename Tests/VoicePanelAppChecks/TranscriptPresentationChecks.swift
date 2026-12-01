@@ -104,6 +104,7 @@ private struct TranscriptPresentationChecks {
         NSApp.setActivationPolicy(.prohibited)
         try checkExclusiveRecognitionAdmission()
         try checkPrivateLocalImportResult()
+        try await checkLocalServiceAdmission()
         try checkDraftAndFinalLifetime()
         try checkCallbackOrderingAndReset()
         try checkContinuousFinalAcknowledgement()
@@ -114,7 +115,7 @@ private struct TranscriptPresentationChecks {
         try checkNativeWrappedRendering()
         try checkAnimationCatchup()
         try checkLongTranscriptUpdates()
-        print("All 12 native transcript presentation checks passed.")
+        print("All 13 native transcript presentation checks passed.")
     }
 
     @MainActor
@@ -187,6 +188,99 @@ private struct TranscriptPresentationChecks {
         next.completeAfterDrain(releasing: visible)
         try require(outcomes == [.cancelled, .completed("new private result")], "new result was not delivered once")
         try require(visible.combinedTranscript.isEmpty, "successful local result leaked into public state")
+    }
+
+    @MainActor
+    private static func checkLocalServiceAdmission() async throws {
+        // Real private Unix socket and production service adapter, with a
+        // controllable owner in place of native ASR. No real user socket or
+        // audio file is touched.
+        let directory = URL(fileURLWithPath: "/tmp/vp-service-\(UUID().uuidString.prefix(12))", isDirectory: true)
+        let location = LocalTranscriptionSocketLocation(directory: directory)
+        let fixture = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data([1]).write(to: fixture)
+        defer { try? FileManager.default.removeItem(at: fixture) }
+        let visible = AppState()
+        var ownerID: UUID?
+        var admission: UUID?
+        var completion: LocalTranscriptionService.Completion?
+        var starts = 0
+        var cancellations = 0
+        let service = try LocalTranscriptionService(
+            location: location,
+            canStart: { visible.canStartRecording },
+            start: { id, _, finish in
+                guard let token = visible.reserveRecognitionAdmission() else { return false }
+                ownerID = id
+                admission = token
+                completion = finish
+                starts += 1
+                return true
+            },
+            cancel: { id in
+                if ownerID == id { cancellations += 1 }
+            }
+        )
+        defer { service.stop() }
+        let token = try LocalTranscriptionSocketClient.credential(at: location)
+        let first = UUID()
+        let second = UUID()
+        func exchange(_ command: LocalTranscriptionCommand, id: UUID) async throws -> LocalTranscriptionResponse {
+            let request = LocalTranscriptionRequest(
+                credential: token, command: command, requestID: id,
+                filePath: command == .submit ? fixture.path : nil
+            )
+            return try await Task.detached {
+                try LocalTranscriptionSocketClient.exchange(request, at: location)
+            }.value
+        }
+
+        visible.phase = .listening
+        let busy = try await exchange(.submit, id: first)
+        try require(busy.status == .busy && starts == 0, "external request preempted dictation")
+        visible.phase = .idle
+        let accepted = try await exchange(.submit, id: first)
+        try require(accepted.status == .accepted && starts == 1, "idle request not admitted")
+        let wrongCancel = try await exchange(.cancel, id: second)
+        try require(wrongCancel.status == .notFound && cancellations == 0, "wrong ID cancelled active owner")
+        let cancel = try await exchange(.cancel, id: first)
+        let repeatCancel = try await exchange(.cancel, id: first)
+        try require(cancel.status == .cancelling && repeatCancel.status == .cancelling, "cancel lost pending state")
+        try require(cancellations == 1, "native cancellation requested more than once")
+        let stillBusy = try await exchange(.submit, id: second)
+        try require(stillBusy.status == .busy && !visible.canStartRecording, "cancel released live admission")
+
+        guard let firstAdmission = admission, let firstCompletion = completion else {
+            throw PresentationCheckFailure.failed("fake owner lost active request")
+        }
+        try require(visible.releaseRecognitionAdmission(firstAdmission), "first drain did not release owner")
+        firstCompletion(.completed("private late result"))
+        let cancelled = try await exchange(.status, id: first)
+        try require(cancelled.status == .cancelled && cancelled.text == nil, "cancelled text escaped over socket")
+
+        let next = try await exchange(.submit, id: second)
+        try require(next.status == .accepted && starts == 2, "next request was not admitted after drain")
+        guard let secondAdmission = admission, let secondCompletion = completion else {
+            throw PresentationCheckFailure.failed("fake owner lost second request")
+        }
+        service.stop()
+        try require(cancellations == 2 && !visible.canStartRecording, "service stop released live owner")
+        try require(visible.releaseRecognitionAdmission(secondAdmission), "stopped owner did not drain")
+        secondCompletion(.completed("private stopped result"))
+        try require(visible.combinedTranscript.isEmpty, "service result was published to UI")
+
+        let deadline = Date().addingTimeInterval(4)
+        while Date() < deadline {
+            if !FileManager.default.fileExists(atPath: location.socket.path),
+                !FileManager.default.fileExists(atPath: location.credential.path)
+            {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try require(!FileManager.default.fileExists(atPath: location.socket.path), "service left its listener behind")
+        try require(!FileManager.default.fileExists(atPath: location.credential.path), "service left its credential behind")
+        try FileManager.default.removeItem(at: directory)
     }
 
     @MainActor

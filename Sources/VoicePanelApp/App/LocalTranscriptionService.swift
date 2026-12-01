@@ -17,6 +17,7 @@ final class LocalTranscriptionService {
     private let cancel: @MainActor (UUID) -> Void
 
     init(
+        location: LocalTranscriptionSocketLocation = .init(),
         canStart: @escaping @MainActor () -> Bool,
         start: @escaping Start,
         cancel: @escaping @MainActor (UUID) -> Void
@@ -25,7 +26,7 @@ final class LocalTranscriptionService {
         self.start = start
         self.cancel = cancel
 
-        server = try LocalTranscriptionSocketServer { [weak self] request in
+        server = try LocalTranscriptionSocketServer(location: location) { [weak self] request in
             DispatchQueue.main.sync {
                 MainActor.assumeIsolated {
                     self?.handle(request)

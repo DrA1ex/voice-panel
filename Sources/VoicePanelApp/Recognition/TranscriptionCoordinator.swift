@@ -819,6 +819,9 @@ final class TranscriptionCoordinator {
             importingAudioFile: true
         )
         let limit = localFileRequest == nil ? nil : LocalTranscriptionProtocol.maximumDecodedSamples
+        if limit != nil, LocalTranscriptionInput.fileURL(path: url.path) == nil {
+            throw AudioFileDecoderError.inputLimitExceeded
+        }
         let decoded = try await AudioFileDecoder.decode(url: url, maximumSamples: limit) { [weak self] progress in
             Task { @MainActor in
                 guard let self,
