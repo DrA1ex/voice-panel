@@ -1,6 +1,8 @@
 import Foundation
 
 struct ReadinessTrial {
+    static let supportedProbeDurations = [0, 1, 2, 8]
+
     struct Pass: Codable, Equatable {
         let seconds: Double
         let text: String
@@ -27,7 +29,7 @@ struct ReadinessTrial {
         now: @MainActor () -> Double = { ProcessInfo.processInfo.systemUptime },
         idle: @MainActor () async throws -> Void
     ) async throws -> Result {
-        guard [0, 1, 8].contains(probeDuration) else { throw TrialError.invalidProbeDuration }
+        guard supportedProbeDurations.contains(probeDuration) else { throw TrialError.invalidProbeDuration }
         try Task.checkCancellation()
         let loadStart = now()
         let runtime = try await load()

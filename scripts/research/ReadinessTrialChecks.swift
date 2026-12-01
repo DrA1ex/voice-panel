@@ -8,7 +8,7 @@ struct ReadinessTrialChecks {
     @MainActor
     static func main() async throws {
         let speech: [Float] = [0.1, -0.2, 0.3]
-        for duration in [0, 1, 8] {
+        for duration in [0, 1, 2, 8] {
             var events: [String] = []
             var clock = 0.0
             let result = try await ReadinessTrial.run(

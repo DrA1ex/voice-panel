@@ -78,6 +78,7 @@ private struct Report: Encodable {
     let threads: Int
     let language: String
     let probeDuration: Int
+    let peakRSSScope = "processLifetime"
     let idleDuration: Int
     let samplePath: String
     let sampleCount: Int
@@ -106,7 +107,7 @@ struct WhisperReadinessProbe {
     static func main() async throws {
         let args = Array(CommandLine.arguments.dropFirst())
         guard args.count >= 8,
-            let probe = Int(args[1]), [0, 1, 8].contains(probe),
+            let probe = Int(args[1]), ReadinessTrial.supportedProbeDurations.contains(probe),
             let idle = Int(args[2]), (1...300).contains(idle),
             let threads = Int(args[3]), (1...16).contains(threads),
             let compute = WhisperComputeMode(rawValue: args[4]), [.cpu, .metal].contains(compute),
