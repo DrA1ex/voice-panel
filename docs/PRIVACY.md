@@ -22,6 +22,18 @@ in memory. Imported source files are not modified or copied into history.
 Benchmark JSON exports omit sample audio but may contain recognized text,
 reference text, microphone and Mac information, and notes you entered.
 
+Both **Keep microphone open between dictations** and its optional pre-press
+buffer are off by default. When enabled, the existing microphone can remain
+open for 10 seconds after a normal raw recording stop when voice processing is not requested (checked by the 250 ms
+liveness timer). Without the second opt-in, idle PCM is discarded immediately.
+With pre-press buffering enabled, a bounded in-memory ring retains recent PCM
+and only up to 200 ms before the next accepted hot-key press is included in
+recognition, plus any buffered audio after the press. The ring is cleared on
+expiry, cancellation, input change, sleep/wake, permission loss, disable, and
+quit. Idle ring PCM is never sent to debug-recording or history-audio callbacks
+or written to disk. Delayed live buffers are also sliced at the request time before recording callbacks; text produced from explicitly included pre-press audio is
+handled like other dictated text.
+
 **Save microphone recordings for debugging** is off by default. If enabled in
 the audio debugging section of History settings, each microphone recording is
 saved as a continuous 16 kHz mono WAV, including pauses, under:

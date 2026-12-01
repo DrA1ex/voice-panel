@@ -46,6 +46,8 @@ The environment controls speech detection; the profile controls how phrases
 are prepared for recognition. Start with a built-in profile before adjusting
 [advanced recognition tuning](RECOGNITION_TUNING.md).
 
+When macOS voice processing is requested, microphone linger is unavailable, including for a raw fallback session. Optional microphone linger (10 seconds) and pre-press capture (up to 200 ms before the next hot-key press) are separate, disabled-by-default General settings. Linger may reduce startup delay for repeated dictations, but keeps the microphone active and may affect battery or Bluetooth routing. Pre-press audio is buffered only while that microphone is already open; see [Privacy](PRIVACY.md#audio) for storage details.
+
 ## Record and review
 
 ## Quick start
@@ -54,7 +56,7 @@ The default shortcut is `Control + Option + Space`.
 
 1. Hold the shortcut and begin speaking. After microphone permission is available, VoicePanel opens the microphone immediately, even while a local model or voice detector is still preparing.
 2. Audio captured during preparation is buffered. The first second is always included; longer preparation audio follows **Workflow → Include audio captured while preparing**, which is enabled by default.
-3. Release the shortcut when you finish. VoicePanel keeps capturing for the configurable release tail, including while the recognizer or VAD is still preparing; the default is 300 ms. A second press during that interval continues the same recording.
+3. Release the shortcut when you finish. VoicePanel keeps capturing for the configurable release tail, including while the recognizer or VAD is still preparing; the default is 300 ms. An optional adaptive release tail waits for fresh quiet audio after release (200–600 ms, with up to 100 ms of delivery grace). A second press during either interval continues the same recording.
 4. Wait while the remaining audio is processed.
 5. VoicePanel copies the final text or opens it for review, according to your settings.
 
@@ -138,3 +140,7 @@ and recovery startup. Report reproducible problems in
 macOS version, Mac architecture, VoicePanel version, engine, and model. Use
 synthetic speech when demonstrating a problem and inspect any attached files
 for personal information.
+
+## Experimental microphone processing
+
+**macOS voice processing (experimental)** is off by default. It enables the system's duplex voice-processing unit independently of ASR and can expose Voice Isolation where supported. If the selected processed input cannot start, VoicePanel falls back to raw input for that session. Other audio volume and Bluetooth routing may change.

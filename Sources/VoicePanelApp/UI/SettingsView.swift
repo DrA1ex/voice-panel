@@ -391,6 +391,18 @@ struct SettingsView: View {
                     .foregroundStyle(.orange)
             }
 
+            Toggle("macOS voice processing (experimental)", isOn: $settings.voiceProcessingEnabled)
+                .accessibilityIdentifier("general.voice-processing")
+                .disabled(
+                    stateActivity.phase.isRecordingRelated || stateActivity.phase == .monitoring
+                        || modelBenchmark.isRunning
+                )
+            Text(
+                "Uses system voice processing and allows Voice Isolation where supported. VoicePanel uses raw input if the processed microphone cannot start. May change Bluetooth routing or playback volume."
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
+
             Picker("Environment", selection: $settings.microphoneEnvironmentProfile) {
                 ForEach(MicrophoneEnvironmentProfileID.allCases) { profile in
                     Text(profile.title).tag(profile)
@@ -409,6 +421,31 @@ struct SettingsView: View {
             )
             .font(.caption)
             .foregroundStyle(.tertiary)
+
+            Toggle("Keep microphone open between dictations", isOn: $settings.microphoneLingerEnabled)
+                .accessibilityIdentifier("general.microphone-linger")
+                .disabled(
+                    stateActivity.phase.isRecordingRelated || modelBenchmark.isRunning || settings.voiceProcessingEnabled
+                )
+            if settings.voiceProcessingEnabled {
+                Text("Microphone linger is unavailable while macOS voice processing is requested.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if settings.microphoneLingerEnabled {
+                Text(
+                    "The microphone stays active for up to 10 seconds after a completed recording. This can reduce the next recording's startup delay and may use more battery."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                Toggle("Include up to 200 ms before the next hot-key press", isOn: $settings.microphonePrePressEnabled)
+                    .accessibilityIdentifier("general.microphone-prepress")
+                    .disabled(stateActivity.phase.isRecordingRelated || modelBenchmark.isRunning)
+                Text(
+                    "A small in-memory audio buffer is kept only while the microphone is already open. Idle audio is not saved. Only the selected pre-press portion may be recognized with your next hot-key press."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
 
             if stateActivity.phase == .monitoring && presentationContext.isVisible {
                 SettingsLiveInputMonitoringView(
@@ -3304,19 +3341,27 @@ struct SettingsView: View {
             )
             .accessibilityIdentifier("workflow.release-tail-toggle")
             if settings.hotKeyReleaseTailEnabled {
-                HStack {
-                    Text("Release tail")
-                    Slider(
-                        value: $settings.hotKeyReleaseTailDuration,
-                        in: 0.2...HotKeyReleaseTailPolicy.maximumDuration,
-                        step: 0.1
-                    )
-                    Text("\(Int((settings.hotKeyReleaseTailDuration * 1_000).rounded())) ms")
-                        .monospacedDigit()
-                        .frame(width: 68, alignment: .trailing)
+                Toggle("Adaptive release tail", isOn: $settings.hotKeyReleaseTailAdaptive)
+                    .accessibilityIdentifier("workflow.release-tail-adaptive")
+                if settings.hotKeyReleaseTailAdaptive {
+                    Text("Waits for fresh quiet audio after release (200–600 ms, plus a short delivery grace).")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    HStack {
+                        Text("Release tail")
+                        Slider(
+                            value: $settings.hotKeyReleaseTailDuration,
+                            in: 0.2...HotKeyReleaseTailPolicy.maximumDuration,
+                            step: 0.1
+                        )
+                        Text("\(Int((settings.hotKeyReleaseTailDuration * 1_000).rounded())) ms")
+                            .monospacedDigit()
+                            .frame(width: 68, alignment: .trailing)
+                    }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("workflow.release-tail-controls")
                 }
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("workflow.release-tail-controls")
                 Text(
                     "VoicePanel continues capturing after the key is released, including while the recognizer or VAD is still preparing, so the end of a word is not cut off. Pressing the hot key again during this interval cancels the scheduled stop."
                 )
