@@ -119,6 +119,55 @@ let recognitionValidationChecks: [CheckCase] = [
         try expectEqual(pipeline.annotate(sampleValidationTarget).configuration?["removeSpeechFillers"], "enabled")
         try expectEqual(raw.annotate(sampleValidationTarget).configuration?["spokenFormatting"], "excluded")
     },
+    CheckCase(name: "recorded pipeline flags round trip without restoring private configuration") {
+        let cleanup = ConservativeSpeechCleanup(removesFillers: true, formatsSpokenCommands: false)
+        let pipeline = RecognitionBenchmarkFinalization(
+            pipelineValidation: true, mappings: "private alias => PrivateValue", replacementsEnabled: false,
+            speechCleanup: cleanup
+        )
+        let data = try JSONEncoder().encode(pipeline.annotate(sampleValidationTarget))
+        let target = try JSONDecoder().decode(RecognitionValidationTarget.self, from: data)
+        let options = RecognitionBenchmarkFinalization.RecordedOptions(target: target)
+        try expectEqual(options.replacementsEnabled, false)
+        try expectEqual(options.removesFillers, true)
+        try expectEqual(options.formatsSpokenCommands, false)
+        try expect(options.matches(replacementsEnabled: false, speechCleanup: cleanup), "same options did not match")
+        try expect(!options.matches(replacementsEnabled: true, speechCleanup: cleanup), "dictionary scope mismatch")
+        try expect(
+            !options.matches(
+                replacementsEnabled: false,
+                speechCleanup: .init(removesFillers: false, formatsSpokenCommands: false)
+            ),
+            "filler removal mismatch"
+        )
+        try expect(
+            !options.matches(
+                replacementsEnabled: false,
+                speechCleanup: .init(removesFillers: true, formatsSpokenCommands: true)
+            ),
+            "spoken formatting mismatch"
+        )
+        try expectEqual(target.configuration?["outputScripts"], "excluded")
+        try expect(!String(decoding: data, as: UTF8.self).contains("PrivateValue"), "mapping leaked")
+    },
+    CheckCase(name: "raw and legacy reports leave local finalization settings unchanged") {
+        let raw = RecognitionBenchmarkFinalization(
+            pipelineValidation: false, mappings: "alias => value", replacementsEnabled: true,
+            speechCleanup: .init(removesFillers: true, formatsSpokenCommands: true)
+        )
+        for target in [raw.annotate(sampleValidationTarget), sampleValidationTarget] {
+            let options = RecognitionBenchmarkFinalization.RecordedOptions(target: target)
+            try expectEqual(options.replacementsEnabled, nil)
+            try expectEqual(options.removesFillers, nil)
+            try expectEqual(options.formatsSpokenCommands, nil)
+            try expect(
+                options.matches(
+                    replacementsEnabled: true, speechCleanup: .init(removesFillers: true, formatsSpokenCommands: true)
+                ),
+                "excluded or missing fields overrode local settings"
+            )
+        }
+    },
     CheckCase(name: "offline timing without readiness decodes as unknown") {
         let data = Data(#"{"audioAnalysisDuration":0.5,"passes":[]}"#.utf8)
         let timing = try JSONDecoder().decode(RecognitionBenchmarkTiming.self, from: data)
