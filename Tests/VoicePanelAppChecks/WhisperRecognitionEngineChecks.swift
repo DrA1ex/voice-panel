@@ -170,14 +170,55 @@ private func require(_ condition: @autoclosure () -> Bool, _ message: String) th
     guard condition() else { throw EngineCheckFailure.failed(message) }
 }
 
-private func waitFor(_ semaphore: DispatchSemaphore) async -> Bool {
+private func waitFor(_ semaphore: DispatchSemaphore, timeout: DispatchTimeInterval = .seconds(5)) async -> Bool {
     await withCheckedContinuation { continuation in
         DispatchQueue.global().async {
             continuation.resume(
-                returning: semaphore.wait(timeout: .now() + .seconds(5)) == .success
+                returning: semaphore.wait(timeout: .now() + timeout) == .success
             )
         }
     }
+}
+
+private func checkDrainWaitsForUninterruptibleInference() async throws {
+    let entered = DispatchSemaphore(value: 0)
+    let release = DispatchSemaphore(value: 0)
+    let drained = DispatchSemaphore(value: 0)
+    defer { release.signal() }
+    let events = EngineEvents()
+    let engine = engine { _, _, _, _, _ in
+        entered.signal()
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global().async {
+                release.wait()
+                continuation.resume()
+            }
+        }
+        return result("late")
+    }
+    engine.onUpdate = { events.recordUpdate($0.segment) }
+    engine.onChunkOutcome = {
+        if case .completed(let id) = $0 { events.recordOutcome(id) }
+    }
+    try await engine.start(localeIdentifier: "en")
+    engine.append(chunk())
+    let started = await waitFor(entered)
+    try require(started, "native inference did not start")
+    engine.append(chunk())
+    engine.cancel()
+    let drain = Task {
+        await engine.cancelAndDrain()
+        drained.signal()
+    }
+    let early = await waitFor(drained, timeout: .milliseconds(150))
+    try require(!early, "cancelAndDrain returned while native inference was held")
+    release.signal()
+    let completed = await waitFor(drained)
+    try require(completed, "cancelAndDrain failed to join inference and reset")
+    await drain.value
+    try require(entered.wait(timeout: .now()) == .timedOut, "cancelled queued audio started inference")
+    try require(events.snapshot().updates.isEmpty, "cancelled inference published text")
+    try require(events.snapshot().outcomes.isEmpty, "cancelled inference published outcome")
 }
 
 private func checkCancelBeforeMetricCommitSuppressesStaleMetric() async throws {
@@ -365,6 +406,7 @@ private func checkSuccessiveWavesKeepDrainingBeforeStop() async throws {
 private struct WhisperRecognitionEngineChecksMain {
     static func main() async {
         let checks: [(String, () async throws -> Void)] = [
+            ("actual inference drain", checkDrainWaitsForUninterruptibleInference),
             ("metric publication", checkCancelBeforeMetricCommitSuppressesStaleMetric),
             ("revision publication", checkCancelBeforeRevisionCommitSuppressesRevisionAndOutcome),
             ("outcome publication", checkRestartBeforeOutcomeCommitSuppressesStaleOutcome),
