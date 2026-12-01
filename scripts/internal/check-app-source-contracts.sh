@@ -716,7 +716,7 @@ grep -Fq 'typecheck-vad-bridge.sh' "$ROOT_DIR/scripts/internal/test-suite.sh" \
     || fail "Silero VAD bridge must be type-checked outside macOS"
 grep -Fq 'typecheck-vad-download.sh' "$ROOT_DIR/scripts/internal/test-suite.sh" \
     || fail "Silero VAD download must be type-checked outside macOS"
-grep -Fq 'hallucinationGuardConfiguration: settings.hallucinationGuardConfiguration' "$COORDINATOR_FILE" \
+grep -Fq 'hallucinationGuardConfiguration: currentHallucinationGuardConfiguration' "$COORDINATOR_FILE" \
     || fail "result safety must be passed to local final recognition engines"
 
 

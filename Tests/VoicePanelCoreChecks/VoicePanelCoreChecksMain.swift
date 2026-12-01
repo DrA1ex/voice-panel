@@ -5,11 +5,13 @@ struct VoicePanelCoreChecksMain {
     static func main() {
         var checks: [CheckCase] = []
         checks.append(contentsOf: applicationArchitectureWarningPolicyChecks)
+        checks.append(contentsOf: applicationDictationProfileChecks)
         checks.append(contentsOf: audioSegmenterChecks)
         checks.append(contentsOf: captureTimelineChecks)
         checks.append(contentsOf: audioImportProgressChecks)
         checks.append(contentsOf: audioInputRecoveryPolicyChecks)
         checks.append(contentsOf: audioCaptureLivenessChecks)
+        checks.append(contentsOf: dictationDeliveryChecks)
         checks.append(contentsOf: draftFinalSegmentAlignmentChecks)
         checks.append(contentsOf: customOutputTransformationChecks)
         checks.append(contentsOf: finalizationFeedbackPolicyChecks)

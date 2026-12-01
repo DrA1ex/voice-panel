@@ -45,7 +45,8 @@ or focused field is read, and no context is transmitted.
 ## Audio
 
 Normal microphone sessions, imported audio, and benchmark samples are processed
-in memory. Imported source files are not modified or copied into history.
+in memory. Imported source files are not modified. Source audio retention in
+encrypted history is optional and off by default.
 Benchmark JSON exports omit sample audio but may contain recognized text,
 reference text, microphone and Mac information, and notes you entered.
 For verified PCM WAV benchmark fixtures, the export may also contain the
@@ -75,9 +76,45 @@ Choose no storage to keep future transcripts only in the current result session.
 Delete existing entries separately if you want to remove previously saved
 history. Resetting preferences preserves history and downloaded models.
 
+### Optional encrypted source audio
+
+Enable **Retain encrypted source audio** in History settings to save normalized
+16 kHz mono source audio for successful dictations and imported files with saved
+transcripts. Source audio is encrypted with the corresponding history key and
+stored separately from transcript checkpoints; no unencrypted temporary WAV
+file is created. The encrypted files include the record ID and key generation
+in their filenames, and have a maximum of 32 MiB per recording and 256 MiB in
+total (including recovery archives). If a limit is exceeded the transcript is
+still saved, but the audio is not retained. Turning the option off stops new
+audio retention without deleting previous audio.
+
+Playback and retry require unlocked history. Retry uses the current recognition
+model and creates a new transcript only after successful completion, without
+replacing the original. Cancelled or failed retries do not create new entries. Select a
+different model in Settings before retrying. Raw recognition text is retained
+for audio-enabled sessions and explicit retries, along with the final text and
+recognition model/profile metadata. Existing retention and pinning apply to
+the saved audio; deleting a transcript deletes its retained audio. Inaccessible
+recovery archives retain their audio under the original key until recovered
+or deleted with history. During recovery, audio is re-encrypted with the new history key before the old
+ciphertext is deleted. Interrupted recovery can be retried without losing the
+recovered audio.
+
+## Application profiles
+
+Optional application profiles use only the foreground application's bundle ID
+at recording start. Configured mappings and vocabulary are stored as ordinary
+local preferences; no window content, website URL, or document text is read.
+Global preferences are not modified when a profile is selected.
+
 ## Clipboard
 
 Automatic completion and Copy place transcript text on the macOS clipboard.
+Optional automatic paste requires Accessibility permission only when used; it
+checks the foreground application identity and sends Command-V, never Return.
+Paste & Restore holds clipboard representations temporarily in memory. The
+optional paste-last shortcut retains the last successful dictation in memory
+for the current app session, independently of encrypted history.
 Once copied, text is outside VoicePanel's encrypted history. Clipboard managers,
 other applications, and system clipboard features may retain it independently.
 
