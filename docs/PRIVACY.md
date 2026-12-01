@@ -18,7 +18,8 @@ do not send audio or transcript text to a hosted transcription service.
 ## Optional output script
 
 Advanced → Output Script is experimental and disabled by default. Enabling
-a user-selected executable requires explicit trust confirmation. It receives
+a user-selected executable requires explicit trust confirmation for the displayed
+path and arguments. Approval is rejected if the command has changed. It receives
 completed transcript text on stdin and may access your files or network; it
 is not sandboxed. No hosted provider is built in. Changing the command
 revokes approval and cancels an active script. Only enable trusted code, including future changes at the
@@ -47,6 +48,9 @@ Normal microphone sessions, imported audio, and benchmark samples are processed
 in memory. Imported source files are not modified or copied into history.
 Benchmark JSON exports omit sample audio but may contain recognized text,
 reference text, microphone and Mac information, and notes you entered.
+For verified PCM WAV benchmark fixtures, the export may also contain the
+source file's SHA-256 checksum. Verification reads the same bounded in-memory
+bytes used for decoding and does not create an audio copy on disk.
 
 **Save microphone recordings for debugging** is off by default. If enabled in
 the audio debugging section of History settings, each microphone recording is

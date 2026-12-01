@@ -76,6 +76,7 @@ enum PerformancePipelineStage: Equatable, Sendable {
 private struct ModelBenchmarkPassResult {
     let transcript: String
     let pipelineSummary: RecognitionPipelineValidationSummary?
+    let firstAcceptedChunkDuration: TimeInterval?
 }
 
 private struct ModelBenchmarkPreparedAudio: Sendable {
@@ -229,7 +230,8 @@ final class ModelBenchmarkRunner: ObservableObject {
     private let accumulator = ModelBenchmarkAudioAccumulator()
     private let inputDeviceMonitor = AudioInputDeviceMonitor()
     private var recordedSamples: [Float] = []
-    private var task: Task<Void, Never>?
+    private var sourceAudioSHA256: String?
+    private let benchmarkOperation = BenchmarkOperation()
     private var inputReconnectTask: Task<Void, Never>?
     private var inputRecoveryID = UUID()
     private var sampleRecordingSettings: AppSettings?
@@ -261,7 +263,7 @@ final class ModelBenchmarkRunner: ObservableObject {
         settings: AppSettings,
         environment: RecognitionValidationEnvironment
     ) {
-        guard !isRunning else { return }
+        guard !isRunning, !benchmarkOperation.isActive else { return }
         cancel()
 
         let selectedDeviceID = validatedInputSelection(settings: settings)
@@ -281,7 +283,7 @@ final class ModelBenchmarkRunner: ObservableObject {
         errorMessage = nil
         status = "Preparing microphone…"
 
-        task = Task { [weak self] in
+        startOperation(runID: currentRunID) { [weak self] in
             guard let self else { return }
             do {
                 let samples = try await self.captureSample(
@@ -289,8 +291,10 @@ final class ModelBenchmarkRunner: ObservableObject {
                     vadConfiguration: vadConfiguration,
                     runID: currentRunID
                 )
+                try Task.checkCancellation()
                 guard self.runID == currentRunID else { throw CancellationError() }
                 self.recordedSamples = samples
+                self.sourceAudioSHA256 = nil
                 self.recordedSampleDuration = Double(samples.count) / 16_000
                 self.sampleDisplayName = "Microphone sample"
                 self.sampleEnvironment = environment
@@ -300,10 +304,8 @@ final class ModelBenchmarkRunner: ObservableObject {
                 self.result = nil
                 self.progress = 1
                 self.status = "Recorded sample ready for testing."
-                self.isRunning = false
                 self.isRecordingSample = false
                 self.showsDeterminateProgress = false
-                self.task = nil
                 self.sampleRecordingSettings = nil
                 self.inputReconnectTask?.cancel()
                 self.inputReconnectTask = nil
@@ -316,11 +318,9 @@ final class ModelBenchmarkRunner: ObservableObject {
                     self.capture.stop(flushFinalChunk: false)
                     self.capture.onAudioBuffer = nil
                     self.accumulator.reset()
-                    self.isRunning = false
                     self.isRecordingSample = false
                     self.showsDeterminateProgress = false
                     self.stopRecordingRequested = false
-                    self.task = nil
                     self.progress = 0
                     self.pipelineStage = nil
                     self.status = "Sample recording could not be completed."
@@ -334,7 +334,7 @@ final class ModelBenchmarkRunner: ObservableObject {
     }
 
     func importSample(at url: URL) {
-        guard !isRunning else { return }
+        guard !isRunning, !benchmarkOperation.isActive else { return }
         cancel()
 
         let currentRunID = UUID()
@@ -345,10 +345,10 @@ final class ModelBenchmarkRunner: ObservableObject {
         errorMessage = nil
         status = "Importing audio…"
 
-        task = Task { [weak self] in
+        startOperation(runID: currentRunID) { [weak self] in
             guard let self else { return }
             do {
-                let decoded = try await AudioFileDecoder.decode(url: url) { progress in
+                let sample = try await AudioFileDecoder.decodeBenchmarkSample(url: url) { progress in
                     Task { @MainActor [weak self] in
                         guard let self, self.runID == currentRunID else { return }
                         self.progress = progress
@@ -359,8 +359,9 @@ final class ModelBenchmarkRunner: ObservableObject {
 
                 // AudioFileDecoder's contract is one 16 kHz mono conversion. Keep this
                 // decoded PCM immutable; every benchmark variation derives a fresh copy.
-                self.recordedSamples = decoded.samples
-                self.recordedSampleDuration = decoded.duration
+                self.recordedSamples = sample.audio.samples
+                self.sourceAudioSHA256 = sample.sourceAudioSHA256
+                self.recordedSampleDuration = sample.audio.duration
                 self.sampleDisplayName = url.lastPathComponent
                 self.sampleEnvironment = nil
                 self.runs.removeAll()
@@ -371,19 +372,15 @@ final class ModelBenchmarkRunner: ObservableObject {
                 self.pipelineSummary = nil
                 self.progress = 1
                 self.status = "Imported audio ready for testing."
-                self.isRunning = false
                 self.showsDeterminateProgress = false
-                self.task = nil
             } catch is CancellationError {
                 if self.runID == currentRunID { self.resetAfterCancellation() }
             } catch {
                 if self.runID == currentRunID {
-                    self.isRunning = false
                     self.showsDeterminateProgress = false
                     self.progress = 0
                     self.status = "Audio import could not be completed."
                     self.errorMessage = error.localizedDescription
-                    self.task = nil
                 }
             }
         }
@@ -398,7 +395,9 @@ final class ModelBenchmarkRunner: ObservableObject {
         sileroVADModels: SileroVADModelManager,
         whisperRuntime: WhisperRuntimeManager
     ) {
-        guard hasRecordedSample, !isRunning, settings.recognitionBackend == .whisper else { return }
+        guard hasRecordedSample, !isRunning, !benchmarkOperation.isActive,
+            settings.recognitionBackend == .whisper
+        else { return }
         cancel()
 
         let samples = recordedSamples
@@ -422,7 +421,7 @@ final class ModelBenchmarkRunner: ObservableObject {
         errorMessage = nil
         status = "Preparing Whisper comparison…"
 
-        task = Task { [weak self] in
+        startOperation(runID: currentRunID) { [weak self] in
             guard let self else { return }
             do {
                 let sileroRuntime: SileroVADRuntime?
@@ -469,6 +468,8 @@ final class ModelBenchmarkRunner: ObservableObject {
                         entry: entry,
                         samples: samples
                     )
+                    try Task.checkCancellation()
+                    guard self.runID == currentRunID else { throw CancellationError() }
                     let run = RecognitionValidationRun(
                         target: Self.comparisonTarget(target, entry: entry),
                         sampleDuration: execution.executedAudioDuration,
@@ -489,20 +490,16 @@ final class ModelBenchmarkRunner: ObservableObject {
 
                 guard self.runID == currentRunID else { throw CancellationError() }
                 self.status = "Whisper comparison complete"
-                self.isRunning = false
                 self.showsDeterminateProgress = false
                 self.progress = 1
-                self.task = nil
             } catch is CancellationError {
                 if self.runID == currentRunID { self.resetAfterCancellation() }
             } catch {
                 if self.runID == currentRunID {
-                    self.isRunning = false
                     self.showsDeterminateProgress = false
                     self.progress = 0
                     self.status = "Whisper comparison could not be completed."
                     self.errorMessage = error.localizedDescription
-                    self.task = nil
                 }
             }
         }
@@ -544,9 +541,18 @@ final class ModelBenchmarkRunner: ObservableObject {
         localONNXRuntime: LocalONNXRuntimeManager,
         russianCorrectionRuntime: RussianTextCorrectionRuntimeManager
     ) {
-        guard !isRunning, settings.recognitionBackend != .appleSpeech else { return }
+        guard !isRunning, !benchmarkOperation.isActive,
+            settings.recognitionBackend != .appleSpeech
+        else { return }
         cancel()
 
+        let finalization = RecognitionBenchmarkFinalization(
+            pipelineValidation: mode == .pipelineValidation,
+            mappings: settings.recognitionVocabularyReplacements,
+            replacementsEnabled: settings.recognitionVocabularyReplacementsEnabled,
+            speechCleanup: settings.conservativeSpeechCleanup
+        )
+        let target = finalization.annotate(target)
         let backend = settings.recognitionBackend
         let vadConfiguration = settings.makeVADConfiguration()
         let segmenterConfiguration = settings.makeFinalRecognitionSegmenterConfiguration()
@@ -606,7 +612,7 @@ final class ModelBenchmarkRunner: ObservableObject {
         errorMessage = nil
         status = "Loading \(backend.title)…"
 
-        task = Task { [weak self] in
+        startOperation(runID: currentRunID) { [weak self] in
             guard let self else { return }
             do {
                 let samples = try self.samplesForRun()
@@ -668,7 +674,10 @@ final class ModelBenchmarkRunner: ObservableObject {
                                     count: requestedRepetitions
                                 ),
                                 transcript: "",
-                                pipelineSummary: prepared.summary
+                                pipelineSummary: prepared.summary,
+                                benchmarkTiming: RecognitionBenchmarkTiming(
+                                    audioAnalysisDuration: prepared.analysisDuration
+                                )
                             ),
                             runID: currentRunID
                         )
@@ -684,16 +693,22 @@ final class ModelBenchmarkRunner: ObservableObject {
 
                 case .whisper:
                     let model = whisperModel
+                    let readyBeforePreparation = whisperRuntime.isReady(
+                        model, runtimeConfiguration: whisperRuntimeConfiguration
+                    )
+                    let preparationStartedAt = ContinuousClock.now
                     let runtime = try await whisperRuntime.prepare(
                         model,
                         runtimeConfiguration: whisperRuntimeConfiguration,
                         installIfNeeded: false
                     )
+                    let preparationDuration = preparationStartedAt.duration(to: .now).timeInterval
                     let repeated = try await self.runRepeatedInference(
                         title: model.title,
                         repetitions: requestedRepetitions,
                         runID: currentRunID,
-                        fixedAnalysisDuration: prepared.analysisDuration
+                        fixedAnalysisDuration: prepared.analysisDuration,
+                        finalization: finalization
                     ) { passIndex in
                         let processor = WhisperBoundaryProcessor(
                             configuration: whisperInferenceConfiguration,
@@ -745,24 +760,34 @@ final class ModelBenchmarkRunner: ObservableObject {
                             sampleDuration: Double(samples.count) / 16_000,
                             processingDurations: repeated.durations,
                             transcript: repeated.transcript,
-                            pipelineSummary: repeated.pipelineSummary
+                            pipelineSummary: repeated.pipelineSummary,
+                            benchmarkTiming: RecognitionBenchmarkTiming(
+                                audioAnalysisDuration: prepared.analysisDuration,
+                                modelPreparationDuration: preparationDuration,
+                                readyBeforePreparation: readyBeforePreparation,
+                                passes: repeated.passes
+                            )
                         ),
                         runID: currentRunID
                     )
 
                 case .gigaAM:
                     let model = gigaAMModel
+                    let readyBeforePreparation = gigaAMRuntime.isReady(model)
+                    let preparationStartedAt = ContinuousClock.now
                     let runtime = try await gigaAMRuntime.prepare(
                         model,
                         installIfNeeded: false,
                         numberOfThreads: gigaAMThreadCount,
                         provider: gigaAMProvider
                     )
+                    let preparationDuration = preparationStartedAt.duration(to: .now).timeInterval
                     let repeated = try await self.runRepeatedInference(
                         title: model.title,
                         repetitions: requestedRepetitions,
                         runID: currentRunID,
-                        fixedAnalysisDuration: prepared.analysisDuration
+                        fixedAnalysisDuration: prepared.analysisDuration,
+                        finalization: finalization
                     ) { passIndex in
                         let pass = try await self.runPass(
                             prepared: prepared,
@@ -804,7 +829,13 @@ final class ModelBenchmarkRunner: ObservableObject {
                             sampleDuration: Double(samples.count) / 16_000,
                             processingDurations: repeated.durations,
                             transcript: repeated.transcript,
-                            pipelineSummary: repeated.pipelineSummary
+                            pipelineSummary: repeated.pipelineSummary,
+                            benchmarkTiming: RecognitionBenchmarkTiming(
+                                audioAnalysisDuration: prepared.analysisDuration,
+                                modelPreparationDuration: preparationDuration,
+                                readyBeforePreparation: readyBeforePreparation,
+                                passes: repeated.passes
+                            )
                         ),
                         runID: currentRunID
                     )
@@ -813,17 +844,21 @@ final class ModelBenchmarkRunner: ObservableObject {
                     guard let model = localONNXModel else {
                         throw ModelBenchmarkError.modelUnavailable
                     }
+                    let readyBeforePreparation = localONNXRuntime.isReady(model)
+                    let preparationStartedAt = ContinuousClock.now
                     let runtime = try await localONNXRuntime.prepare(
                         model,
                         installIfNeeded: false,
                         numberOfThreads: localONNXThreadCount,
                         provider: localONNXProvider
                     )
+                    let preparationDuration = preparationStartedAt.duration(to: .now).timeInterval
                     let repeated = try await self.runRepeatedInference(
                         title: model.title,
                         repetitions: requestedRepetitions,
                         runID: currentRunID,
-                        fixedAnalysisDuration: prepared.analysisDuration
+                        fixedAnalysisDuration: prepared.analysisDuration,
+                        finalization: finalization
                     ) { passIndex in
                         try await self.runPass(
                             prepared: prepared,
@@ -853,7 +888,13 @@ final class ModelBenchmarkRunner: ObservableObject {
                             sampleDuration: Double(samples.count) / 16_000,
                             processingDurations: repeated.durations,
                             transcript: repeated.transcript,
-                            pipelineSummary: repeated.pipelineSummary
+                            pipelineSummary: repeated.pipelineSummary,
+                            benchmarkTiming: RecognitionBenchmarkTiming(
+                                audioAnalysisDuration: prepared.analysisDuration,
+                                modelPreparationDuration: preparationDuration,
+                                readyBeforePreparation: readyBeforePreparation,
+                                passes: repeated.passes
+                            )
                         ),
                         runID: currentRunID
                     )
@@ -867,11 +908,9 @@ final class ModelBenchmarkRunner: ObservableObject {
                     self.capture.stop(flushFinalChunk: false)
                     self.capture.onAudioBuffer = nil
                     self.accumulator.reset()
-                    self.isRunning = false
                     self.isRecordingSample = false
                     self.showsDeterminateProgress = false
                     self.stopRecordingRequested = false
-                    self.task = nil
                     self.progress = 0
                     self.pipelineStage = nil
                     self.status =
@@ -950,19 +989,43 @@ final class ModelBenchmarkRunner: ObservableObject {
         stopSamplePlayback(updateStatus: false)
         runID = UUID()
         stopRecordingRequested = false
-        task?.cancel()
-        task = nil
+        benchmarkOperation.cancel()
         inputReconnectTask?.cancel()
         inputReconnectTask = nil
         sampleRecordingSettings = nil
         capture.stop(flushFinalChunk: false)
         capture.onAudioBuffer = nil
         resetAfterCancellation()
+        if benchmarkOperation.isActive {
+            status = "Cancelling test…"
+        } else {
+            isRunning = false
+        }
+    }
+
+    private func startOperation(
+        runID currentRunID: UUID,
+        _ operation: @escaping @MainActor () async -> Void
+    ) {
+        benchmarkOperation.start(
+            onDrained: { [weak self] in
+                guard let self else { return }
+                if self.runID != currentRunID {
+                    self.resetAfterCancellation()
+                }
+                self.isRunning = false
+            },
+            operation: { [weak self] in
+                guard let self, self.runID == currentRunID, !Task.isCancelled else { return }
+                await operation()
+            }
+        )
     }
 
     func discardSample() {
         cancel()
         recordedSamples.removeAll(keepingCapacity: false)
+        sourceAudioSHA256 = nil
         recordedSampleDuration = 0
         sampleDisplayName = nil
         result = nil
@@ -1000,7 +1063,8 @@ final class ModelBenchmarkRunner: ObservableObject {
             environment: sampleEnvironment ?? fallbackEnvironment,
             referenceTranscript: referenceTranscript,
             notes: notes,
-            runs: runs
+            runs: runs,
+            sourceAudioSHA256: sourceAudioSHA256
         )
     }
 
@@ -1278,6 +1342,8 @@ final class ModelBenchmarkRunner: ObservableObject {
             AudioChunkBoundaryReason?
         ) async throws -> WhisperBenchmarkChunkClassification
     ) async throws -> ModelBenchmarkPassResult {
+        let startedAt = ContinuousClock.now
+        var firstAcceptedChunkDuration: TimeInterval?
         var accumulator = WhisperBenchmarkPassAccumulator()
         let chunkCount = prepared.chunks.count
 
@@ -1308,6 +1374,7 @@ final class ModelBenchmarkRunner: ObservableObject {
                 accumulator.previousAcceptedText,
                 accumulator.previousAcceptedBoundaryReason
             )
+            try Task.checkCancellation()
             let recognitionState = accumulator.consume(
                 classified,
                 chunk: chunk,
@@ -1315,6 +1382,9 @@ final class ModelBenchmarkRunner: ObservableObject {
                 hallucinationGuardConfiguration: hallucinationGuardConfiguration
             )
 
+            if firstAcceptedChunkDuration == nil, case .accepted = recognitionState {
+                firstAcceptedChunkDuration = startedAt.duration(to: .now).timeInterval
+            }
             if publishChunkRecognition {
                 updateChunkRecognition(at: chunkIndex, state: recognitionState)
             }
@@ -1340,7 +1410,8 @@ final class ModelBenchmarkRunner: ObservableObject {
                 : accumulator.transcript,
             pipelineSummary: prepared.summary?.withRejectedResultCount(
                 accumulator.rejectedResultCount
-            )
+            ),
+            firstAcceptedChunkDuration: firstAcceptedChunkDuration
         )
     }
 
@@ -1361,7 +1432,8 @@ final class ModelBenchmarkRunner: ObservableObject {
             let correction = try await runtime.correct(pass.transcript)
             return ModelBenchmarkPassResult(
                 transcript: correction.text.isEmpty ? pass.transcript : correction.text,
-                pipelineSummary: pass.pipelineSummary
+                pipelineSummary: pass.pipelineSummary,
+                firstAcceptedChunkDuration: pass.firstAcceptedChunkDuration
             )
         } catch is CancellationError {
             throw CancellationError()
@@ -1450,12 +1522,15 @@ final class ModelBenchmarkRunner: ObservableObject {
         repetitions: Int,
         runID currentRunID: UUID,
         fixedAnalysisDuration: TimeInterval,
+        finalization: RecognitionBenchmarkFinalization,
         operation: (Int) async throws -> ModelBenchmarkPassResult
     ) async throws -> (
         durations: [TimeInterval],
         transcript: String,
-        pipelineSummary: RecognitionPipelineValidationSummary?
+        pipelineSummary: RecognitionPipelineValidationSummary?,
+        passes: [RecognitionBenchmarkTiming.Pass]
     ) {
+        var passes: [RecognitionBenchmarkTiming.Pass] = []
         var durations: [TimeInterval] = []
         durations.reserveCapacity(repetitions)
         var transcript = ""
@@ -1472,11 +1547,19 @@ final class ModelBenchmarkRunner: ObservableObject {
                 : "Running \(title)… pass \(index + 1) of \(repetitions)"
             let startedAt = ContinuousClock.now
             let pass = try await operation(index)
-            durations.append(
-                fixedAnalysisDuration + startedAt.duration(to: .now).timeInterval
+            try Task.checkCancellation()
+            guard runID == currentRunID else { throw CancellationError() }
+            let finalizedText = finalization.finalize(pass.transcript)
+            let duration = startedAt.duration(to: .now).timeInterval
+            durations.append(fixedAnalysisDuration + duration)
+            passes.append(
+                RecognitionBenchmarkTiming.Pass(
+                    processingDuration: duration,
+                    firstAcceptedChunkDuration: pass.firstAcceptedChunkDuration
+                )
             )
-            if transcript.isEmpty || !pass.transcript.isEmpty {
-                transcript = pass.transcript
+            if transcript.isEmpty || !finalizedText.isEmpty {
+                transcript = finalizedText
             }
             if pipelineSummary == nil || pass.pipelineSummary?.rejectedResultCount ?? 0 > 0 {
                 pipelineSummary = pass.pipelineSummary
@@ -1484,7 +1567,7 @@ final class ModelBenchmarkRunner: ObservableObject {
             progress = Double(index + 1) / Double(repetitions)
         }
 
-        return (durations, transcript, pipelineSummary)
+        return (durations, transcript, pipelineSummary, passes)
     }
 
     private func pipelineProgress(
@@ -1932,14 +2015,11 @@ final class ModelBenchmarkRunner: ObservableObject {
             benchmarkResult.pipelineSummary == nil
             ? "Model benchmark complete"
             : "Pipeline validation complete"
-        isRunning = false
         isRecordingSample = false
         showsDeterminateProgress = false
-        task = nil
     }
 
     private func resetAfterCancellation() {
-        isRunning = false
         isRecordingSample = false
         showsDeterminateProgress = false
         stopRecordingRequested = false

@@ -2,6 +2,201 @@ import Foundation
 import VoicePanelCore
 
 let recognitionValidationChecks: [CheckCase] = [
+    CheckCase(name: "live benchmark uses first observed events and monotonic durations") {
+        let timeline = RecognitionLiveBenchmark(startedAt: 1)
+        timeline.capturedAudio(at: 2)
+        timeline.capturedAudio(at: 3)
+        timeline.preparingEngine(at: 3)
+        timeline.recognizerReady(at: 5)
+        timeline.publishedText(at: 6)
+        timeline.publishedText(at: 7)
+        timeline.released(at: 8)
+        timeline.released(at: 9)
+        try expectEqual(
+            timeline.finish(hasText: true, at: 10),
+            [
+                "startToCaptureSeconds": 1,
+                "timeToFirstTextSeconds": 4,
+                "releaseToFinalSeconds": 2,
+                "enginePreparationToReadySeconds": 2,
+                "captureToFinalSeconds": 8,
+            ]
+        )
+    },
+    CheckCase(name: "live benchmark clears superseded release and observes final-only text") {
+        let timeline = RecognitionLiveBenchmark(startedAt: 1)
+        timeline.capturedAudio(at: 2)
+        timeline.released(at: 3)
+        timeline.clearRelease()
+        timeline.released(at: 5)
+        try expectEqual(
+            timeline.finish(hasText: true, at: 8),
+            [
+                "startToCaptureSeconds": 1,
+                "timeToFirstTextSeconds": 6,
+                "releaseToFinalSeconds": 3,
+                "captureToFinalSeconds": 6,
+            ]
+        )
+    },
+    CheckCase(name: "live benchmark leaves absent text and hot-key release unmeasured") {
+        let timeline = RecognitionLiveBenchmark(startedAt: 1)
+        timeline.capturedAudio(at: 2)
+        try expectEqual(
+            timeline.finish(hasText: false, at: 5),
+            ["startToCaptureSeconds": 1, "captureToFinalSeconds": 3]
+        )
+    },
+    CheckCase(name: "live benchmark omits out-of-order durations") {
+        let timeline = RecognitionLiveBenchmark(startedAt: 4)
+        timeline.capturedAudio(at: 3)
+        timeline.released(at: 6)
+        timeline.publishedText(at: 2)
+        try expectEqual(
+            timeline.finish(hasText: false, at: 5),
+            ["captureToFinalSeconds": 2]
+        )
+    },
+    CheckCase(name: "validation report preserves source audio identity and legacy absence") {
+        let hash = String(repeating: "a", count: 64)
+        let report = RecognitionValidationReport(
+            environment: sampleValidationEnvironment,
+            referenceTranscript: "test",
+            notes: "",
+            runs: [],
+            sourceAudioSHA256: hash
+        )
+        let encoded = try JSONEncoder().encode(report)
+        let decoded = try JSONDecoder().decode(RecognitionValidationReport.self, from: encoded)
+        try expectEqual(decoded.sourceAudioSHA256, hash)
+        let legacyDecoder = JSONDecoder()
+        legacyDecoder.dateDecodingStrategy = .iso8601
+        let legacy = try legacyDecoder.decode(
+            RecognitionValidationReport.self,
+            from: Data(schemaVersionOneFixture.utf8)
+        )
+        try expectEqual(legacy.sourceAudioSHA256, nil)
+    },
+    CheckCase(name: "pipeline finalization snapshots explicit aliases but excludes raw model and scripts") {
+        let mappings = "свифт ю ай => SwiftUI\nprivate alias => PrivateValue"
+        let pipeline = RecognitionBenchmarkFinalization(
+            pipelineValidation: true, mappings: mappings, replacementsEnabled: true
+        )
+        let raw = RecognitionBenchmarkFinalization(
+            pipelineValidation: false, mappings: mappings, replacementsEnabled: true
+        )
+        let disabled = RecognitionBenchmarkFinalization(
+            pipelineValidation: true, mappings: mappings, replacementsEnabled: false
+        )
+        let text = "Свифт ю ай"
+        try expectEqual(pipeline.finalize(text), "SwiftUI")
+        try expectEqual(raw.finalize(text), text)
+        try expectEqual(disabled.finalize(text), text)
+        try expectEqual(pipeline.finalize(""), "")
+        let target = pipeline.annotate(sampleValidationTarget)
+        try expectEqual(target.configuration?["pronunciationReplacements"], "enabled")
+        try expectEqual(target.configuration?["outputScripts"], "excluded")
+        try expectEqual(raw.annotate(sampleValidationTarget).configuration?["pronunciationReplacements"], "excluded")
+        try expectEqual(
+            disabled.annotate(sampleValidationTarget).configuration?["pronunciationReplacements"], "disabled"
+        )
+        let exported = String(decoding: try JSONEncoder().encode(target), as: UTF8.self)
+        try expect(!exported.contains("private alias") && !exported.contains("PrivateValue"), "mapping leaked")
+    },
+    CheckCase(name: "pipeline validation applies speech cleanup before dictionary and excludes both for raw mode") {
+        let cleanup = ConservativeSpeechCleanup(removesFillers: true, formatsSpokenCommands: true)
+        let text = "Um, swift ui dictation comma hello"
+        let pipeline = RecognitionBenchmarkFinalization(
+            pipelineValidation: true, mappings: "swift ui => SwiftUI", replacementsEnabled: true,
+            speechCleanup: cleanup
+        )
+        let raw = RecognitionBenchmarkFinalization(
+            pipelineValidation: false, mappings: "swift ui => SwiftUI", replacementsEnabled: true,
+            speechCleanup: cleanup
+        )
+        try expectEqual(pipeline.finalize(text), "SwiftUI, hello")
+        try expectEqual(raw.finalize(text), text)
+        try expectEqual(pipeline.annotate(sampleValidationTarget).configuration?["removeSpeechFillers"], "enabled")
+        try expectEqual(raw.annotate(sampleValidationTarget).configuration?["spokenFormatting"], "excluded")
+    },
+    CheckCase(name: "recorded pipeline flags round trip without restoring private configuration") {
+        let cleanup = ConservativeSpeechCleanup(removesFillers: true, formatsSpokenCommands: false)
+        let pipeline = RecognitionBenchmarkFinalization(
+            pipelineValidation: true, mappings: "private alias => PrivateValue", replacementsEnabled: false,
+            speechCleanup: cleanup
+        )
+        let data = try JSONEncoder().encode(pipeline.annotate(sampleValidationTarget))
+        let target = try JSONDecoder().decode(RecognitionValidationTarget.self, from: data)
+        let options = RecognitionBenchmarkFinalization.RecordedOptions(target: target)
+        try expectEqual(options.replacementsEnabled, false)
+        try expectEqual(options.removesFillers, true)
+        try expectEqual(options.formatsSpokenCommands, false)
+        try expect(options.matches(replacementsEnabled: false, speechCleanup: cleanup), "same options did not match")
+        try expect(!options.matches(replacementsEnabled: true, speechCleanup: cleanup), "dictionary scope mismatch")
+        try expect(
+            !options.matches(
+                replacementsEnabled: false,
+                speechCleanup: .init(removesFillers: false, formatsSpokenCommands: false)
+            ),
+            "filler removal mismatch"
+        )
+        try expect(
+            !options.matches(
+                replacementsEnabled: false,
+                speechCleanup: .init(removesFillers: true, formatsSpokenCommands: true)
+            ),
+            "spoken formatting mismatch"
+        )
+        try expectEqual(target.configuration?["outputScripts"], "excluded")
+        try expect(!String(decoding: data, as: UTF8.self).contains("PrivateValue"), "mapping leaked")
+    },
+    CheckCase(name: "raw and legacy reports leave local finalization settings unchanged") {
+        let raw = RecognitionBenchmarkFinalization(
+            pipelineValidation: false, mappings: "alias => value", replacementsEnabled: true,
+            speechCleanup: .init(removesFillers: true, formatsSpokenCommands: true)
+        )
+        for target in [raw.annotate(sampleValidationTarget), sampleValidationTarget] {
+            let options = RecognitionBenchmarkFinalization.RecordedOptions(target: target)
+            try expectEqual(options.replacementsEnabled, nil)
+            try expectEqual(options.removesFillers, nil)
+            try expectEqual(options.formatsSpokenCommands, nil)
+            try expect(
+                options.matches(
+                    replacementsEnabled: true, speechCleanup: .init(removesFillers: true, formatsSpokenCommands: true)
+                ),
+                "excluded or missing fields overrode local settings"
+            )
+        }
+    },
+    CheckCase(name: "offline timing without readiness decodes as unknown") {
+        let data = Data(#"{"audioAnalysisDuration":0.5,"passes":[]}"#.utf8)
+        let timing = try JSONDecoder().decode(RecognitionBenchmarkTiming.self, from: data)
+        try expectEqual(timing.readyBeforePreparation, nil)
+    },
+    CheckCase(name: "offline benchmark timing survives report export") {
+        let timing = RecognitionBenchmarkTiming(
+            audioAnalysisDuration: 0.25,
+            modelPreparationDuration: 2,
+            readyBeforePreparation: false,
+            passes: [
+                .init(processingDuration: 1, firstAcceptedChunkDuration: 0.5),
+                .init(processingDuration: 0.75),
+            ]
+        )
+        let run = RecognitionValidationRun(
+            target: sampleValidationTarget,
+            sampleDuration: 5,
+            processingDurations: [1.25, 1],
+            transcript: "expected text",
+            benchmarkTiming: timing
+        )
+        let data = try JSONEncoder().encode(run)
+        let decoded = try JSONDecoder().decode(RecognitionValidationRun.self, from: data)
+        try expectEqual(decoded, run)
+        try expectEqual(decoded.benchmarkTiming, timing)
+        try expectApproximatelyEqual(decoded.processingDuration, 1.125, accuracy: 0.000_001)
+        try expectEqual(decoded.benchmarkTiming?.passes.last?.firstAcceptedChunkDuration, nil)
+    },
     CheckCase(name: "validation scorer ignores case and punctuation") {
         let score = try requireScore(
             reference: "VoicePanel, works well!",
@@ -198,6 +393,7 @@ let recognitionValidationChecks: [CheckCase] = [
         try expectEqual(report.schemaVersion, 1)
         try expectEqual(report.runs.count, 1)
         try expectEqual(report.runs[0].run.boundaryDiagnostics, [])
+        try expectEqual(report.runs[0].run.benchmarkTiming, nil)
         try expectEqual(report.runs[0].wordSubstitutions, 0)
         try expectEqual(report.runs[0].wordInsertions, 0)
         try expectEqual(report.runs[0].wordDeletions, 0)

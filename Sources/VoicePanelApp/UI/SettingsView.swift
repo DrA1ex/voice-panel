@@ -152,7 +152,7 @@ struct SettingsView: View {
     @State private var speechAuthorizationStatus = SFSpeechRecognizer.authorizationStatus()
     @State private var showsInstalledModels = false
     @State private var asksToDisableHistory = false
-    @State private var asksToEnableOutputScript = false
+    @State private var reviewedOutputScript: CustomOutputTransformation.Configuration?
     @State private var showsContextEditor = false
     @State private var showsVocabularyEditor = false
     @State private var showsSaveRecognitionPreset = false
@@ -294,15 +294,21 @@ struct SettingsView: View {
         }
         .confirmationDialog(
             "Trust this output script?",
-            isPresented: $asksToEnableOutputScript
-        ) {
+            isPresented: Binding(
+                get: { reviewedOutputScript != nil },
+                set: { if !$0 { reviewedOutputScript = nil } }
+            ),
+            presenting: reviewedOutputScript
+        ) { reviewed in
             Button("Trust and Enable", role: .destructive) {
-                settings.outputScriptEnabled = true
+                settings.authorizeOutputScript(reviewed)
             }
             Button("Cancel", role: .cancel) {}
-        } message: {
+        } message: { reviewed in
             Text(
-                "This executable receives your completed transcript, can access your files and network, and is not sandboxed. Enable only code you trust, including future changes to the executable at this path."
+                verbatim:
+                    "This executable receives your completed transcript, can access your files and network, and is not sandboxed. Enable only code you trust, including future changes to the executable at this path."
+                    + "\n\nExecutable: \(String(reflecting: reviewed.executablePath))\nArguments: \(reviewed.arguments)"
             )
         }
         .confirmationDialog(
@@ -1083,6 +1089,13 @@ struct SettingsView: View {
             // Runs created before configuration signatures were introduced remain viewable.
             return true
         }
+        let recordedOptions = RecognitionBenchmarkFinalization.RecordedOptions(target: result.target)
+        guard
+            recordedOptions.matches(
+                replacementsEnabled: performanceSettings.recognitionVocabularyReplacementsEnabled,
+                speechCleanup: performanceSettings.conservativeSpeechCleanup
+            )
+        else { return false }
         return performanceTestMode(for: result) == performanceTestMode
             && storedSignature == currentPerformanceConfigurationSignature
     }
@@ -1143,6 +1156,16 @@ struct SettingsView: View {
                         .foregroundStyle(.orange)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("performance.result-configuration-changed")
+                    }
+
+                    if result.target.configuration?["pronunciationReplacements"] == "enabled" {
+                        Text(
+                            "Pronunciation mappings are local and not saved in this setup. "
+                                + "Verify the same dictionary before rerunning."
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                     }
 
                     if let summary = result.pipelineSummary {
@@ -2307,14 +2330,14 @@ struct SettingsView: View {
                     get: { settings.outputScriptEnabled },
                     set: { enabled in
                         if enabled {
-                            asksToEnableOutputScript = true
+                            reviewedOutputScript = settings.outputScriptConfiguration
                         } else {
                             settings.outputScriptEnabled = false
                         }
                     }
                 )
             )
-            .disabled(!settings.outputScriptPath.hasPrefix("/"))
+            .disabled(!settings.outputScriptEnabled && !settings.outputScriptConfiguration.hasValidExecutableCommand)
             Text(
                 "Receives completed dictations and imports on stdin, returns text on stdout. May access files or network. Timeout: 5 seconds. Changed output requires review; errors keep the original. Editing the command revokes approval and cancels a running script."
             )
@@ -2760,6 +2783,11 @@ struct SettingsView: View {
     private var performanceConfigurationMatchesGeneral: Bool {
         completePerformanceConfigurationSignature(for: performanceSettings)
             == completePerformanceConfigurationSignature(for: settings)
+            && performanceSettings.removeSpeechFillersEnabled == settings.removeSpeechFillersEnabled
+            && performanceSettings.spokenFormattingEnabled == settings.spokenFormattingEnabled
+            && performanceSettings.recognitionVocabularyReplacementsEnabled
+                == settings.recognitionVocabularyReplacementsEnabled
+            && performanceSettings.recognitionVocabularyReplacements == settings.recognitionVocabularyReplacements
     }
 
     private var modelBenchmarkTargetMatchesGeneral: Bool {
@@ -2988,6 +3016,16 @@ struct SettingsView: View {
         guard performanceSettings.applyPerformanceConfigurationSnapshot(snapshot) else {
             showPerformanceConfigurationMessage("The selected run setup could not be restored.")
             return
+        }
+        let recordedOptions = RecognitionBenchmarkFinalization.RecordedOptions(target: run.target)
+        if let enabled = recordedOptions.replacementsEnabled {
+            performanceSettings.recognitionVocabularyReplacementsEnabled = enabled
+        }
+        if let enabled = recordedOptions.removesFillers {
+            performanceSettings.removeSpeechFillersEnabled = enabled
+        }
+        if let enabled = recordedOptions.formatsSpokenCommands {
+            performanceSettings.spokenFormattingEnabled = enabled
         }
         restoredPerformanceRunID = run.id
         installPerformanceSileroVADIfNeeded()
