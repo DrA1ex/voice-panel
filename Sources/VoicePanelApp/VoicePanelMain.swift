@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 
 private func voicePanelUncaughtExceptionHandler(_ exception: NSException) {
     DiagnosticLogger.shared.error(
@@ -14,6 +15,10 @@ private func voicePanelUncaughtExceptionHandler(_ exception: NSException) {
 @MainActor
 enum VoicePanelMain {
     static func main() {
+        let arguments = Array(CommandLine.arguments.dropFirst())
+        if arguments.first == "--local-api" {
+            exit(LocalTranscriptionCLI.run(arguments: Array(arguments.dropFirst())))
+        }
         NSSetUncaughtExceptionHandler(voicePanelUncaughtExceptionHandler)
 
         let application = NSApplication.shared

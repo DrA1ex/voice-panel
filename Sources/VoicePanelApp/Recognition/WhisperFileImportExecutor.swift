@@ -59,7 +59,7 @@ enum WhisperFileImportExecutor {
         decode: () async throws -> DecodedAudio,
         transcribeContinuous: (Engine, DecodedAudio) async throws -> WhisperContinuousAttemptOutcome,
         transcribeSegmented: (Engine, DecodedAudio, Bool) async throws -> Void,
-        cancelEngine: (Engine) -> Void,
+        cancelEngine: (Engine) async -> Void,
         beginFallback: (WhisperFileImportFallbackReason) -> Void
     ) async throws -> WhisperFileImportExecutionOutcome {
         switch route {
@@ -90,7 +90,8 @@ enum WhisperFileImportExecutor {
                 return outcome == .cancelled ? .cancelled : .completed
             }
 
-            cancelEngine(engine)
+            await cancelEngine(engine)
+            try Task.checkCancellation()
             beginFallback(.recognitionFailed)
             let fallbackEngine = try await prepareEngine(.standard)
             try await transcribeSegmented(fallbackEngine, decoded, true)

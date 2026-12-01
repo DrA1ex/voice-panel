@@ -42,6 +42,8 @@ OUTPUT_FILE="$TMP_DIR/whisper-file-import-checks"
     -L "$TMP_DIR" \
     -lVoicePanelCore \
     "$ROOT_DIR/Sources/VoicePanelApp/Recognition/RecognitionEngine.swift" \
+    "$ROOT_DIR/Sources/VoicePanelApp/Audio/BenchmarkPCMFile.swift" \
+    "$ROOT_DIR/Sources/VoicePanelApp/Audio/AudioFileDecoder.swift" \
     "$EXECUTOR_FILE" \
     "$CHECK_FILE" \
     -o "$OUTPUT_FILE"
