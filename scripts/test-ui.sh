@@ -344,10 +344,10 @@ if (( RUN_BOOTSTRAP )); then
     run_bootstrap_diagnostic
 fi
 
-SUITE_RESULT_ARGS=()
+SUITE_XCODEBUILD_ARGS=("${COMMON_XCODEBUILD_ARGS[@]}")
 if [[ "$RUN_MODE" != "quick" || -n "$TARGET_TEST" ]]; then
     remove_stale_ui_test_output "$RESULT_BUNDLE_PATH"
-    SUITE_RESULT_ARGS=(-resultBundlePath "$RESULT_BUNDLE_PATH")
+    SUITE_XCODEBUILD_ARGS+=(-resultBundlePath "$RESULT_BUNDLE_PATH")
 fi
 : > "$PROGRESS_PATH"
 echo "Running ${RUN_MODE} UI suite. XCUIAutomation will control the active macOS desktop while it runs."
@@ -355,8 +355,7 @@ suite_status=0
 run_xcodebuild_stage \
     "03-ui-test-suite" \
     "$SUITE_TIMEOUT_SECONDS" \
-    "${COMMON_XCODEBUILD_ARGS[@]}" \
-    "${SUITE_RESULT_ARGS[@]}" \
+    "${SUITE_XCODEBUILD_ARGS[@]}" \
     "${TEST_TIMEOUT_ARGS[@]}" \
     "${TEST_SELECTION_ARGS[@]}" \
     test-without-building || suite_status=$?
@@ -376,6 +375,6 @@ if (( suite_status != 0 )); then
     exit "$suite_status"
 fi
 
-if (( ${#SUITE_RESULT_ARGS[@]} > 0 )); then
+if [[ "$RUN_MODE" != "quick" || -n "$TARGET_TEST" ]]; then
     echo "UI test result bundle: $RESULT_BUNDLE_PATH"
 fi
