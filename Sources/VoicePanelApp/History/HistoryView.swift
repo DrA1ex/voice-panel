@@ -63,7 +63,9 @@ struct HistoryView: View {
             }
             Button("Cancel", role: .cancel) { pendingDeletion = nil }
         } message: { _ in
-            Text("This removes the saved text and any retained source audio from encrypted history. This action cannot be undone.")
+            Text(
+                "This removes the saved text and any retained source audio from encrypted history. This action cannot be undone."
+            )
         }
         .alert(
             "Start a New Encrypted History?",

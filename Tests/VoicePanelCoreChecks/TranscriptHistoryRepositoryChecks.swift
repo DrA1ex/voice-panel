@@ -253,7 +253,6 @@ let transcriptHistoryRepositoryChecks: [CheckCase] = [
         try expectEqual(countAfterExternalRemoval, 0)
     },
 
-
     CheckCase(name: "History audio is encrypted, authenticated and immutable") {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
