@@ -117,9 +117,11 @@ public struct MicrophonePrePressBuffer<Buffer> {
         guard time.isFinite else { return [] }
         let cutoff = time - (includeBeforeRequest ? MicrophoneLingerPolicy.prePressDuration : 0)
         return entries.compactMap { entry in
-            guard let frames = MicrophoneLingerPolicy.framesAtOrAfter(
-                cutoff, captureRange: entry.captureRange, frameCount: entry.frameCount
-            ) else { return nil }
+            guard
+                let frames = MicrophoneLingerPolicy.framesAtOrAfter(
+                    cutoff, captureRange: entry.captureRange, frameCount: entry.frameCount
+                )
+            else { return nil }
             let postRequestFrames = MicrophoneLingerPolicy.framesAtOrAfter(
                 time, captureRange: entry.captureRange, frameCount: entry.frameCount
             )
