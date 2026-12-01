@@ -112,7 +112,33 @@ private struct TranscriptPresentationChecks {
         try checkNativeWrappedRendering()
         try checkAnimationCatchup()
         try checkLongTranscriptUpdates()
-        print("All 10 native transcript presentation checks passed.")
+        try checkOutputScriptRestoration()
+        print("All 11 native transcript presentation checks passed.")
+    }
+
+    @MainActor
+    private static func checkOutputScriptRestoration() throws {
+        let state = AppState()
+        state.finalizeResult(processedText: "normal transcript")
+        try require(state.editableText == "normal transcript", "Default finalization changed")
+        try require(state.preOutputScriptText == nil, "Disabled script retained an original")
+
+        state.finalizeResult(processedText: "rewritten transcript", preOutputScriptText: "original transcript")
+        try require(state.editableText == "rewritten transcript", "Script result was not presented")
+        try require(state.preOutputScriptText == "original transcript", "Pre-script text was lost")
+        state.restorePreOutputScriptText()
+        try require(state.editableText == "original transcript", "Restoration did not recover original")
+        try require(state.preOutputScriptText == nil, "Restoration left a stale original")
+
+        state.finalizeResult(processedText: "rewritten again", preOutputScriptText: "original again")
+        state.resetForNewSession()
+        state.restorePreOutputScriptText()
+        try require(state.preOutputScriptText == nil && state.editableText.isEmpty, "New session leaked script text")
+        state.finalizeResult(processedText: "rewritten again", preOutputScriptText: "original again")
+        state.discardTranscriptContent()
+        state.restorePreOutputScriptText()
+        try require(state.preOutputScriptText == nil && state.editableText.isEmpty, "Dismissal leaked script text")
+        print("PASS  Script result review, restoration, and session isolation")
     }
 
     @MainActor
