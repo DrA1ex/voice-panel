@@ -112,8 +112,50 @@ let localTranscriptionProtocolChecks: [CheckCase] = [
         gate.clearTerminalResults()
         try expectEqual(gate.status(id: ids[4], now: now).status, .notFound)
     },
+    CheckCase(name: "Local transcription input accepts only bounded regular files") {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("audio.wav")
+        let symlink = directory.appendingPathComponent("link.wav")
+        let empty = directory.appendingPathComponent("empty.wav")
+        try Data([1, 2, 3]).write(to: file)
+        try Data().write(to: empty)
+        try FileManager.default.createSymbolicLink(at: symlink, withDestinationURL: file)
+        try expectEqual(LocalTranscriptionInput.fileURL(path: file.path, maximumBytes: 3), file)
+        try expectEqual(LocalTranscriptionInput.fileURL(path: file.path, maximumBytes: 2), nil)
+        try expectEqual(LocalTranscriptionInput.fileURL(path: symlink.path), nil)
+        try expectEqual(LocalTranscriptionInput.fileURL(path: directory.path), nil)
+        try expectEqual(LocalTranscriptionInput.fileURL(path: empty.path), nil)
+        try expectEqual(LocalTranscriptionInput.fileURL(path: "relative.wav"), nil)
+    },
+    CheckCase(name: "Disabling local transcription retires active admission and discards late private text") {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data([1, 2, 3]).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let token = LocalTranscriptionProtocol.makeCredential()
+        let id = UUID()
+        let request = LocalTranscriptionRequest(
+            credential: token, command: .submit, requestID: id, filePath: file.path
+        )
+        var handler = LocalTranscriptionRequestHandler()
+        try expectEqual(handler.handle(request, engineAvailable: false).status, .busy)
+        try expectEqual(handler.handle(request, engineAvailable: true).status, .accepted)
+        try expectEqual(handler.activeRequestID, id)
+        try expectEqual(handler.disable(), id)
+        try expectEqual(handler.disable(), nil)
+        try expectEqual(handler.activeRequestID, id)
+        try expect(handler.finish(id: id, outcome: .completed("private late result")), "lost termination")
+        try expectEqual(handler.activeRequestID, nil)
+        let status = handler.handle(
+            LocalTranscriptionRequest(credential: token, command: .status, requestID: id),
+            engineAvailable: true
+        )
+        try expectEqual(status.text, nil)
+        try expectEqual(handler.handle(request, engineAvailable: true).status, .failed)
+    },
 ]
-
 
 #if os(macOS)
     import Darwin

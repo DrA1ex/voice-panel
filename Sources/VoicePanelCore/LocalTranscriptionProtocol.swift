@@ -138,6 +138,28 @@ public enum LocalTranscriptionProtocol {
     }
 }
 
+/// Check local file metadata before handing the input to the coordinator.
+/// The decoder still independently enforces the decoded-sample limit.
+public enum LocalTranscriptionInput {
+    public static func fileURL(
+        path: String,
+        maximumBytes: Int = LocalTranscriptionProtocol.maximumFileBytes
+    ) -> URL? {
+        guard path.hasPrefix("/"), !path.utf8.contains(0),
+            path.utf8.count <= LocalTranscriptionProtocol.maximumFilePathBytes,
+            maximumBytes > 0
+        else { return nil }
+
+        let url = URL(fileURLWithPath: path, isDirectory: false)
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+            attributes[.type] as? FileAttributeType == .typeRegular,
+            let size = attributes[.size] as? NSNumber,
+            size.int64Value > 0, size.int64Value <= Int64(maximumBytes)
+        else { return nil }
+        return url
+    }
+}
+
 public enum LocalTranscriptionOutcome: Equatable, Sendable {
     case completed(String)
     case failed
