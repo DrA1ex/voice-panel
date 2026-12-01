@@ -137,7 +137,8 @@ private struct TranscriptPresentationChecks {
         state.editableText = "reviewed and edited transcript"
         try require(state.resultTextForHistory == "original transcript", "Unapproved edit reached history")
         state.acceptOutputScriptReview()
-        try require(state.resultTextForHistory == "reviewed and edited transcript", "Approved edit did not reach history")
+        try require(
+            state.resultTextForHistory == "reviewed and edited transcript", "Approved edit did not reach history")
         try require(state.preOutputScriptText == nil, "Approval retained stale script input")
         state.finalizeResult(processedText: "rewritten again", preOutputScriptText: "original again")
         state.phase = .idle
