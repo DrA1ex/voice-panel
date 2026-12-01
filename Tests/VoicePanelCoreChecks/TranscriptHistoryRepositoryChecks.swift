@@ -569,4 +569,42 @@ let transcriptHistoryRepositoryChecks: [CheckCase] = [
         try expectEqual(record.sourceHistoryRecordID, nil)
     },
 
+    CheckCase(name: "History audio recovery never removes a conflicting archived recording") {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let oldAudio = try TranscriptHistoryAudioRepository(
+            directory: directory, namespace: "old", key: Data(repeating: 1, count: 32),
+            maximumRecordingBytes: 32, maximumStorageBytes: 200
+        )
+        let newAudio = try TranscriptHistoryAudioRepository(
+            directory: directory, namespace: "new", key: Data(repeating: 2, count: 32),
+            maximumRecordingBytes: 32, maximumStorageBytes: 200
+        )
+        let id = UUID()
+        let archived = Data([1, 2, 3])
+        let conflicting = Data([4, 5, 6])
+        _ = try oldAudio.store(archived, for: id)
+        _ = try newAudio.store(conflicting, for: id)
+        var rejected = false
+        do {
+            _ = try newAudio.recover(from: oldAudio, for: id)
+        } catch TranscriptHistoryAudioRepository.StorageError.invalidPayload {
+            rejected = true
+        }
+        try expect(rejected, "conflicting audio cannot be silently discarded")
+        let oldCopy = try oldAudio.load(for: id)
+        let newCopy = try newAudio.load(for: id)
+        try expectEqual(oldCopy, archived)
+        try expectEqual(newCopy, conflicting)
+
+        try newAudio.prune(keeping: [])
+        _ = try newAudio.store(archived, for: id)
+        let recovered = try newAudio.recover(from: oldAudio, for: id)
+        try expectEqual(recovered, .alreadyStored)
+        let removedArchive = try oldAudio.load(for: id)
+        let preserved = try newAudio.load(for: id)
+        try expectEqual(removedArchive, nil)
+        try expectEqual(preserved, archived)
+    },
 ]

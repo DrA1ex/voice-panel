@@ -128,7 +128,7 @@ public final class TranscriptHistoryAudioRepository: @unchecked Sendable {
         do {
             defer { lock.unlock() }
             result = try storeLocked(audio, for: id, replacing: source.fileURL(for: id))
-            if result == .alreadyStored, try loadLocked(for: id) == nil {
+            if result == .alreadyStored, try loadLocked(for: id) != audio {
                 throw StorageError.invalidPayload
             }
         }
