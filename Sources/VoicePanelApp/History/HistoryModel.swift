@@ -438,9 +438,8 @@ final class HistoryModel: ObservableObject {
         do {
             let archives = try recoveryArchiveStore.archives()
             var recordSets = [try repository.load()]
-            var recoveredArchives: [
-                (TranscriptHistoryRecoveryArchive, TranscriptHistoryRepository, [TranscriptHistoryRecord])
-            ] = []
+            var recoveredArchives:
+                [(TranscriptHistoryRecoveryArchive, TranscriptHistoryRepository, [TranscriptHistoryRecord])] = []
             var recoveryFailures: [String] = []
 
             for archive in archives {
