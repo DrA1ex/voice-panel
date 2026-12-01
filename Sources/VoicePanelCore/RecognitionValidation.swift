@@ -47,6 +47,36 @@ public struct RecognitionValidationEnvironment: Codable, Equatable, Sendable {
     }
 }
 
+/// Timings for offline Performance Testing, not live capture/release latency.
+public struct RecognitionBenchmarkTiming: Codable, Equatable, Sendable {
+    public struct Pass: Codable, Equatable, Sendable {
+        public let processingDuration: TimeInterval
+        public let firstAcceptedChunkDuration: TimeInterval?
+
+        public init(
+            processingDuration: TimeInterval,
+            firstAcceptedChunkDuration: TimeInterval? = nil
+        ) {
+            self.processingDuration = processingDuration
+            self.firstAcceptedChunkDuration = firstAcceptedChunkDuration
+        }
+    }
+
+    public let audioAnalysisDuration: TimeInterval
+    public let modelPreparationDuration: TimeInterval?
+    public let passes: [Pass]
+
+    public init(
+        audioAnalysisDuration: TimeInterval,
+        modelPreparationDuration: TimeInterval? = nil,
+        passes: [Pass] = []
+    ) {
+        self.audioAnalysisDuration = audioAnalysisDuration
+        self.modelPreparationDuration = modelPreparationDuration
+        self.passes = passes
+    }
+}
+
 public struct RecognitionValidationRun: Codable, Equatable, Identifiable, Sendable {
     public let id: UUID
     public let testedAt: Date
@@ -56,6 +86,7 @@ public struct RecognitionValidationRun: Codable, Equatable, Identifiable, Sendab
     public let transcript: String
     public let pipelineSummary: RecognitionPipelineValidationSummary?
     public let boundaryDiagnostics: [WhisperBoundaryRepairDiagnostics]
+    public let benchmarkTiming: RecognitionBenchmarkTiming?
 
     public init(
         id: UUID = UUID(),
@@ -65,7 +96,8 @@ public struct RecognitionValidationRun: Codable, Equatable, Identifiable, Sendab
         processingDurations: [TimeInterval],
         transcript: String,
         pipelineSummary: RecognitionPipelineValidationSummary? = nil,
-        boundaryDiagnostics: [WhisperBoundaryRepairDiagnostics] = []
+        boundaryDiagnostics: [WhisperBoundaryRepairDiagnostics] = [],
+        benchmarkTiming: RecognitionBenchmarkTiming? = nil
     ) {
         self.id = id
         self.testedAt = testedAt
@@ -75,6 +107,7 @@ public struct RecognitionValidationRun: Codable, Equatable, Identifiable, Sendab
         self.transcript = transcript
         self.pipelineSummary = pipelineSummary
         self.boundaryDiagnostics = boundaryDiagnostics
+        self.benchmarkTiming = benchmarkTiming
     }
 
     public var processingDuration: TimeInterval {
@@ -117,6 +150,7 @@ public struct RecognitionValidationRun: Codable, Equatable, Identifiable, Sendab
         case transcript
         case pipelineSummary
         case boundaryDiagnostics
+        case benchmarkTiming
     }
 
     public init(from decoder: Decoder) throws {
@@ -139,6 +173,10 @@ public struct RecognitionValidationRun: Codable, Equatable, Identifiable, Sendab
                 [WhisperBoundaryRepairDiagnostics].self,
                 forKey: .boundaryDiagnostics
             ) ?? []
+        benchmarkTiming = try container.decodeIfPresent(
+            RecognitionBenchmarkTiming.self,
+            forKey: .benchmarkTiming
+        )
     }
 }
 
