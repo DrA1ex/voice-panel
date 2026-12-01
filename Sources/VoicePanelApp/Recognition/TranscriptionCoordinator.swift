@@ -2236,6 +2236,7 @@ final class TranscriptionCoordinator {
             (retainsHistoryAudioForSession && history.retainsSourceAudio) || sourceHistoryRecordID != nil
             ? currentResultText : nil
         let cleanupConfiguration = settings.transcriptPostProcessingConfiguration
+        let pronunciationDictionary = settings.pronunciationDictionary
         let shouldRunRussianCorrection = settings.usesGigaAMRussianCorrection
         state.statusMessage =
             cleanupConfiguration.isEnabled
@@ -2304,6 +2305,7 @@ final class TranscriptionCoordinator {
                 self.state.phase == .finalizing
             else { return }
 
+            finalText = pronunciationDictionary.replacing(in: finalText)
             self.transcriptPostProcessingTask = nil
             self.state.finalizeResult(
                 finalizedSegmentsOnly: finalizedSegmentsOnly,
