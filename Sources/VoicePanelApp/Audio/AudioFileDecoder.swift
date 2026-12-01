@@ -49,6 +49,7 @@ enum AudioFileDecoder {
         url: URL,
         progress: @escaping @Sendable (Double) -> Void
     ) async throws -> (audio: DecodedAudioFile, sourceAudioSHA256: String?) {
+        try Task.checkCancellation()
         if url.pathExtension.lowercased() == "wav" {
             let task = Task.detached(priority: .userInitiated) {
                 () throws -> (DecodedAudioFile, String)? in
