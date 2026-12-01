@@ -107,7 +107,8 @@ without this instrumentation retain the old format.
 Pipeline Validation snapshots the isolated performance setup's explicit pronunciation
 replacements and applies them after built-in cleanup and optional SAGE correction.
 Model Benchmark and the boundary comparison remain independent of dictionary
-replacements. No benchmark executes arbitrary output scripts. Report metadata
+replacements. None of the isolated Model Benchmark, Pipeline Validation or
+Whisper boundary comparison operations executes arbitrary output scripts. Report metadata
 records whether filler removal, spoken formatting and replacements were enabled,
 disabled, or excluded. Restore Setup restores known option flags; raw-mode and
 legacy absent fields leave those local settings unchanged. Private mapping entries
@@ -133,6 +134,10 @@ For live latency, launch the assembled app executable with opt-in diagnostics:
 VOICEPANEL_ASR_BENCHMARK=1 /Applications/VoicePanel.app/Contents/MacOS/VoicePanel
 ```
 
+This instrumentation observes normal hotkey dictation, not an isolated benchmark.
+It preserves configured output-script behavior, including the script's execution
+time when enabled. Disable output scripts for controlled live ASR timings;
+record whether scripts were enabled when measuring the complete configured path.
 Use the normal hotkey and inspect the completed recording's numeric metadata:
 
 ```bash

@@ -148,6 +148,41 @@ let customOutputTransformationChecks: [CheckCase] = [
         try expectEqual(result.outcome, .rejected)
         try expectEqual(result.text, "Read .env")
     },
+    CheckCase(name: "custom script protects exact Unicode path and identifier bytes") {
+        let config = scriptConfiguration("cat")
+        let tokens = [
+            ("/tmp/\u{e9}.txt", "/tmp/e\u{301}.txt"),
+            ("Caf\u{e9}ID", "Cafe\u{301}ID"),
+        ]
+        for (composed, decomposed) in tokens {
+            try expectEqual(composed, decomposed)
+            try expect(!composed.utf8.elementsEqual(decomposed.utf8), "Fixture must differ in bytes")
+            let original = "Read " + composed
+            let candidate = "Open " + decomposed
+            let result = CustomOutputTransformation.evaluate(original: original, configuration: config) {
+                .success(Data(candidate.utf8))
+            }
+            try expectEqual(result.outcome, .rejected)
+            try expect(result.text.utf8.elementsEqual(original.utf8), "Fallback changed protected bytes")
+
+            let preserved = "Open " + composed
+            let allowed = CustomOutputTransformation.evaluate(original: original, configuration: config) {
+                .success(Data(preserved.utf8))
+            }
+            try expectEqual(allowed.outcome, .applied)
+            try expect(allowed.text.utf8.elementsEqual(preserved.utf8), "Unchanged protected token was rejected")
+        }
+    },
+    CheckCase(name: "custom script policy permits normalization of unprotected prose") {
+        let original = "cafe\u{301}"
+        let candidate = "caf\u{e9}"
+        let config = scriptConfiguration("cat")
+        let result = CustomOutputTransformation.evaluate(original: original, configuration: config) {
+            .success(Data(candidate.utf8))
+        }
+        try expectEqual(result.outcome, .applied)
+        try expect(result.text.utf8.elementsEqual(candidate.utf8), "Ordinary prose normalization was rejected")
+    },
     CheckCase(name: "custom script invalid UTF-8 rejected") {
         try checkScript("printf '\\377'", outcome: .rejected)
     },
