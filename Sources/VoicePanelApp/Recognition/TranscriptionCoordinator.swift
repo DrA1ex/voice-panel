@@ -64,11 +64,6 @@ final class TranscriptionCoordinator {
     private var debugAudioRecordingSessionID: UUID?
     private var recognitionEngine: RecognitionEngine?
     private var localFileRequest: LocalFileTranscriptionSession?
-    // No implicit or synchronous substitute for actual engine termination.
-    // The production adapter is supplied once the reviewed engine drain
-    // contract is integrated; until then local admission is unavailable.
-    private let recognitionEngineDrain: (@MainActor (RecognitionEngine) async -> Void)?
-
     private var recognitionState: AppState {
         localFileRequest?.state ?? state
     }
@@ -133,8 +128,7 @@ final class TranscriptionCoordinator {
         russianCorrectionModels: RussianCorrectionModelManager,
         russianCorrectionRuntime: RussianTextCorrectionRuntimeManager,
         audioCapture: AudioCaptureService = AudioCaptureService(),
-        monitorsAudioInputDevices: Bool = true,
-        recognitionEngineDrain: (@MainActor (RecognitionEngine) async -> Void)? = nil
+        monitorsAudioInputDevices: Bool = true
     ) {
         self.state = state
         self.settings = settings
@@ -151,7 +145,6 @@ final class TranscriptionCoordinator {
         self.russianCorrectionModels = russianCorrectionModels
         self.russianCorrectionRuntime = russianCorrectionRuntime
         self.audioCapture = audioCapture
-        self.recognitionEngineDrain = recognitionEngineDrain
         if monitorsAudioInputDevices {
             inputDeviceMonitor.onChange = { [weak self] event in
                 Task { @MainActor in self?.audioInputDeviceDidChange(event) }
@@ -405,7 +398,7 @@ final class TranscriptionCoordinator {
                 let engine = try await self.makeRecognitionEngine()
                 try Task.checkCancellation()
                 guard self.operationID == currentOperationID else {
-                    await self.cancelEngineAndDrainIfAvailable(engine)
+                    await engine.cancelAndDrain()
                     return
                 }
 
@@ -428,7 +421,7 @@ final class TranscriptionCoordinator {
                 try await engine.start(localeIdentifier: self.settings.activeLanguageIdentifier)
                 try Task.checkCancellation()
                 guard self.operationID == currentOperationID else {
-                    await self.cancelEngineAndDrainIfAvailable(engine)
+                    await engine.cancelAndDrain()
                     return
                 }
 
@@ -439,7 +432,7 @@ final class TranscriptionCoordinator {
                 let sileroVAD = try await self.prepareVoiceActivityRuntime()
                 try Task.checkCancellation()
                 guard self.operationID == currentOperationID else {
-                    await self.cancelEngineAndDrainIfAvailable(engine)
+                    await engine.cancelAndDrain()
                     return
                 }
 
@@ -471,7 +464,7 @@ final class TranscriptionCoordinator {
 
                 guard self.operationID == currentOperationID else {
                     _ = self.audioCapture.stop(flushFinalChunk: false)
-                    await self.cancelEngineAndDrainIfAvailable(engine)
+                    await engine.cancelAndDrain()
                     return
                 }
 
@@ -525,38 +518,26 @@ final class TranscriptionCoordinator {
         }
     }
 
-    /// Legacy behavior remains unchanged until an actual drain implementation
-    /// is supplied. With that implementation, even cancelled UI sessions hold
-    /// the same admission lease until their admitted work has terminated.
+    /// Cancelled UI sessions hold recognition admission until their tasks
+    /// and all admitted native engine work have terminated.
     private func retireOrdinaryRecognition(
         _ engine: RecognitionEngine?,
         waitingFor tasks: [Task<Void, Never>?]
     ) {
         engine?.cancel()
-        guard let drain = recognitionEngineDrain,
-            let admission = state.reserveRecognitionAdmission(forCleanup: true)
-        else { return }
+        guard let admission = state.reserveRecognitionAdmission(forCleanup: true) else { return }
 
         if recognitionEngine === engine { recognitionEngine = nil }
         Task { [weak self] in
             for task in tasks { await task?.value }
-            if let engine { await drain(engine) }
+            if let engine { await engine.cancelAndDrain() }
             self?.state.releaseRecognitionAdmission(admission)
-        }
-    }
-
-    private func cancelEngineAndDrainIfAvailable(_ engine: RecognitionEngine) async {
-        if let drain = recognitionEngineDrain {
-            await drain(engine)
-        } else {
-            engine.cancel()
         }
     }
 
     /// The listener is constructed only by an explicitly enabled application
     /// lifecycle, once the production drain and benchmark binding are verified.
     func makeLocalTranscriptionService() throws -> LocalTranscriptionService {
-        guard recognitionEngineDrain != nil else { throw LocalTranscriptionSocketError.unavailable }
         return try LocalTranscriptionService(
             canStart: { [weak self] in self?.canStartLocalFileRequest ?? false },
             start: { [weak self] id, url, completion in
@@ -567,8 +548,7 @@ final class TranscriptionCoordinator {
     }
 
     var canStartLocalFileRequest: Bool {
-        recognitionEngineDrain != nil
-            && localFileRequest == nil
+        localFileRequest == nil
             && state.phase == .idle
             && state.canStartRecording
             && !audioCapture.hasActiveSession
@@ -603,9 +583,7 @@ final class TranscriptionCoordinator {
     }
 
     private func finishLocalFileRequest(_ outcome: LocalTranscriptionOutcome) {
-        guard let request = localFileRequest, let drain = recognitionEngineDrain,
-            request.beginTermination(outcome)
-        else { return }
+        guard let request = localFileRequest, request.beginTermination(outcome) else { return }
 
         // Immediately invalidate callbacks, but keep the admission lease until
         // both coordinator tasks and the actual engine have terminated.
@@ -629,7 +607,7 @@ final class TranscriptionCoordinator {
         Task { [weak self] in
             await importTask?.value
             await postProcessingTask?.value
-            if let engine { await drain(engine) }
+            if let engine { await engine.cancelAndDrain() }
             guard let self, self.localFileRequest === request else { return }
             self.localFileRequest = nil
             self.recordingInitiator = nil
@@ -715,7 +693,7 @@ final class TranscriptionCoordinator {
                         )
                         try Task.checkCancellation()
                         guard self.operationID == currentOperationID else {
-                            await self.cancelEngineAndDrainIfAvailable(engine)
+                            await engine.cancelAndDrain()
                             throw CancellationError()
                         }
                         return engine
@@ -745,7 +723,7 @@ final class TranscriptionCoordinator {
                         )
                     },
                     cancelEngine: { engine in
-                        await self.cancelEngineAndDrainIfAvailable(engine)
+                        await engine.cancelAndDrain()
                         if self.recognitionEngine === engine {
                             self.recognitionEngine = nil
                         }
@@ -805,7 +783,7 @@ final class TranscriptionCoordinator {
             return engine
         } catch {
             if localFileRequest?.isTerminating != true {
-                await cancelEngineAndDrainIfAvailable(engine)
+                await engine.cancelAndDrain()
             }
             if recognitionEngine === engine { recognitionEngine = nil }
             throw error
@@ -1627,7 +1605,6 @@ final class TranscriptionCoordinator {
     func stopRecording() {
         guard state.exclusiveRecognitionAdmission == nil else { return }
         inputReconnectTask?.cancel()
-        if recognitionEngineDrain == nil { inputReconnectTask = nil }
         hotKeyReleaseStopTask?.cancel()
         hotKeyReleaseStopTask = nil
         guard state.phase == .listening, let engine = recognitionEngine else { return }
@@ -1733,11 +1710,9 @@ final class TranscriptionCoordinator {
                 metadata: ["pendingChunks": String(self.recognitionState.pendingRecognitionWork.chunkCount)]
             )
             self.persistCurrentTranscriptCheckpoint(reason: "recognition timeout", force: true)
-            if self.recognitionEngineDrain != nil {
-                self.retireOrdinaryRecognition(
-                    engine, waitingFor: [self.startTask, self.inputReconnectTask]
-                )
-            }
+            self.retireOrdinaryRecognition(
+                engine, waitingFor: [self.startTask, self.inputReconnectTask]
+            )
             self.recognitionState.fail(
                 "Recognition did not finish all queued audio in time. The partial transcript was preserved.")
         }
@@ -2462,12 +2437,10 @@ final class TranscriptionCoordinator {
                 self.finishLocalFileRequest(outcome)
                 return
             }
-            if let drain = self.recognitionEngineDrain {
-                await self.startTask?.value
-                await self.inputReconnectTask?.value
-                if let engine = self.recognitionEngine { await drain(engine) }
-                guard !Task.isCancelled, self.operationID == finalizationOperationID else { return }
-            }
+            await self.startTask?.value
+            await self.inputReconnectTask?.value
+            if let engine = self.recognitionEngine { await engine.cancelAndDrain() }
+            guard !Task.isCancelled, self.operationID == finalizationOperationID else { return }
             var preOutputScriptText: String?
             if scriptConfiguration.enabled, !finalText.isEmpty,
                 self.state.pendingRecognitionWork.failedChunkCount == 0,
