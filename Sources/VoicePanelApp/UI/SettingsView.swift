@@ -135,6 +135,7 @@ struct SettingsView: View {
         _modelBenchmark = StateObject(
             wrappedValue: modelBenchmark
                 ?? ModelBenchmarkRunner(
+                    coordinator: coordinator,
                     monitorsAudioInputDevices: !AppRuntimeEnvironment.suppressesLiveServices
                 )
         )
@@ -6342,7 +6343,9 @@ enum SettingsPage: String, CaseIterable, Identifiable, Hashable {
 
         init(page: SettingsPage) {
             let environment = VoicePanelPreviewEnvironment()
-            let benchmark = ModelBenchmarkRunner(monitorsAudioInputDevices: false)
+            let benchmark = ModelBenchmarkRunner(
+                coordinator: environment.coordinator, monitorsAudioInputDevices: false
+            )
             if page == .performance {
                 benchmark.configurePreview(
                     visualization: VoicePanelPreviewData.pipelineVisualization,
