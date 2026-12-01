@@ -11,6 +11,19 @@ public struct CustomOutputTransformation: Sendable {
         public var protectedTerms: [String] = []
 
         public init() {}
+
+        public var hasValidExecutableCommand: Bool {
+            executablePath.hasPrefix("/") && !executablePath.contains("\0")
+                && !arguments.contains(where: { $0.contains("\0") })
+        }
+
+        /// Approval covers the exact executable path and argv, not canonically equivalent strings.
+        public func canAuthorizeExecutable(matching reviewed: Configuration) -> Bool {
+            hasValidExecutableCommand
+                && executablePath.utf8.elementsEqual(reviewed.executablePath.utf8)
+                && arguments.count == reviewed.arguments.count
+                && zip(arguments, reviewed.arguments).allSatisfy { $0.0.utf8.elementsEqual($0.1.utf8) }
+        }
     }
 
     public enum Outcome: Equatable, Sendable {
@@ -37,8 +50,7 @@ public struct CustomOutputTransformation: Sendable {
         }
         guard configuration.enabled else { return fallback(.disabled) }
         guard configuration.allowsExecutable else { return fallback(.consentRequired) }
-        guard configuration.executablePath.hasPrefix("/"), !configuration.executablePath.contains("\0"),
-            !configuration.arguments.contains(where: { $0.contains("\0") }),
+        guard configuration.hasValidExecutableCommand,
             (100...30_000).contains(configuration.timeoutMilliseconds),
             configuration.protectedTerms.count <= 128,
             configuration.protectedTerms.allSatisfy({ $0.utf8.count <= 256 && !$0.contains("\0") }),

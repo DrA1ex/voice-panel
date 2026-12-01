@@ -30,6 +30,48 @@ private func checkScript(
 }
 
 let customOutputTransformationChecks: [CheckCase] = [
+    CheckCase(name: "output script approval covers only the reviewed command") {
+        var reviewed = scriptConfiguration("cat")
+        reviewed.enabled = false
+        reviewed.allowsExecutable = false
+        var current = reviewed
+        try expect(current.canAuthorizeExecutable(matching: reviewed), "unchanged command rejected")
+        current.executablePath = "/bin/cat"
+        try expect(!current.canAuthorizeExecutable(matching: reviewed), "different path approved")
+        current = reviewed
+        current.arguments = ["cat", "-c"]
+        try expect(!current.canAuthorizeExecutable(matching: reviewed), "reordered arguments approved")
+        current = reviewed
+        current.arguments.append("")
+        try expect(!current.canAuthorizeExecutable(matching: reviewed), "extra empty argument approved")
+        current = reviewed
+        current.protectedTerms = ["different vocabulary"]
+        try expect(current.canAuthorizeExecutable(matching: reviewed), "unrelated setting invalidated command")
+    },
+    CheckCase(name: "output script consent compares path and argument bytes") {
+        let composed = "\u{e9}"
+        let decomposed = "e\u{301}"
+        try expectEqual(composed, decomposed)
+        var reviewed = scriptConfiguration("cat")
+        reviewed.executablePath = "/tmp/" + composed
+        reviewed.arguments = [composed]
+        var current = reviewed
+        current.executablePath = "/tmp/" + decomposed
+        try expect(!current.canAuthorizeExecutable(matching: reviewed), "different path bytes approved")
+        current = reviewed
+        current.arguments = [decomposed]
+        try expect(!current.canAuthorizeExecutable(matching: reviewed), "different argument bytes approved")
+    },
+    CheckCase(name: "invalid executable cannot receive trust approval") {
+        var command = scriptConfiguration("cat")
+        for path in ["cat", "/bin/cat\0suffix"] {
+            command.executablePath = path
+            try expect(!command.canAuthorizeExecutable(matching: command), "invalid path approved")
+        }
+        command.executablePath = "/bin/cat"
+        command.arguments = ["\0"]
+        try expect(!command.canAuthorizeExecutable(matching: command), "NUL argument approved")
+    },
     CheckCase(name: "custom script exact UTF-8 round trip") {
         try checkScript("cat", outcome: .applied)
     },
