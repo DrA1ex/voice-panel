@@ -545,6 +545,8 @@ final class TranscriptionCoordinator {
         recordingStartedAt = Date()
         currentHistoryRecordID = nil
         prepareHistorySession(sourceID: source.historyRecordID)
+        lastHistoryCheckpointText = ""
+        lastHistoryCheckpointAt = .distantPast
         importedAudioDuration = nil
         importFallbackDescription = nil
         cancelImportedChunkWaiters()
@@ -2230,7 +2232,8 @@ final class TranscriptionCoordinator {
             )
         }
         let rawText =
-            retainsHistoryAudioForSession || sourceHistoryRecordID != nil ? currentResultText : nil
+            (retainsHistoryAudioForSession && history.retainsSourceAudio) || sourceHistoryRecordID != nil
+            ? currentResultText : nil
         let cleanupConfiguration = settings.transcriptPostProcessingConfiguration
         let shouldRunRussianCorrection = settings.usesGigaAMRussianCorrection
         state.statusMessage =

@@ -65,8 +65,9 @@ for audio-enabled sessions and explicit retries, along with the final text and
 recognition model/profile metadata. Existing retention and pinning apply to
 the saved audio; deleting a transcript deletes its retained audio. Inaccessible
 recovery archives retain their audio under the original key until recovered
-or deleted with history. If the total cap prevents audio recovery, the original
-archive remains available for another recovery attempt after freeing space.
+or deleted with history. During recovery, audio is re-encrypted with the new history key before the old
+ciphertext is deleted. Interrupted recovery can be retried without losing the
+recovered audio.
 
 ## Clipboard
 

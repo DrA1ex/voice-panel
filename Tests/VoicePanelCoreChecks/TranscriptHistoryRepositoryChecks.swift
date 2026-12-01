@@ -449,4 +449,79 @@ let transcriptHistoryRepositoryChecks: [CheckCase] = [
         }
         try expect(rejected, "audio retention must require encrypted history")
     },
+
+    CheckCase(name: "History audio recovery does not require double the retained storage") {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let oldAudio = try TranscriptHistoryAudioRepository(
+            directory: directory, namespace: "old", key: Data(repeating: 1, count: 32),
+            maximumRecordingBytes: 32, maximumStorageBytes: 100
+        )
+        let newAudio = try TranscriptHistoryAudioRepository(
+            directory: directory, namespace: "new", key: Data(repeating: 2, count: 32),
+            maximumRecordingBytes: 32, maximumStorageBytes: 100
+        )
+        let audio = Data(repeating: 7, count: 32)
+        let id = UUID()
+        let stored = try oldAudio.store(audio, for: id)
+        try expectEqual(stored, .stored)
+        let migrated = try newAudio.recover(from: oldAudio, for: id)
+        try expectEqual(migrated, .stored)
+        let oldCopy = try oldAudio.load(for: id)
+        try expectEqual(oldCopy, nil)
+        let newCopy = try newAudio.load(for: id)
+        try expectEqual(newCopy, audio)
+    },
+    CheckCase(name: "History audio write failure does not alter an unrelated file") {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let occupied = directory.appendingPathComponent("audio")
+        let marker = Data("existing file".utf8)
+        try marker.write(to: occupied)
+        let repository = try TranscriptHistoryAudioRepository(
+            directory: occupied, key: Data(repeating: 42, count: 32),
+            maximumRecordingBytes: 32, maximumStorageBytes: 100
+        )
+        var rejected = false
+        do {
+            _ = try repository.store(Data(repeating: 7, count: 32), for: UUID())
+        } catch {
+            rejected = true
+        }
+        try expect(rejected, "write must fail instead of overwriting a non-directory")
+        let unchanged = try Data(contentsOf: occupied)
+        try expectEqual(unchanged, marker)
+    },
+    CheckCase(name: "History retry preserves original text and tracks raw text and model metadata") {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let repository = TranscriptHistoryRepository(
+            fileURL: directory.appendingPathComponent("history.enc"),
+            encryptionKey: Data(repeating: 42, count: 32)
+        )
+        let original = TranscriptHistoryRecord(
+            text: "original final", duration: 1, languageIdentifier: "en-US",
+            engineName: "Original", rawText: "original raw",
+            modelIdentifier: "model-a", profileIdentifier: "recommended"
+        )
+        let retry = TranscriptHistoryRecord(
+            text: "retry final", duration: 1, languageIdentifier: "en-US",
+            engineName: "Retry", rawText: "retry raw",
+            modelIdentifier: "model-b", profileIdentifier: "custom",
+            sourceHistoryRecordID: original.id
+        )
+        try repository.upsert(original)
+        try repository.upsert(retry)
+        let loaded = try repository.load()
+        try expectEqual(loaded.count, 2)
+        try expectEqual(loaded.first(where: { $0.id == original.id })?.text, "original final")
+        try expectEqual(loaded.first(where: { $0.id == retry.id })?.rawText, "retry raw")
+        try expectEqual(loaded.first(where: { $0.id == retry.id })?.modelIdentifier, "model-b")
+        try expectEqual(loaded.first(where: { $0.id == retry.id })?.profileIdentifier, "custom")
+        try expectEqual(loaded.first(where: { $0.id == retry.id })?.sourceHistoryRecordID, original.id)
+    },
 ]

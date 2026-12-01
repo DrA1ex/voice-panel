@@ -623,9 +623,12 @@ final class HistoryModel: ObservableObject {
             sourceAudioRecordIDs = []
             return
         }
+        let retainedIDs = Set(retainedRecords.map(\.id))
+        if let playingAudioRecordID, !retainedIDs.contains(playingAudioRecordID) {
+            stopSourceAudio()
+        }
         do {
             let audio = try sourceAudioRepository(repository, keyIdentifier: activeKeyIdentifier)
-            let retainedIDs = Set(retainedRecords.map(\.id))
             let archivedNamespaces = Set(try recoveryArchiveStore.archives().map(\.keyIdentifier))
             if !archivedNamespaces.contains(activeKeyIdentifier) {
                 try audio.prune(keeping: retainedIDs)
@@ -655,15 +658,10 @@ final class HistoryModel: ObservableObject {
         let activeAudio = try sourceAudioRepository(repository, keyIdentifier: activeKeyIdentifier)
         let available = try archivedAudio.availableRecordIDs().intersection(recordIDs)
         for id in available {
-            guard let audio = try archivedAudio.load(for: id) else { continue }
-            switch try activeAudio.store(audio, for: id) {
-            case .stored:
-                break
-            case .alreadyStored:
-                guard try activeAudio.load(for: id) != nil else {
-                    throw HistorySourceAudioError.notAvailable
-                }
-            case .capacityExceeded:
+            guard let result = try activeAudio.recover(from: archivedAudio, for: id) else {
+                throw HistorySourceAudioError.notAvailable
+            }
+            if result == .capacityExceeded {
                 throw HistorySourceAudioError.capacityExceeded
             }
         }

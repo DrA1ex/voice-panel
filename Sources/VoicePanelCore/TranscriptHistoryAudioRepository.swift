@@ -48,7 +48,10 @@ public final class TranscriptHistoryAudioRepository: @unchecked Sendable {
     public func store(_ audio: Data, for id: UUID) throws -> StoreResult {
         lock.lock()
         defer { lock.unlock() }
+        return try storeLocked(audio, for: id)
+    }
 
+    private func storeLocked(_ audio: Data, for id: UUID, replacing oldURL: URL? = nil) throws -> StoreResult {
         let url = fileURL(for: id)
         if FileManager.default.fileExists(atPath: url.path) {
             _ = try fileSize(url)
@@ -61,6 +64,7 @@ public final class TranscriptHistoryAudioRepository: @unchecked Sendable {
         let required = audio.count + Self.overhead
         var available = maximumStorageBytes
         for existingURL in try files() {
+            if existingURL.standardizedFileURL == oldURL?.standardizedFileURL { continue }
             let size = try fileSize(existingURL)
             guard size <= available else { return .capacityExceeded }
             available -= size
@@ -83,7 +87,10 @@ public final class TranscriptHistoryAudioRepository: @unchecked Sendable {
     public func load(for id: UUID) throws -> Data? {
         lock.lock()
         defer { lock.unlock() }
+        return try loadLocked(for: id)
+    }
 
+    private func loadLocked(for id: UUID) throws -> Data? {
         let url = fileURL(for: id)
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         let size = try fileSize(url)
@@ -103,6 +110,38 @@ public final class TranscriptHistoryAudioRepository: @unchecked Sendable {
             throw StorageError.invalidPayload
         }
         return Data(plaintext.dropFirst(identity.count))
+    }
+
+    /// Recover audio from another key generation in the same store. The old
+    /// ciphertext counts as replacement capacity, not additional retained data.
+    /// The caller serializes archive recovery with ordinary history mutations.
+    /// If interrupted after the new atomic write, retry verifies the new copy
+    /// before removing the old one.
+    public func recover(from source: TranscriptHistoryAudioRepository, for id: UUID) throws -> StoreResult? {
+        guard directory.standardizedFileURL == source.directory.standardizedFileURL,
+            namespace != source.namespace
+        else { throw StorageError.invalidNamespace }
+        guard let audio = try source.load(for: id) else { return nil }
+
+        let result: StoreResult
+        lock.lock()
+        do {
+            defer { lock.unlock() }
+            result = try storeLocked(audio, for: id, replacing: source.fileURL(for: id))
+            if result == .alreadyStored, try loadLocked(for: id) == nil {
+                throw StorageError.invalidPayload
+            }
+        }
+        if result != .capacityExceeded {
+            try source.remove(for: id)
+        }
+        return result
+    }
+
+    private func remove(for id: UUID) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        try FileManager.default.removeItem(at: fileURL(for: id))
     }
 
     /// Remove recordings whose transcript no longer exists, including orphaned
