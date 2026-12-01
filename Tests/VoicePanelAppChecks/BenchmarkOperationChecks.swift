@@ -8,7 +8,29 @@ private enum BenchmarkOperationCheckError: Error {
 @MainActor
 struct BenchmarkOperationChecks {
     static func main() async throws {
-        let operation = BenchmarkOperation()
+        var activeAdmission: UUID? = UUID()
+        var releases: [UUID] = []
+        let operation = BenchmarkOperation(
+            acquire: {
+                guard activeAdmission == nil else { return nil }
+                let id = UUID()
+                activeAdmission = id
+                return id
+            },
+            release: { id in
+                if activeAdmission == id {
+                    activeAdmission = nil
+                    releases.append(id)
+                }
+            }
+        )
+        guard !operation.reserve(), !operation.isActive, releases.isEmpty else {
+            throw BenchmarkOperationCheckError.failed("Busy coordinator admitted a benchmark")
+        }
+        activeAdmission = nil
+        guard operation.reserve(), let initialAdmission = activeAdmission else {
+            throw BenchmarkOperationCheckError.failed("Idle coordinator refused a benchmark")
+        }
         var releaseWorker: CheckedContinuation<Void, Never>?
         var observedCancellation = false
         var drainCount = 0
@@ -33,21 +55,28 @@ struct BenchmarkOperationChecks {
         let remainedActive = operation.isActive
         let prematurelyDrained = drainCount != 0
         let duplicateAccepted = operation.start(onDrained: {}, operation: {})
+        let competingReservation = operation.reserve()
+        let heldWhileCancelling = activeAdmission == initialAdmission && releases.isEmpty
 
         releaseWorker?.resume()
         releaseWorker = nil
         try await waitUntil { drainCount == 1 }
-        guard remainedActive, !prematurelyDrained, !duplicateAccepted,
-            observedCancellation, !operation.isActive
+        guard remainedActive, !prematurelyDrained, !duplicateAccepted, !competingReservation,
+            heldWhileCancelling, observedCancellation, !operation.isActive,
+            activeAdmission == nil, releases == [initialAdmission]
         else {
             throw BenchmarkOperationCheckError.failed("Cancellation released ownership before actual drain")
         }
 
-        guard operation.start(onDrained: { drainCount += 1 }, operation: {}) else {
+        guard operation.reserve(), let secondAdmission = activeAdmission,
+            operation.start(onDrained: { drainCount += 1 }, operation: {})
+        else {
             throw BenchmarkOperationCheckError.failed("Operation not readmitted after drain")
         }
         try await waitUntil { drainCount == 2 }
-        guard !operation.isActive else {
+        guard !operation.isActive, activeAdmission == nil,
+            releases == [initialAdmission, secondAdmission], secondAdmission != initialAdmission
+        else {
             throw BenchmarkOperationCheckError.failed("Completed operation remained active")
         }
         print("Benchmark operation cancellation, actual drain and readmission checks passed.")
