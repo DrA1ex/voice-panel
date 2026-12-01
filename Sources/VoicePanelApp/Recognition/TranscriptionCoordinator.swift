@@ -86,6 +86,8 @@ final class TranscriptionCoordinator {
     private let inputDeviceMonitor = AudioInputDeviceMonitor()
     private let diagnostics = DiagnosticLogger.shared
     private let captureMetricsMailbox = LatestCaptureMetricsMailbox()
+    private let liveBenchmarkEnabled = ProcessInfo.processInfo.environment["VOICEPANEL_ASR_BENCHMARK"] == "1"
+    private var liveBenchmark: RecognitionLiveBenchmark?
     private let debugAudioRecordingStore = DebugAudioRecordingStore()
     private var capturedAudioSessionID: UUID?
     private var historyAudioCapture: HistoryAudioCaptureBuffer?
@@ -194,6 +196,7 @@ final class TranscriptionCoordinator {
                     )
                 else { throw AudioCaptureError.noDeferredCapture }
                 stopAfterPreparation = false
+                liveBenchmark?.clearRelease()
                 state.statusMessage = "Recording · preparing recognizer"
                 diagnostics.info("Deferred preparation stop cancelled by a new hot-key press")
             } catch {
@@ -212,6 +215,7 @@ final class TranscriptionCoordinator {
         {
             hotKeyReleaseStopTask?.cancel()
             hotKeyReleaseStopTask = nil
+            liveBenchmark?.clearRelease()
             state.statusMessage =
                 state.phase == .preparing
                 ? "Preparing · hold hot key to record"
@@ -223,6 +227,11 @@ final class TranscriptionCoordinator {
     }
 
     func stopHotKeyRecording() {
+        if recordingInitiator == .hotKeyHold,
+            state.phase == .preparing || state.phase == .listening
+        {
+            liveBenchmark?.released()
+        }
         let delay = HotKeyReleaseTailPolicy.scheduledDuration(
             isEnabled: settings.hotKeyReleaseTailEnabled,
             configuredDuration: settings.hotKeyReleaseTailDuration,
@@ -304,6 +313,7 @@ final class TranscriptionCoordinator {
             state.statusMessage = "Finishing captured audio when the recognizer is ready…"
             diagnostics.info("Hot-key release deferred until preparation finishes")
         case .latchHotKey:
+            liveBenchmark?.clearRelease()
             stopAfterPreparation = false
             recordingInitiator = .hotKeyLatched
             state.latchHotKeyRecording()
@@ -343,6 +353,7 @@ final class TranscriptionCoordinator {
         dictationDelivery.cancelPending()
         operationID = UUID()
         finalizedOperationID = nil
+        liveBenchmark = liveBenchmarkEnabled ? RecognitionLiveBenchmark() : nil
         recordingInitiator = initiator
         dictationTarget = DictationDeliveryService.foregroundTarget()
         applicationSession.begin(
@@ -416,6 +427,7 @@ final class TranscriptionCoordinator {
                     ]
                 )
 
+                self.liveBenchmark?.preparingEngine()
                 let engine = try await self.makeRecognitionEngine()
                 try Task.checkCancellation()
                 guard self.operationID == currentOperationID else {
@@ -489,6 +501,7 @@ final class TranscriptionCoordinator {
                     return
                 }
 
+                self.liveBenchmark?.recognizerReady()
                 self.state.clearPreparation()
                 self.state.phase = .listening
                 self.diagnostics.info(
@@ -582,6 +595,7 @@ final class TranscriptionCoordinator {
         dictationDelivery.cancelPending()
         operationID = UUID()
         finalizedOperationID = nil
+        liveBenchmark = nil
         recordingInitiator = .menu
         dictationTarget = nil
         endApplicationSession()
@@ -1668,6 +1682,7 @@ final class TranscriptionCoordinator {
     }
 
     private func discardTooShortRecording(engine: RecognitionEngine?) {
+        liveBenchmark = nil
         let stopResult = audioCapture.stop(flushFinalChunk: false)
         endDebugAudioRecording()
         let heldDuration = Date().timeIntervalSince(recordingStartedAt ?? Date())
@@ -1728,6 +1743,7 @@ final class TranscriptionCoordinator {
     }
 
     func cancelCurrentSession(showFeedback: Bool = true) {
+        liveBenchmark = nil
         inputReconnectTask?.cancel()
         inputReconnectTask = nil
         dictationDelivery.cancelPending()
@@ -1782,6 +1798,7 @@ final class TranscriptionCoordinator {
 
     func startMonitoring() {
         guard state.phase == .idle || state.phase == .result || state.phase == .failed else { return }
+        liveBenchmark = nil
         persistEditedResultIfNeeded()
         dictationDelivery.cancelPending()
         discardHistoryAudio()
@@ -2480,6 +2497,15 @@ final class TranscriptionCoordinator {
             self.state.beginVocabularyLearning(
                 sessionID: finalizationOperationID, enabled: self.settings.recognitionVocabularyLearningEnabled
             )
+            if let benchmark = self.liveBenchmark {
+                var timingMetadata = benchmark.finish(
+                    hasText: !TranscriptTextMerger.isEffectivelyEmpty(self.currentResultText)
+                ).mapValues { String(format: "%.6f", $0) }
+                timingMetadata["operation"] = finalizationOperationID.uuidString
+                timingMetadata["engine"] = self.currentEngineName
+                self.diagnostics.info("ASR live benchmark completed", metadata: timingMetadata)
+                self.liveBenchmark = nil
+            }
             var metadata = [
                 "characters": String(self.currentResultText.count),
                 "finalizedOnly": String(finalizedSegmentsOnly),
@@ -2765,6 +2791,9 @@ final class TranscriptionCoordinator {
         let updates = pendingRecognitionUpdates
         pendingRecognitionUpdates.removeAll(keepingCapacity: true)
         state.applyRecognitionUpdates(updates)
+        if let liveBenchmark, !TranscriptTextMerger.isEffectivelyEmpty(state.combinedTranscript) {
+            liveBenchmark.publishedText()
+        }
     }
 
     private func cancelRecognitionUpdateFlush(discardPending: Bool) {
@@ -2919,7 +2948,11 @@ final class TranscriptionCoordinator {
 
         let callbackOperationID = operationID
         let captureMetricsMailbox = captureMetricsMailbox
-        audioCapture.onMetrics = { [captureMetricsMailbox] metrics in
+        let liveBenchmark = liveBenchmark
+        audioCapture.onMetrics = { [captureMetricsMailbox, liveBenchmark] metrics in
+            if metrics.recordingDuration > 0 {
+                liveBenchmark?.capturedAudio()
+            }
             captureMetricsMailbox.submit(metrics, operationID: callbackOperationID)
         }
 

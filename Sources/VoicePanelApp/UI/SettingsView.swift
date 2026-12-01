@@ -174,6 +174,7 @@ struct SettingsView: View {
     @State private var performanceWhisperComparisonAdvancedExpanded = false
     @State private var whisperComparisonEdgePadding: TimeInterval = 0
     @State private var whisperComparisonMaximumChunkOffset: TimeInterval = 0
+    @State private var includeShortUtteranceCandidate = false
     @State private var asksToReplacePerformanceSample = false
     @State private var isRestoringPerformanceRunConfiguration = false
     @State private var restoredPerformanceRunID: UUID?
@@ -1092,6 +1093,13 @@ struct SettingsView: View {
             // Runs created before configuration signatures were introduced remain viewable.
             return true
         }
+        let recordedOptions = RecognitionBenchmarkFinalization.RecordedOptions(target: result.target)
+        guard
+            recordedOptions.matches(
+                replacementsEnabled: performanceSettings.recognitionVocabularyReplacementsEnabled,
+                speechCleanup: performanceSettings.conservativeSpeechCleanup
+            )
+        else { return false }
         return performanceTestMode(for: result) == performanceTestMode
             && storedSignature == currentPerformanceConfigurationSignature
     }
@@ -1152,6 +1160,16 @@ struct SettingsView: View {
                         .foregroundStyle(.orange)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("performance.result-configuration-changed")
+                    }
+
+                    if result.target.configuration?["pronunciationReplacements"] == "enabled" {
+                        Text(
+                            "Pronunciation mappings are local and not saved in this setup. "
+                                + "Verify the same dictionary before rerunning."
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                     }
 
                     if let summary = result.pipelineSummary {
@@ -1523,6 +1541,8 @@ struct SettingsView: View {
                         .frame(width: 90)
                         .accessibilityIdentifier("performance.whisper-forced-cut-offset")
                     }
+                    Toggle("Include short whole-utterance candidate (≤10 s)", isOn: $includeShortUtteranceCandidate)
+                        .accessibilityIdentifier("performance.whisper-short-utterance-candidate")
                     Text(
                         "Padding is applied to a fresh 16 kHz copy before VAD. The offset adjusts the selected profile's maximum chunk duration within 2–30 seconds."
                     )
@@ -2767,6 +2787,11 @@ struct SettingsView: View {
     private var performanceConfigurationMatchesGeneral: Bool {
         completePerformanceConfigurationSignature(for: performanceSettings)
             == completePerformanceConfigurationSignature(for: settings)
+            && performanceSettings.removeSpeechFillersEnabled == settings.removeSpeechFillersEnabled
+            && performanceSettings.spokenFormattingEnabled == settings.spokenFormattingEnabled
+            && performanceSettings.recognitionVocabularyReplacementsEnabled
+                == settings.recognitionVocabularyReplacementsEnabled
+            && performanceSettings.recognitionVocabularyReplacements == settings.recognitionVocabularyReplacements
     }
 
     private var modelBenchmarkTargetMatchesGeneral: Bool {
@@ -2956,6 +2981,7 @@ struct SettingsView: View {
             target: currentValidationTarget,
             edgePadding: whisperComparisonEdgePadding,
             maximumChunkDurationOffset: whisperComparisonMaximumChunkOffset,
+            includeShortUtteranceCandidate: includeShortUtteranceCandidate,
             sileroVADModels: sileroVADModels,
             whisperRuntime: whisperRuntime
         )
@@ -2994,6 +3020,16 @@ struct SettingsView: View {
         guard performanceSettings.applyPerformanceConfigurationSnapshot(snapshot) else {
             showPerformanceConfigurationMessage("The selected run setup could not be restored.")
             return
+        }
+        let recordedOptions = RecognitionBenchmarkFinalization.RecordedOptions(target: run.target)
+        if let enabled = recordedOptions.replacementsEnabled {
+            performanceSettings.recognitionVocabularyReplacementsEnabled = enabled
+        }
+        if let enabled = recordedOptions.removesFillers {
+            performanceSettings.removeSpeechFillersEnabled = enabled
+        }
+        if let enabled = recordedOptions.formatsSpokenCommands {
+            performanceSettings.spokenFormattingEnabled = enabled
         }
         restoredPerformanceRunID = run.id
         installPerformanceSileroVADIfNeeded()
