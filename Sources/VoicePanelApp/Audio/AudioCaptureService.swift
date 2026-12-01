@@ -2,6 +2,7 @@ import AVFoundation
 import AudioToolbox
 import Foundation
 import VoicePanelCore
+import VoicePanelVoiceProcessingBridge
 
 struct AudioCaptureMetrics {
     let rmsDB: Float
@@ -30,6 +31,7 @@ enum AudioCaptureError: LocalizedError {
     case noAudioReceived
     case inputDeviceUnavailable(AudioDeviceID)
     case failedToSelectInput(OSStatus)
+    case voiceProcessingFailed(String)
 
     var errorDescription: String? {
         switch self {
@@ -49,6 +51,8 @@ enum AudioCaptureError: LocalizedError {
             return "The selected input device is no longer available (device \(deviceID))."
         case .failedToSelectInput(let status):
             return "The selected input device could not be activated (Core Audio error \(status))."
+        case .voiceProcessingFailed(let reason):
+            return "Voice processing could not start: \(reason)"
         }
     }
 }
@@ -114,6 +118,8 @@ final class AudioCaptureService: @unchecked Sendable {
     private var preparationVADConfiguration = VoiceActivityDetector.Configuration.balanced
     private let maximumPreparationBufferDuration: TimeInterval = 30
     private var running = false
+    private var sessionPrefersVoiceProcessing = false
+    private var usingVoiceProcessing = false
     private var liveness = AudioCaptureLiveness()
     private var receivedSessionAudio = false
     private var sessionActive = false
@@ -190,12 +196,14 @@ final class AudioCaptureService: @unchecked Sendable {
         detectionMode: VoiceActivityDetectionMode = .energy,
         sileroVAD: SileroVADRuntime? = nil,
         suppressSilenceInRecognizer: Bool = false,
-        minimumChunkDeliveryDuration: TimeInterval = 0
+        minimumChunkDeliveryDuration: TimeInterval = 0,
+        voiceProcessingEnabled: Bool = false
     ) throws {
         _ = stop(flushFinalChunk: false)
 
         processingLock.performLocked {
             receivedSessionAudio = false
+            sessionPrefersVoiceProcessing = voiceProcessingEnabled
             configureActivePipelineLocked(
                 vadConfiguration: vadConfiguration,
                 segmenterConfiguration: segmenterConfiguration,
@@ -226,12 +234,14 @@ final class AudioCaptureService: @unchecked Sendable {
     /// service until activatePreparedCapture() installs the final pipeline.
     func startPreparationCapture(
         selectedDeviceID: AudioDeviceID,
-        vadConfiguration: VoiceActivityDetector.Configuration
+        vadConfiguration: VoiceActivityDetector.Configuration,
+        voiceProcessingEnabled: Bool = false
     ) throws {
         _ = stop(flushFinalChunk: false)
 
         processingLock.performLocked {
             receivedSessionAudio = false
+            sessionPrefersVoiceProcessing = voiceProcessingEnabled
             resetCaptureBuffersLocked()
             resetPreparationBuffersLocked()
             preparationVADConfiguration = vadConfiguration
@@ -391,7 +401,17 @@ final class AudioCaptureService: @unchecked Sendable {
         guard hasActiveSession else {
             throw AudioCaptureError.noDeferredCapture
         }
-        let mode = processingLock.performLocked { captureMode }
+        let mode = processingLock.performLocked {
+            // A processed graph can report a successful start but stop
+            // delivering PCM. Fall back for this session rather than retrying
+            // the same stalled graph on every liveness recovery.
+            if usingVoiceProcessing,
+                liveness.status(at: ProcessInfo.processInfo.systemUptime) == .stalled
+            {
+                sessionPrefersVoiceProcessing = false
+            }
+            return captureMode
+        }
         suspendAudioEnginePreservingPipeline()
         if closeCurrentInputTail, mode == .active {
             flushPendingRecognitionBuffers()
@@ -425,6 +445,7 @@ final class AudioCaptureService: @unchecked Sendable {
             sileroVAD?.reset()
             sileroVAD = nil
             captureMode = .inactive
+            sessionPrefersVoiceProcessing = false
             sessionActive = false
             activeRequestedDeviceSelection = nil
             activeResolvedDeviceSelection = nil
@@ -470,15 +491,37 @@ final class AudioCaptureService: @unchecked Sendable {
     @discardableResult
     private func startAudioEngine(selectedDeviceID: AudioDeviceID) throws -> AudioDeviceID {
         let resolvedDeviceID = try AudioInputDeviceManager.resolveInputDeviceID(selectedDeviceID)
+        return try AudioInputProcessingPolicy.start(
+            preferProcessed: processingLock.performLocked { sessionPrefersVoiceProcessing },
+            processed: {
+                try startProcessedAudioEngine(selectedDeviceID: selectedDeviceID, resolvedDeviceID: resolvedDeviceID)
+            },
+            raw: {
+                try startRawAudioEngine(selectedDeviceID: selectedDeviceID, resolvedDeviceID: resolvedDeviceID)
+            },
+            onFallback: { error in
+                processingLock.performLocked { sessionPrefersVoiceProcessing = false }
+                DiagnosticLogger.shared.warning(
+                    "Voice processing unavailable; using raw input",
+                    metadata: ["error": error.localizedDescription]
+                )
+            }
+        )
+    }
+
+    private func startRawAudioEngine(
+        selectedDeviceID: AudioDeviceID,
+        resolvedDeviceID: AudioDeviceID
+    ) throws -> AudioDeviceID {
         let engine = AVAudioEngine()
         let inputNode = engine.inputNode
         try selectInputDevice(resolvedDeviceID, on: inputNode)
 
         let format = try selectedInputFormat(on: inputNode)
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, time in
             guard let self, self.beginAudioCallback() else { return }
             defer { self.endAudioCallback() }
-            self.consume(buffer)
+            self.consume(buffer, at: time)
         }
 
         engine.prepare()
@@ -507,12 +550,75 @@ final class AudioCaptureService: @unchecked Sendable {
         }
     }
 
+    private func startProcessedAudioEngine(
+        selectedDeviceID: AudioDeviceID,
+        resolvedDeviceID: AudioDeviceID
+    ) throws -> AudioDeviceID {
+        let engine = AVAudioEngine()
+        // The tap can receive audio during engine.start(). Stage those
+        // buffers until the native bridge verifies the actual input device.
+        // Failed startup never feeds the recognizer or debug recording.
+        let gate = AudioInputStartupGate<(AVAudioPCMBuffer, AVAudioTime)>()
+        let accept: ((AVAudioPCMBuffer, AVAudioTime)) -> Void = { [weak self] item in
+            guard let self, self.beginAudioCallback() else { return }
+            defer { self.endAudioCallback() }
+            self.consume(item.0, at: item.1)
+        }
+        do {
+            if let error = VPConfigureVoiceProcessing(engine, resolvedDeviceID, { [weak self] buffer, time in
+                guard let self else { return }
+                gate.deliver(
+                    (buffer, time),
+                    copy: { item in self.copyBuffer(item.0).map { ($0, item.1) } },
+                    accept: accept
+                )
+            }) {
+                throw AudioCaptureError.voiceProcessingFailed(error)
+            }
+
+            processingLock.performLocked {
+                liveness.start(at: ProcessInfo.processInfo.systemUptime)
+            }
+            if let error = VPStartVoiceProcessing(engine, resolvedDeviceID) {
+                throw AudioCaptureError.voiceProcessingFailed(error)
+            }
+
+            callbackCondition.performLocked { acceptsAudioCallbacks = true }
+            guard gate.activate(accept: accept) else {
+                throw AudioCaptureError.voiceProcessingFailed("Startup audio could not be buffered safely.")
+            }
+            self.engine = engine
+            processingLock.performLocked {
+                running = true
+                usingVoiceProcessing = true
+                activeRequestedDeviceSelection = selectedDeviceID
+                activeResolvedDeviceSelection = resolvedDeviceID
+            }
+            DiagnosticLogger.shared.info("Voice-processed microphone opened")
+            return resolvedDeviceID
+        } catch {
+            gate.discard()
+            callbackCondition.performLocked { acceptsAudioCallbacks = false }
+            VPStopVoiceProcessing(engine)
+            processingLock.performLocked {
+                running = false
+                usingVoiceProcessing = false
+                liveness.suspend()
+            }
+            throw error
+        }
+    }
+
     private func suspendAudioEnginePreservingPipeline() {
         callbackCondition.performLocked { acceptsAudioCallbacks = false }
 
         if let engine {
-            engine.inputNode.removeTap(onBus: 0)
-            engine.stop()
+            if processingLock.performLocked({ usingVoiceProcessing }) {
+                VPStopVoiceProcessing(engine)
+            } else {
+                engine.inputNode.removeTap(onBus: 0)
+                engine.stop()
+            }
         }
         self.engine = nil
 
@@ -527,11 +633,12 @@ final class AudioCaptureService: @unchecked Sendable {
 
         processingLock.performLocked {
             running = false
+            usingVoiceProcessing = false
             liveness.suspend()
         }
     }
 
-    private func consume(_ buffer: AVAudioPCMBuffer) {
+    private func consume(_ buffer: AVAudioPCMBuffer, at time: AVAudioTime) {
         guard let channels = buffer.floatChannelData else { return }
         let frameCount = Int(buffer.frameLength)
         guard frameCount > 0, buffer.format.sampleRate > 0 else { return }

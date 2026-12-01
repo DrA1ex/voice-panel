@@ -138,3 +138,7 @@ and recovery startup. Report reproducible problems in
 macOS version, Mac architecture, VoicePanel version, engine, and model. Use
 synthetic speech when demonstrating a problem and inspect any attached files
 for personal information.
+
+## Experimental microphone processing
+
+**macOS voice processing (experimental)** is off by default. It enables the system's duplex voice-processing unit independently of ASR and can expose Voice Isolation where supported. If the selected processed input cannot start, VoicePanel falls back to raw input for that session. Other audio volume and Bluetooth routing may change.

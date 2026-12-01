@@ -438,6 +438,7 @@ final class AppSettings: ObservableObject {
         static let manualThresholdDB = "manualThresholdDB"
         static let suppressDetectedSilence = "suppressDetectedSilence"
         static let selectedInputDeviceID = "selectedInputDeviceID"
+        static let voiceProcessingEnabled = "voiceProcessingEnabledV1"
         static let showPendingWordShimmer = "showPendingWordShimmerV2"
         static let pendingFeedbackStyle = "pendingFeedbackStyleV1"
     }
@@ -892,6 +893,10 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(suppressDetectedSilence, forKey: Key.suppressDetectedSilence) }
     }
 
+    @Published var voiceProcessingEnabled: Bool {
+        didSet { defaults.set(voiceProcessingEnabled, forKey: Key.voiceProcessingEnabled) }
+    }
+
     /// Zero means "follow the current system input device".
     @Published var selectedInputDeviceID: UInt32 {
         didSet { defaults.set(Int(selectedInputDeviceID), forKey: Key.selectedInputDeviceID) }
@@ -1225,6 +1230,7 @@ final class AppSettings: ObservableObject {
         manualThresholdDB = defaults.object(forKey: Key.manualThresholdDB) as? Double ?? -42
         suppressDetectedSilence = defaults.object(forKey: Key.suppressDetectedSilence) as? Bool ?? false
         selectedInputDeviceID = UInt32(max(0, defaults.integer(forKey: Key.selectedInputDeviceID)))
+        voiceProcessingEnabled = defaults.bool(forKey: Key.voiceProcessingEnabled)
         if let storedStyle = PendingFeedbackStyle(
             rawValue: defaults.string(forKey: Key.pendingFeedbackStyle) ?? ""
         ) {

@@ -354,7 +354,8 @@ final class TranscriptionCoordinator {
                 self.state.voiceActivityState = .silence
                 try self.audioCapture.startPreparationCapture(
                     selectedDeviceID: self.validatedInputSelection(),
-                    vadConfiguration: vadConfiguration
+                    vadConfiguration: vadConfiguration,
+                    voiceProcessingEnabled: self.settings.voiceProcessingEnabled
                 )
                 self.recordingStartedAt = Date()
                 self.onShowCompactPanel?()
@@ -1693,7 +1694,8 @@ final class TranscriptionCoordinator {
                     segmenterConfiguration: self.segmenterConfiguration(),
                     detectionMode: self.settings.effectiveVoiceActivityDetectionMode,
                     sileroVAD: sileroVAD,
-                    suppressSilenceInRecognizer: false
+                    suppressSilenceInRecognizer: false,
+                    voiceProcessingEnabled: self.settings.voiceProcessingEnabled
                 )
                 self.state.phase = .monitoring
                 self.state.statusMessage = "Input test"

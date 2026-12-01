@@ -9,6 +9,7 @@ struct VoicePanelCoreChecksMain {
         checks.append(contentsOf: captureTimelineChecks)
         checks.append(contentsOf: audioImportProgressChecks)
         checks.append(contentsOf: audioInputRecoveryPolicyChecks)
+        checks.append(contentsOf: audioInputProcessingPolicyChecks)
         checks.append(contentsOf: audioCaptureLivenessChecks)
         checks.append(contentsOf: draftFinalSegmentAlignmentChecks)
         checks.append(contentsOf: finalizationFeedbackPolicyChecks)
