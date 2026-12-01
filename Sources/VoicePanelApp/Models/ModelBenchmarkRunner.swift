@@ -549,6 +549,12 @@ final class ModelBenchmarkRunner: ObservableObject {
         guard !isRunning, settings.recognitionBackend != .appleSpeech else { return }
         cancel()
 
+        let finalization = RecognitionBenchmarkFinalization(
+            pipelineValidation: mode == .pipelineValidation,
+            mappings: settings.recognitionVocabularyReplacements,
+            replacementsEnabled: settings.recognitionVocabularyReplacementsEnabled
+        )
+        let target = finalization.annotate(target)
         let backend = settings.recognitionBackend
         let vadConfiguration = settings.makeVADConfiguration()
         let segmenterConfiguration = settings.makeFinalRecognitionSegmenterConfiguration()
@@ -703,7 +709,8 @@ final class ModelBenchmarkRunner: ObservableObject {
                         title: model.title,
                         repetitions: requestedRepetitions,
                         runID: currentRunID,
-                        fixedAnalysisDuration: prepared.analysisDuration
+                        fixedAnalysisDuration: prepared.analysisDuration,
+                        finalization: finalization
                     ) { passIndex in
                         let processor = WhisperBoundaryProcessor(
                             configuration: whisperInferenceConfiguration,
@@ -781,7 +788,8 @@ final class ModelBenchmarkRunner: ObservableObject {
                         title: model.title,
                         repetitions: requestedRepetitions,
                         runID: currentRunID,
-                        fixedAnalysisDuration: prepared.analysisDuration
+                        fixedAnalysisDuration: prepared.analysisDuration,
+                        finalization: finalization
                     ) { passIndex in
                         let pass = try await self.runPass(
                             prepared: prepared,
@@ -851,7 +859,8 @@ final class ModelBenchmarkRunner: ObservableObject {
                         title: model.title,
                         repetitions: requestedRepetitions,
                         runID: currentRunID,
-                        fixedAnalysisDuration: prepared.analysisDuration
+                        fixedAnalysisDuration: prepared.analysisDuration,
+                        finalization: finalization
                     ) { passIndex in
                         try await self.runPass(
                             prepared: prepared,
@@ -1493,6 +1502,7 @@ final class ModelBenchmarkRunner: ObservableObject {
         repetitions: Int,
         runID currentRunID: UUID,
         fixedAnalysisDuration: TimeInterval,
+        finalization: RecognitionBenchmarkFinalization,
         operation: (Int) async throws -> ModelBenchmarkPassResult
     ) async throws -> (
         durations: [TimeInterval],
@@ -1517,6 +1527,9 @@ final class ModelBenchmarkRunner: ObservableObject {
                 : "Running \(title)… pass \(index + 1) of \(repetitions)"
             let startedAt = ContinuousClock.now
             let pass = try await operation(index)
+            try Task.checkCancellation()
+            guard runID == currentRunID else { throw CancellationError() }
+            let finalizedText = finalization.finalize(pass.transcript)
             let duration = startedAt.duration(to: .now).timeInterval
             durations.append(fixedAnalysisDuration + duration)
             passes.append(
@@ -1525,8 +1538,8 @@ final class ModelBenchmarkRunner: ObservableObject {
                     firstAcceptedChunkDuration: pass.firstAcceptedChunkDuration
                 )
             )
-            if transcript.isEmpty || !pass.transcript.isEmpty {
-                transcript = pass.transcript
+            if transcript.isEmpty || !finalizedText.isEmpty {
+                transcript = finalizedText
             }
             if pipelineSummary == nil || pass.pipelineSummary?.rejectedResultCount ?? 0 > 0 {
                 pipelineSummary = pass.pipelineSummary
