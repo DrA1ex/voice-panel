@@ -19,6 +19,12 @@ public struct ApplicationDictationProfile: Equatable, Codable, Sendable {
         self.menuCompletion = menuCompletion
     }
 
+    /// A row with every setting inherited must behave like an unmapped app.
+    /// An explicitly empty vocabulary is still an override.
+    public var hasOverrides: Bool {
+        recognitionProfileKey != nil || vocabulary != nil || hotKeyCompletion != nil || menuCompletion != nil
+    }
+
     /// Missing, invalid and deleted preset references all inherit the global
     /// configuration. Resolving a valid override never changes that configuration.
     public func resolveRecognition(
@@ -59,7 +65,11 @@ public struct ApplicationDictationSession<Configuration> {
         profiles: [String: ApplicationDictationProfile],
         resolve: (ApplicationDictationProfile) -> Configuration
     ) {
-        configuration = bundleIdentifier.flatMap { profiles[$0] }.map(resolve)
+        guard let bundleIdentifier, let profile = profiles[bundleIdentifier], profile.hasOverrides else {
+            configuration = nil
+            return
+        }
+        configuration = resolve(profile)
     }
 
     public mutating func end() {

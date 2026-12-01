@@ -44,6 +44,30 @@ let applicationDictationProfileChecks: [CheckCase] = [
             try expectEqual(session.configuration, nil)
         }
     },
+    CheckCase(name: "all-inherited app entries do not create a session override") {
+        let profiles = [
+            "org.example.empty": ApplicationDictationProfile(),
+            "org.example.vocabulary": ApplicationDictationProfile(vocabulary: ""),
+            "org.example.output": ApplicationDictationProfile(hotKeyCompletion: "copyAndOpenEditor"),
+            "org.example.menu": ApplicationDictationProfile(menuCompletion: "openEditor"),
+        ]
+        var session = ApplicationDictationSession<ApplicationDictationProfile>()
+        var resolutions = 0
+        for identifier in ["org.example.vocabulary", "org.example.output", "org.example.menu"] {
+            session.begin(bundleIdentifier: identifier, profiles: profiles) { profile in
+                resolutions += 1
+                return profile
+            }
+            try expectEqual(session.configuration, profiles[identifier])
+        }
+        try expectEqual(resolutions, 3)
+        session.begin(bundleIdentifier: "org.example.empty", profiles: profiles) { profile in
+            resolutions += 1
+            return profile
+        }
+        try expectEqual(session.configuration, nil)
+        try expectEqual(resolutions, 3, "all-inherited entry must not resolve or freeze settings")
+    },
     CheckCase(name: "recognition override resolves actual preset tuning and VAD or inherits global") {
         let microphone = VoiceActivityDetector.Configuration.noiseResistant
         let global = RecognitionConfigurationResolver.resolve(

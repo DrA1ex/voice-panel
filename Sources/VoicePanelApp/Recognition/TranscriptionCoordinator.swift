@@ -2334,7 +2334,7 @@ final class TranscriptionCoordinator {
 
         switch recordingInitiator {
         case .hotKeyHold:
-            let profileCompletion = applicationConfiguration?.hotKeyCompletion
+            let completionBehavior = applicationConfiguration?.hotKeyCompletion ?? settings.hotKeyCompletionBehavior
             if hasText {
                 // The success presentation means the transcript is ready for use.
                 // Keep the following delays purely visual; the pasteboard must
@@ -2355,7 +2355,7 @@ final class TranscriptionCoordinator {
                 }
 
                 guard self.operationID == completionOperation, self.state.phase == .result else { return }
-                switch profileCompletion ?? self.settings.hotKeyCompletionBehavior {
+                switch completionBehavior {
                 case .copyAndClose:
                     self.onHideCompactPanel?()
                     self.onHideFullTranscript?()
