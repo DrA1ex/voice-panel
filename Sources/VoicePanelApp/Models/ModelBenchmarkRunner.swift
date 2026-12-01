@@ -76,6 +76,7 @@ enum PerformancePipelineStage: Equatable, Sendable {
 private struct ModelBenchmarkPassResult {
     let transcript: String
     let pipelineSummary: RecognitionPipelineValidationSummary?
+    let firstAcceptedChunkDuration: TimeInterval?
 }
 
 private struct ModelBenchmarkPreparedAudio: Sendable {
@@ -666,7 +667,10 @@ final class ModelBenchmarkRunner: ObservableObject {
                                     count: requestedRepetitions
                                 ),
                                 transcript: "",
-                                pipelineSummary: prepared.summary
+                                pipelineSummary: prepared.summary,
+                                benchmarkTiming: RecognitionBenchmarkTiming(
+                                    audioAnalysisDuration: prepared.analysisDuration
+                                )
                             ),
                             runID: currentRunID
                         )
@@ -682,11 +686,13 @@ final class ModelBenchmarkRunner: ObservableObject {
 
                 case .whisper:
                     let model = whisperModel
+                    let preparationStartedAt = ContinuousClock.now
                     let runtime = try await whisperRuntime.prepare(
                         model,
                         runtimeConfiguration: whisperRuntimeConfiguration,
                         installIfNeeded: false
                     )
+                    let preparationDuration = preparationStartedAt.duration(to: .now).timeInterval
                     let repeated = try await self.runRepeatedInference(
                         title: model.title,
                         repetitions: requestedRepetitions,
@@ -743,19 +749,26 @@ final class ModelBenchmarkRunner: ObservableObject {
                             sampleDuration: Double(samples.count) / 16_000,
                             processingDurations: repeated.durations,
                             transcript: repeated.transcript,
-                            pipelineSummary: repeated.pipelineSummary
+                            pipelineSummary: repeated.pipelineSummary,
+                            benchmarkTiming: RecognitionBenchmarkTiming(
+                                audioAnalysisDuration: prepared.analysisDuration,
+                                modelPreparationDuration: preparationDuration,
+                                passes: repeated.passes
+                            )
                         ),
                         runID: currentRunID
                     )
 
                 case .gigaAM:
                     let model = gigaAMModel
+                    let preparationStartedAt = ContinuousClock.now
                     let runtime = try await gigaAMRuntime.prepare(
                         model,
                         installIfNeeded: false,
                         numberOfThreads: gigaAMThreadCount,
                         provider: gigaAMProvider
                     )
+                    let preparationDuration = preparationStartedAt.duration(to: .now).timeInterval
                     let repeated = try await self.runRepeatedInference(
                         title: model.title,
                         repetitions: requestedRepetitions,
@@ -802,7 +815,12 @@ final class ModelBenchmarkRunner: ObservableObject {
                             sampleDuration: Double(samples.count) / 16_000,
                             processingDurations: repeated.durations,
                             transcript: repeated.transcript,
-                            pipelineSummary: repeated.pipelineSummary
+                            pipelineSummary: repeated.pipelineSummary,
+                            benchmarkTiming: RecognitionBenchmarkTiming(
+                                audioAnalysisDuration: prepared.analysisDuration,
+                                modelPreparationDuration: preparationDuration,
+                                passes: repeated.passes
+                            )
                         ),
                         runID: currentRunID
                     )
@@ -811,12 +829,14 @@ final class ModelBenchmarkRunner: ObservableObject {
                     guard let model = localONNXModel else {
                         throw ModelBenchmarkError.modelUnavailable
                     }
+                    let preparationStartedAt = ContinuousClock.now
                     let runtime = try await localONNXRuntime.prepare(
                         model,
                         installIfNeeded: false,
                         numberOfThreads: localONNXThreadCount,
                         provider: localONNXProvider
                     )
+                    let preparationDuration = preparationStartedAt.duration(to: .now).timeInterval
                     let repeated = try await self.runRepeatedInference(
                         title: model.title,
                         repetitions: requestedRepetitions,
@@ -851,7 +871,12 @@ final class ModelBenchmarkRunner: ObservableObject {
                             sampleDuration: Double(samples.count) / 16_000,
                             processingDurations: repeated.durations,
                             transcript: repeated.transcript,
-                            pipelineSummary: repeated.pipelineSummary
+                            pipelineSummary: repeated.pipelineSummary,
+                            benchmarkTiming: RecognitionBenchmarkTiming(
+                                audioAnalysisDuration: prepared.analysisDuration,
+                                modelPreparationDuration: preparationDuration,
+                                passes: repeated.passes
+                            )
                         ),
                         runID: currentRunID
                     )
@@ -1276,6 +1301,8 @@ final class ModelBenchmarkRunner: ObservableObject {
             AudioChunkBoundaryReason?
         ) async throws -> WhisperBenchmarkChunkClassification
     ) async throws -> ModelBenchmarkPassResult {
+        let startedAt = ContinuousClock.now
+        var firstAcceptedChunkDuration: TimeInterval?
         var accumulator = WhisperBenchmarkPassAccumulator()
         let chunkCount = prepared.chunks.count
 
@@ -1313,6 +1340,9 @@ final class ModelBenchmarkRunner: ObservableObject {
                 hallucinationGuardConfiguration: hallucinationGuardConfiguration
             )
 
+            if firstAcceptedChunkDuration == nil, case .accepted = recognitionState {
+                firstAcceptedChunkDuration = startedAt.duration(to: .now).timeInterval
+            }
             if publishChunkRecognition {
                 updateChunkRecognition(at: chunkIndex, state: recognitionState)
             }
@@ -1338,7 +1368,8 @@ final class ModelBenchmarkRunner: ObservableObject {
                 : accumulator.transcript,
             pipelineSummary: prepared.summary?.withRejectedResultCount(
                 accumulator.rejectedResultCount
-            )
+            ),
+            firstAcceptedChunkDuration: firstAcceptedChunkDuration
         )
     }
 
@@ -1359,7 +1390,8 @@ final class ModelBenchmarkRunner: ObservableObject {
             let correction = try await runtime.correct(pass.transcript)
             return ModelBenchmarkPassResult(
                 transcript: correction.text.isEmpty ? pass.transcript : correction.text,
-                pipelineSummary: pass.pipelineSummary
+                pipelineSummary: pass.pipelineSummary,
+                firstAcceptedChunkDuration: pass.firstAcceptedChunkDuration
             )
         } catch is CancellationError {
             throw CancellationError()
@@ -1452,8 +1484,10 @@ final class ModelBenchmarkRunner: ObservableObject {
     ) async throws -> (
         durations: [TimeInterval],
         transcript: String,
-        pipelineSummary: RecognitionPipelineValidationSummary?
+        pipelineSummary: RecognitionPipelineValidationSummary?,
+        passes: [RecognitionBenchmarkTiming.Pass]
     ) {
+        var passes: [RecognitionBenchmarkTiming.Pass] = []
         var durations: [TimeInterval] = []
         durations.reserveCapacity(repetitions)
         var transcript = ""
@@ -1470,8 +1504,13 @@ final class ModelBenchmarkRunner: ObservableObject {
                 : "Running \(title)… pass \(index + 1) of \(repetitions)"
             let startedAt = ContinuousClock.now
             let pass = try await operation(index)
-            durations.append(
-                fixedAnalysisDuration + startedAt.duration(to: .now).timeInterval
+            let duration = startedAt.duration(to: .now).timeInterval
+            durations.append(fixedAnalysisDuration + duration)
+            passes.append(
+                RecognitionBenchmarkTiming.Pass(
+                    processingDuration: duration,
+                    firstAcceptedChunkDuration: pass.firstAcceptedChunkDuration
+                )
             )
             if transcript.isEmpty || !pass.transcript.isEmpty {
                 transcript = pass.transcript
@@ -1482,7 +1521,7 @@ final class ModelBenchmarkRunner: ObservableObject {
             progress = Double(index + 1) / Double(repetitions)
         }
 
-        return (durations, transcript, pipelineSummary)
+        return (durations, transcript, pipelineSummary, passes)
     }
 
     private func pipelineProgress(
