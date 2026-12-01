@@ -1089,10 +1089,12 @@ struct SettingsView: View {
             return true
         }
         let recordedOptions = RecognitionBenchmarkFinalization.RecordedOptions(target: result.target)
-        guard recordedOptions.matches(
-            replacementsEnabled: performanceSettings.recognitionVocabularyReplacementsEnabled,
-            speechCleanup: performanceSettings.conservativeSpeechCleanup
-        ) else { return false }
+        guard
+            recordedOptions.matches(
+                replacementsEnabled: performanceSettings.recognitionVocabularyReplacementsEnabled,
+                speechCleanup: performanceSettings.conservativeSpeechCleanup
+            )
+        else { return false }
         return performanceTestMode(for: result) == performanceTestMode
             && storedSignature == currentPerformanceConfigurationSignature
     }
