@@ -53,6 +53,7 @@ if [[ "$(uname -s)" == "Darwin" ]]; then
         "${VOICEPANEL_SWIFTC_ARGS[@]}" \
         -swift-version 5 \
         -parse-as-library \
+        "$ROOT_DIR/Sources/VoicePanelApp/Audio/BenchmarkPCMFile.swift" \
         "$ROOT_DIR/Sources/VoicePanelApp/Audio/AudioFileDecoder.swift" \
         "$ROOT_DIR/Tests/VoicePanelAppChecks/AudioBenchmarkProvenanceChecks.swift" \
         -o "$TMP_DIR/audio-benchmark-provenance-checks"
