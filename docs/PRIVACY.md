@@ -31,7 +31,7 @@ and only up to 200 ms before the next accepted hot-key press is included in
 recognition, plus any buffered audio after the press. The ring is cleared on
 expiry, cancellation, input change, sleep/wake, permission loss, disable, and
 quit. Idle ring PCM is never sent to debug-recording or history-audio callbacks
-or written to disk; text produced from explicitly included pre-press audio is
+or written to disk. Delayed live buffers are also sliced at the request time before recording callbacks; text produced from explicitly included pre-press audio is
 handled like other dictated text.
 
 **Save microphone recordings for debugging** is off by default. If enabled in

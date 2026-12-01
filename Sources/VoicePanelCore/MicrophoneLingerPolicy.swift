@@ -8,17 +8,20 @@ public struct MicrophoneLingerPolicy: Sendable {
     // after the key press. Only prePressDuration before the press is adopted.
     public static let retentionDuration: TimeInterval = 0.5
 
+    private var startedAt: TimeInterval?
     private var deadline: TimeInterval?
     private var bufferPrePressAudio = false
 
     public init() {}
 
     public mutating func begin(at time: TimeInterval, bufferPrePressAudio: Bool) {
+        startedAt = time
         deadline = time + Self.lingerDuration
         self.bufferPrePressAudio = bufferPrePressAudio
     }
 
     public mutating func clear() {
+        startedAt = nil
         deadline = nil
         bufferPrePressAudio = false
     }
@@ -30,6 +33,30 @@ public struct MicrophoneLingerPolicy: Sendable {
 
     public func mayBuffer(at time: TimeInterval) -> Bool {
         bufferPrePressAudio && canReuse(at: time, permissionGranted: true, sameDevice: true)
+    }
+
+    /// A delayed buffer from the preceding recording is not idle audio.
+    public func containsCaptureStart(_ time: TimeInterval) -> Bool {
+        guard let startedAt, let deadline else { return false }
+        return time >= startedAt && time < deadline
+    }
+
+    /// Reject unverified or entirely pre-request PCM. For a straddling
+    /// buffer, keep only samples whose start is at or after the cutoff.
+    public static func framesAtOrAfter(
+        _ time: TimeInterval,
+        captureRange: Range<TimeInterval>,
+        frameCount: Int
+    ) -> Range<Int>? {
+        let start = captureRange.lowerBound
+        let end = captureRange.upperBound
+        guard time.isFinite, start.isFinite, end.isFinite, end > start,
+            frameCount > 0, time < end
+        else { return nil }
+        if time <= start { return 0..<frameCount }
+        let fraction = (time - start) / (end - start)
+        let first = min(frameCount, max(0, Int(ceil(fraction * Double(frameCount) - 0.000_001))))
+        return first < frameCount ? first..<frameCount : nil
     }
 
     public func shouldClose(at time: TimeInterval, permissionGranted: Bool, inputAvailable: Bool) -> Bool {
@@ -90,23 +117,19 @@ public struct MicrophonePrePressBuffer<Buffer> {
         guard time.isFinite else { return [] }
         let cutoff = time - (includeBeforeRequest ? MicrophoneLingerPolicy.prePressDuration : 0)
         return entries.compactMap { entry in
-            guard entry.captureRange.upperBound > cutoff else { return nil }
-            let start = Self.frameIndex(at: cutoff, entry: entry)
-            let request = Self.frameIndex(at: time, entry: entry)
-            guard start < entry.frameCount else { return nil }
+            guard let frames = MicrophoneLingerPolicy.framesAtOrAfter(
+                cutoff, captureRange: entry.captureRange, frameCount: entry.frameCount
+            ) else { return nil }
+            let postRequestFrames = MicrophoneLingerPolicy.framesAtOrAfter(
+                time, captureRange: entry.captureRange, frameCount: entry.frameCount
+            )
+            let request = postRequestFrames?.lowerBound ?? entry.frameCount
             return Slice(
                 buffer: entry.buffer,
-                frames: start..<entry.frameCount,
-                prePressFrames: max(0, request - start)
+                frames: frames,
+                prePressFrames: max(0, request - frames.lowerBound)
             )
         }
     }
 
-    private static func frameIndex(at time: TimeInterval, entry: Entry) -> Int {
-        let range = entry.captureRange
-        if time <= range.lowerBound { return 0 }
-        if time >= range.upperBound { return entry.frameCount }
-        let fraction = (time - range.lowerBound) / (range.upperBound - range.lowerBound)
-        return min(entry.frameCount, max(0, Int(ceil(fraction * Double(entry.frameCount) - 0.000_001))))
-    }
 }

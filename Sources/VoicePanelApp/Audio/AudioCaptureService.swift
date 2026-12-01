@@ -119,6 +119,8 @@ final class AudioCaptureService: @unchecked Sendable {
     private var lingerPolicy = MicrophoneLingerPolicy()
     private var prePressBuffer = MicrophonePrePressBuffer<AVAudioPCMBuffer>()
     private var includedPrePressDuration: TimeInterval = 0
+    private var lastIdleCaptureEnd: TimeInterval?
+    private var reusedCaptureRequestedAt: TimeInterval?
     private var liveness = AudioCaptureLiveness()
     private var receivedSessionAudio = false
     private var sessionActive = false
@@ -320,24 +322,21 @@ final class AudioCaptureService: @unchecked Sendable {
         else { return false }
 
         let permissionGranted = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
-        let canReuse = processingLock.performLocked {
-            lingerPolicy.canReuse(
-                at: Self.captureClockNow,
-                permissionGranted: permissionGranted,
-                sameDevice: activeRequestedDeviceSelection == selectedDeviceID
-                    && activeResolvedDeviceSelection == resolvedDeviceID
-            ) && liveness.status(at: ProcessInfo.processInfo.systemUptime) == .receiving
-        }
-        guard canReuse else { return false }
-
-        pauseAudioCallbacksAndDrain()
+        // Idle consume() and this transfer share the processing lock. An
+        // admitted tap either joins the idle ring before adoption or sees the
+        // new request cutoff afterwards. Do not pause/drop live callbacks.
         let adopted = processingLock.performLocked {
+            let now = Self.captureClockNow
             guard captureMode == .lingering,
+                let lastIdleCaptureEnd,
+                now - lastIdleCaptureEnd <= MicrophoneLingerPolicy.retentionDuration,
                 lingerPolicy.canReuse(
-                    at: Self.captureClockNow,
-                    permissionGranted: AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
-                    sameDevice: true
-                )
+                    at: now,
+                    permissionGranted: permissionGranted,
+                    sameDevice: activeRequestedDeviceSelection == selectedDeviceID
+                        && activeResolvedDeviceSelection == resolvedDeviceID
+                ),
+                liveness.status(at: ProcessInfo.processInfo.systemUptime) == .receiving
             else { return false }
 
             let slices = prePressBuffer.take(
@@ -367,10 +366,10 @@ final class AudioCaptureService: @unchecked Sendable {
 
             captureMode = .preparation
             sessionActive = true
+            reusedCaptureRequestedAt = requestedAt
             return true
         }
         if adopted {
-            callbackCondition.performLocked { acceptsAudioCallbacks = true }
             DiagnosticLogger.shared.info("Reused lingering microphone")
         }
         return adopted
@@ -565,6 +564,8 @@ final class AudioCaptureService: @unchecked Sendable {
             sessionActive = false
             lingerPolicy.clear()
             prePressBuffer.clear()
+            lastIdleCaptureEnd = nil
+            reusedCaptureRequestedAt = nil
             if keepEngine {
                 captureMode = .lingering
                 lingerPolicy.begin(at: Self.captureClockNow, bufferPrePressAudio: bufferPrePressAudio)
@@ -631,6 +632,7 @@ final class AudioCaptureService: @unchecked Sendable {
     @discardableResult
     private func startAudioEngine(selectedDeviceID: AudioDeviceID) throws -> AudioDeviceID {
         let resolvedDeviceID = try AudioInputDeviceManager.resolveInputDeviceID(selectedDeviceID)
+        processingLock.performLocked { reusedCaptureRequestedAt = nil }
         let engine = AVAudioEngine()
         let inputNode = engine.inputNode
         try selectInputDevice(resolvedDeviceID, on: inputNode)
@@ -689,35 +691,69 @@ final class AudioCaptureService: @unchecked Sendable {
     }
 
     private func consume(_ buffer: AVAudioPCMBuffer, at time: AVAudioTime) {
-        guard let channels = buffer.floatChannelData else { return }
+        guard buffer.floatChannelData != nil else { return }
         let frameCount = Int(buffer.frameLength)
         guard frameCount > 0, buffer.format.sampleRate > 0 else { return }
 
+        let captureRange: Range<TimeInterval>?
+        if time.isHostTimeValid {
+            let start = AVAudioTime.seconds(forHostTime: time.hostTime)
+            let end = start + Double(frameCount) / buffer.format.sampleRate
+            captureRange = start.isFinite && end.isFinite && end > start ? start..<end : nil
+        } else {
+            captureRange = nil
+        }
+
         // Idle input is quarantined before *any* session counters, callbacks,
         // VAD, debug recording or recognition. Retain nothing without opt-in.
-        let wasLingering = processingLock.performLocked {
-            guard captureMode == .lingering else { return false }
+        let disposition = processingLock.performLocked {
+            () -> (idle: Bool, requestedAt: TimeInterval?) in
+            guard captureMode == .lingering else { return (false, reusedCaptureRequestedAt) }
             liveness.receivedBuffer(at: ProcessInfo.processInfo.systemUptime)
-            guard lingerPolicy.mayBuffer(at: Self.captureClockNow) else {
+            let now = Self.captureClockNow
+            guard let captureRange,
+                lingerPolicy.canReuse(at: now, permissionGranted: true, sameDevice: true),
+                lingerPolicy.containsCaptureStart(captureRange.lowerBound)
+            else {
+                lastIdleCaptureEnd = nil
                 prePressBuffer.clear()
-                return true
+                return (true, nil)
             }
-            if time.isHostTimeValid {
-                let start = AVAudioTime.seconds(forHostTime: time.hostTime)
-                let end = start + Double(frameCount) / buffer.format.sampleRate
-                if start.isFinite, end.isFinite, end > start,
-                    end - start <= MicrophoneLingerPolicy.retentionDuration,
-                    let retained = copyBuffer(buffer)
-                {
-                    prePressBuffer.append(retained, frameCount: frameCount, captureRange: start..<end)
-                }
-            } else {
-                prePressBuffer.clear()
+            lastIdleCaptureEnd = captureRange.upperBound
+            if lingerPolicy.mayBuffer(at: now),
+                captureRange.upperBound - captureRange.lowerBound <= MicrophoneLingerPolicy.retentionDuration,
+                let retained = copyBuffer(buffer)
+            {
+                prePressBuffer.append(retained, frameCount: frameCount, captureRange: captureRange)
             }
-            return true
+            return (true, nil)
         }
-        if wasLingering { return }
+        if disposition.idle { return }
 
+        // A tap delivered after adoption may still contain PCM captured before
+        // the key press. Only the opted-in, quarantined ring can contribute
+        // such samples. Never forward a late idle buffer to debug/history.
+        if let requestedAt = disposition.requestedAt {
+            guard let captureRange,
+                let frames = MicrophoneLingerPolicy.framesAtOrAfter(
+                    requestedAt, captureRange: captureRange, frameCount: frameCount
+                )
+            else { return }
+            if frames.lowerBound > 0 {
+                guard let trimmed = copyBuffer(buffer, frames: frames) else { return }
+                let start = captureRange.lowerBound + Double(frames.lowerBound) / buffer.format.sampleRate
+                let trimmedTime = AVAudioTime(hostTime: AVAudioTime.hostTime(forSeconds: start))
+                consumeRecording(trimmed, at: trimmedTime)
+                return
+            }
+        }
+        consumeRecording(buffer, at: time)
+    }
+
+    private func consumeRecording(_ buffer: AVAudioPCMBuffer, at time: AVAudioTime) {
+        guard let channels = buffer.floatChannelData else { return }
+        let frameCount = Int(buffer.frameLength)
+        guard frameCount > 0, buffer.format.sampleRate > 0 else { return }
         processingLock.performLocked {
             receivedSessionAudio = true
             liveness.receivedBuffer(at: ProcessInfo.processInfo.systemUptime)

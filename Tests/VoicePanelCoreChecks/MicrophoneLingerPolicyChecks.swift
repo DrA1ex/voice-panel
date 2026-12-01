@@ -40,6 +40,35 @@ let microphoneLingerPolicyChecks: [CheckCase] = [
         try expect(policy.shouldClose(at: 40, permissionGranted: true, inputAvailable: true), "fresh expiry")
     },
 
+    CheckCase(name: "Delayed audio from a previous recording cannot enter the idle ring") {
+        var policy = MicrophoneLingerPolicy()
+        policy.begin(at: 10, bufferPrePressAudio: true)
+        try expect(!policy.containsCaptureStart(9.999), "old recording")
+        try expect(policy.containsCaptureStart(10), "idle starts at the stop boundary")
+        try expect(!policy.containsCaptureStart(20), "expired window")
+        policy.clear()
+        try expect(!policy.containsCaptureStart(10.1), "no old window after clear")
+    },
+
+    CheckCase(name: "Late live buffers cannot send pre-press PCM to recording callbacks") {
+        try expectEqual(
+            MicrophoneLingerPolicy.framesAtOrAfter(10, captureRange: 9.8..<9.9, frameCount: 100),
+            nil
+        )
+        try expectEqual(
+            MicrophoneLingerPolicy.framesAtOrAfter(10, captureRange: 9.95..<10.05, frameCount: 100),
+            50..<100
+        )
+        try expectEqual(
+            MicrophoneLingerPolicy.framesAtOrAfter(10, captureRange: 10.1..<10.2, frameCount: 100),
+            0..<100
+        )
+        try expectEqual(
+            MicrophoneLingerPolicy.framesAtOrAfter(.nan, captureRange: 10.1..<10.2, frameCount: 100),
+            nil
+        )
+    },
+
     CheckCase(name: "Pre-press ring slices leading PCM at exactly the allowed cutoff") {
         var ring = MicrophonePrePressBuffer<String>()
         ring.append("old", frameCount: 100, captureRange: 9.5..<9.6)

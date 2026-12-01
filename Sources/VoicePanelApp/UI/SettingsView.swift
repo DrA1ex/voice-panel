@@ -423,7 +423,7 @@ struct SettingsView: View {
                     .accessibilityIdentifier("general.microphone-prepress")
                     .disabled(stateActivity.phase.isRecordingRelated || modelBenchmark.isRunning)
                 Text(
-                    "A small in-memory audio buffer is kept only while the microphone is already open. Idle audio is not saved or recognized unless included by your next hot-key press."
+                    "A small in-memory audio buffer is kept only while the microphone is already open. Idle audio is not saved. Only the selected pre-press portion may be recognized with your next hot-key press."
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)
