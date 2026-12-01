@@ -22,7 +22,8 @@ private func executeFixture(
     route: WhisperFileImportRoute,
     continuousOutcome: WhisperContinuousAttemptOutcome = .completed,
     failingPreparations: Set<Int> = [],
-    segmentedError: FixtureError? = nil
+    segmentedError: FixtureError? = nil,
+    awaitFallbackDrain: Bool = false
 ) async throws -> (WhisperFileImportExecutionOutcome, Recorder) {
     let recorder = Recorder()
     let outcome = try await WhisperFileImportExecutor.execute(
@@ -53,6 +54,10 @@ private func executeFixture(
         cancelEngine: { _ in
             recorder.cancelledEngineCount += 1
             recorder.events.append("cancel-engine")
+            if awaitFallbackDrain {
+                await Task.yield()
+                recorder.events.append("engine-drained")
+            }
         },
         beginFallback: { reason in
             recorder.fallbackCount += 1
@@ -72,6 +77,7 @@ private enum WhisperFileImportExecutorChecks {
             try await checkContinuousSuccessUsesOneDecodeAndNoVAD()
             try await checkPreparationFailureFallsBackOnce()
             try await checkRuntimeFailureFallsBackOnce()
+            try await checkFallbackWaitsForEngineDrain()
             try await checkCancellationNeverFallsBack()
             try await checkSecondPreparationFailureSurfaces()
             try await checkSegmentedFallbackFailureSurfaces()
@@ -194,6 +200,19 @@ private enum WhisperFileImportExecutorChecks {
         try require(recorder.segmentedCount == 1, "runtime fallback did not segment once")
         try require(recorder.fallbackCount == 1, "runtime failure reported fallback more than once")
         try require(recorder.cancelledEngineCount == 1, "failed continuous engine stayed active")
+    }
+
+    @MainActor
+    private static func checkFallbackWaitsForEngineDrain() async throws {
+        let (outcome, recorder) = try await executeFixture(
+            route: .continuousFullAudio, continuousOutcome: .failed, awaitFallbackDrain: true
+        )
+        try require(outcome == .completed, "fallback did not finish")
+        guard let drainIndex = recorder.events.firstIndex(of: "engine-drained"),
+            let fallbackIndex = recorder.events.firstIndex(where: { $0.hasPrefix("fallback:") })
+        else { throw CheckFailure("missing drain or fallback event") }
+        try require(drainIndex < fallbackIndex, "fallback started before the first engine drained")
+        try require(recorder.prepareCount == 2, "fallback prepared an unexpected number of engines")
     }
 
     @MainActor

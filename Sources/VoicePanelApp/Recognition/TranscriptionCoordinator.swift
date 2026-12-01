@@ -635,8 +635,7 @@ final class TranscriptionCoordinator {
             self.finalizationStartedAt = nil
             self.state.phase = .idle
             self.state.statusMessage = "Ready"
-            self.state.releaseRecognitionAdmission(request.admissionID)
-            request.completeAfterDrain()
+            request.completeAfterDrain(releasing: self.state)
         }
     }
 
@@ -819,9 +818,8 @@ final class TranscriptionCoordinator {
             waitingForRecognizer: false,
             importingAudioFile: true
         )
-        let maximumSamples =
-            localFileRequest == nil ? nil : LocalTranscriptionProtocol.maximumDecodedSamples
-        let decoded = try await AudioFileDecoder.decode(url: url, maximumSamples: maximumSamples) { [weak self] progress in
+        let limit = localFileRequest == nil ? nil : LocalTranscriptionProtocol.maximumDecodedSamples
+        let decoded = try await AudioFileDecoder.decode(url: url, maximumSamples: limit) { [weak self] progress in
             Task { @MainActor in
                 guard let self,
                     self.operationID == expectedOperationID,
@@ -2690,11 +2688,12 @@ final class TranscriptionCoordinator {
         engine.onMetrics = { [weak self, weak engine] metrics in
             DispatchQueue.main.async {
                 guard let self, let engine, self.recognitionEngine === engine else { return }
-                self.recognitionState.applyRecognitionMetrics(metrics)
-                if self.recognitionState.phase == .listening, metrics.queueDepth > 0 {
-                    self.recognitionState.statusMessage = "Listening · \(metrics.engineName) · queue \(metrics.queueDepth)"
-                } else if self.recognitionState.phase == .finalizing, self.importedAudioDuration == nil {
-                    self.recognitionState.statusMessage =
+                let state = self.recognitionState
+                state.applyRecognitionMetrics(metrics)
+                if state.phase == .listening, metrics.queueDepth > 0 {
+                    state.statusMessage = "Listening · \(metrics.engineName) · queue \(metrics.queueDepth)"
+                } else if state.phase == .finalizing, self.importedAudioDuration == nil {
+                    state.statusMessage =
                         metrics.queueDepth > 0
                         ? "Processing remaining \(metrics.engineName) chunks… queue \(metrics.queueDepth)"
                         : "Completing transcript…"

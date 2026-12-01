@@ -65,11 +65,20 @@ requests must not copy/paste, display a result editor, or create history entries
 by default. Explicitly document any future opt-in side effects. Existing Apple
 Speech on-device policy continues to apply.
 
-The socket transport, bounded input validation, optional decoded-sample limit,
-request lifecycle, app service adapter and CLI are implemented. The listener is
-**not enabled** in the application yet. Integration requires coordinator admission
-and terminal callbacks after actual engine drain, including exclusion of model
-benchmark runs and suppression of the default history/clipboard/UI completion path.
-Coordinate those shared interfaces with epics B/C and D/E. Existing engine
-`cancel()` methods invalidate generations without a portable drain acknowledgement;
-that contract must be resolved before enabling external admission.
+The socket transport, bounded input validation, decoded-sample limit, request
+lifecycle, service adapter and CLI are implemented. The coordinator uses the
+existing file-import executor and recognition engine, with a private per-request
+transcript state that is never observed by windows. The public application state
+only exposes a generic busy indication; admission currently requires an idle app
+(no outstanding interactive result). Local requests bypass history, clipboard,
+presentation and arbitrary output scripts. Ordinary cancellation and failure
+cleanup can retain the same recognition admission lease until the engine and
+coordinator tasks terminate.
+
+The listener is **not enabled** in the application yet. The coordinator service
+factory requires an explicit asynchronous drain implementation. Its production
+binding must use the reviewed `RecognitionEngine.cancelAndDrain()` contract,
+and the benchmark runner must hold the coordinator admission token through
+actual cleanup. Those dependencies and native end-to-end admission, cancellation,
+privacy and service lifecycle checks must pass before exposing an opt-in listener.
+There is no immediate-cancel or timeout-based substitute for native completion.

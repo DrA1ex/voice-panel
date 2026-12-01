@@ -487,7 +487,6 @@ final class AppState: ObservableObject {
     }
 }
 
-
 /// A noninteractive import has its own unpublished transcript state, never the
 /// AppState observed by windows. The coordinator remains the sole engine owner.
 @MainActor
@@ -523,8 +522,10 @@ final class LocalFileTranscriptionSession {
         return true
     }
 
-    func completeAfterDrain() {
-        guard let outcome, let completion else { return }
+    func completeAfterDrain(releasing visibleState: AppState) {
+        guard let outcome, let completion,
+            visibleState.releaseRecognitionAdmission(admissionID)
+        else { return }
         self.completion = nil
         self.outcome = nil
         completion(outcome)

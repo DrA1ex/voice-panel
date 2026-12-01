@@ -169,11 +169,24 @@ private struct TranscriptPresentationChecks {
         try require(outcomes.isEmpty, "completion escaped before drain")
         try require(!visible.canStartRecording, "termination released the recognition lease")
         try require(!session.beginTermination(.cancelled), "cancellation started another drain")
-        try require(visible.releaseRecognitionAdmission(admission), "drained lease did not release")
-        session.completeAfterDrain()
-        session.completeAfterDrain()
+        session.completeAfterDrain(releasing: visible)
+        session.completeAfterDrain(releasing: visible)
+        try require(visible.canStartRecording, "drained lease did not release")
         try require(!session.beginTermination(.failed), "completed request restarted termination")
         try require(outcomes == [.cancelled], "cancelled private result escaped or completed twice")
+
+        guard let nextAdmission = visible.reserveRecognitionAdmission() else {
+            throw PresentationCheckFailure.failed("next local import was blocked after drain")
+        }
+        let next = LocalFileTranscriptionSession(
+            id: UUID(), admissionID: nextAdmission, completion: { outcomes.append($0) }
+        )
+        try require(next.beginTermination(.completed("new private result")), "new completion was rejected")
+        session.completeAfterDrain(releasing: visible)
+        try require(!visible.canStartRecording, "stale result released the new admission")
+        next.completeAfterDrain(releasing: visible)
+        try require(outcomes == [.cancelled, .completed("new private result")], "new result was not delivered once")
+        try require(visible.combinedTranscript.isEmpty, "successful local result leaked into public state")
     }
 
     @MainActor
