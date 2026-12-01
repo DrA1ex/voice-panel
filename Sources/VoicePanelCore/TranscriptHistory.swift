@@ -43,6 +43,18 @@ public struct TranscriptHistoryRecord: Codable, Identifiable, Equatable, Sendabl
     }
 }
 
+/// Explicit history retries are new results, not recovery checkpoints for the
+/// original recording. Failed and cancelled retries must not leave new entries.
+public enum TranscriptHistoryRetryPolicy {
+    public static func shouldPersist(
+        sourceHistoryRecordID: UUID?,
+        isFinalResult: Bool,
+        failedChunkCount: Int
+    ) -> Bool {
+        sourceHistoryRecordID == nil || (isFinalResult && failedChunkCount == 0)
+    }
+}
+
 public enum TranscriptHistoryMergePolicy {
     public static func merge(
         _ recordSets: [[TranscriptHistoryRecord]]

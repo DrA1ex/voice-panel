@@ -59,7 +59,8 @@ still saved, but the audio is not retained. Turning the option off stops new
 audio retention without deleting previous audio.
 
 Playback and retry require unlocked history. Retry uses the current recognition
-model and creates a new transcript without replacing the original. Select a
+model and creates a new transcript only after successful completion, without
+replacing the original. Cancelled or failed retries do not create new entries. Select a
 different model in Settings before retrying. Raw recognition text is retained
 for audio-enabled sessions and explicit retries, along with the final text and
 recognition model/profile metadata. Existing retention and pinning apply to

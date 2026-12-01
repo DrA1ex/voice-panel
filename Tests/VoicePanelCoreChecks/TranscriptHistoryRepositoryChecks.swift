@@ -523,4 +523,50 @@ let transcriptHistoryRepositoryChecks: [CheckCase] = [
         try expectEqual(loaded.first(where: { $0.id == retry.id })?.profileIdentifier, "custom")
         try expectEqual(loaded.first(where: { $0.id == retry.id })?.sourceHistoryRecordID, original.id)
     },
+CheckCase(name: "History retry suppresses partial checkpoints, cancellation and failed final results") {
+        let sourceID = UUID()
+        try expect(
+            !TranscriptHistoryRetryPolicy.shouldPersist(
+                sourceHistoryRecordID: sourceID, isFinalResult: false, failedChunkCount: 0
+            ), "a retry checkpoint must not create another history entry"
+        )
+        try expect(
+            !TranscriptHistoryRetryPolicy.shouldPersist(
+                sourceHistoryRecordID: sourceID, isFinalResult: true, failedChunkCount: 1
+            ), "a partial failed retry must not be persisted"
+        )
+        try expect(
+            TranscriptHistoryRetryPolicy.shouldPersist(
+                sourceHistoryRecordID: sourceID, isFinalResult: true, failedChunkCount: 0
+            ), "a successful retry must create a new history entry"
+        )
+        try expect(
+            TranscriptHistoryRetryPolicy.shouldPersist(
+                sourceHistoryRecordID: nil, isFinalResult: false, failedChunkCount: 1
+            ), "ordinary recording recovery must remain unchanged"
+        )
+    },
+    CheckCase(name: "History records without audio metadata remain compatible") {
+        let legacy = """
+            {
+                "id": "00000000-0000-0000-0000-000000000001",
+                "createdAt": "2026-01-01T00:00:00Z",
+                "updatedAt": "2026-01-01T00:00:00Z",
+                "text": "old transcript",
+                "duration": 1.0,
+                "languageIdentifier": "en-US",
+                "engineName": "Original",
+                "isPinned": false
+            }
+            """
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let record = try decoder.decode(TranscriptHistoryRecord.self, from: Data(legacy.utf8))
+        try expectEqual(record.text, "old transcript")
+        try expectEqual(record.rawText, nil)
+        try expectEqual(record.modelIdentifier, nil)
+        try expectEqual(record.profileIdentifier, nil)
+        try expectEqual(record.sourceHistoryRecordID, nil)
+    },
+
 ]
