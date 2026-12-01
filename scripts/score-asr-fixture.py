@@ -19,7 +19,15 @@ def occurrences(text, term):
 
 
 def evaluate(fixture, report):
+    expected_hash = fixture.get("sha256")
+    if not isinstance(expected_hash, str) or not re.fullmatch(r"[a-f0-9]{64}", expected_hash):
+        raise ValueError("Invalid fixture audio SHA-256")
+    if report.get("sourceAudioSHA256") != expected_hash:
+        raise ValueError("Report audio identity is missing or differs from the fixture")
     reference = fixture["referenceTranscript"]
+    is_silence = fixture["id"] == "silence"
+    if is_silence != (not reference.strip()):
+        raise ValueError("Fixture silence classification disagrees with reference")
     if report["referenceTranscript"].strip() != reference:
         raise ValueError("Report reference transcript differs from the fixture")
     results = []
@@ -41,7 +49,7 @@ def evaluate(fixture, report):
             "benchmarkTiming": run.get("benchmarkTiming"),
             "terms": terms,
             "technicalTermRecall": sum(term["matched"] for term in terms) / total if total else None,
-            "silenceOutputWords": len(words(hypothesis)) if not reference else None,
+            "silenceOutputWords": len(words(hypothesis)) if is_silence else None,
         })
     return results
 
