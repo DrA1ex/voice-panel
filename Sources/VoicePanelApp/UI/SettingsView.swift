@@ -3470,8 +3470,8 @@ struct SettingsView: View {
                 "Profiles are selected once at recording start. Unmapped apps use global settings. "
                     + "Backend and model selection remain global."
             )
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            .font(.caption)
+            .foregroundStyle(.secondary)
         }
     }
 

@@ -1004,7 +1004,8 @@ final class AppSettings: ObservableObject {
             storedCustomBase?.isBuiltIn == true ? storedCustomBase! : .recommended
         customRecognitionBaseProfile = resolvedCustomRecognitionBaseProfile
         savedRecognitionPresets = Self.loadSavedRecognitionPresets(from: defaults)
-        applicationDictationProfiles = defaults.data(forKey: Key.applicationDictationProfiles)
+        applicationDictationProfiles =
+            defaults.data(forKey: Key.applicationDictationProfiles)
             .flatMap { try? JSONDecoder().decode([String: ApplicationDictationProfile].self, from: $0) } ?? [:]
         microphoneEnvironmentProfile =
             MicrophoneEnvironmentProfileID(
