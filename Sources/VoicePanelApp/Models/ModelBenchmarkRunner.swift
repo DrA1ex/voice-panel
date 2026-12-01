@@ -231,7 +231,7 @@ final class ModelBenchmarkRunner: ObservableObject {
     private let inputDeviceMonitor = AudioInputDeviceMonitor()
     private var recordedSamples: [Float] = []
     private var sourceAudioSHA256: String?
-    private var task: Task<Void, Never>?
+    private let benchmarkOperation = BenchmarkOperation()
     private var inputReconnectTask: Task<Void, Never>?
     private var inputRecoveryID = UUID()
     private var sampleRecordingSettings: AppSettings?
@@ -263,7 +263,7 @@ final class ModelBenchmarkRunner: ObservableObject {
         settings: AppSettings,
         environment: RecognitionValidationEnvironment
     ) {
-        guard !isRunning else { return }
+        guard !isRunning, !benchmarkOperation.isActive else { return }
         cancel()
 
         let selectedDeviceID = validatedInputSelection(settings: settings)
@@ -283,7 +283,7 @@ final class ModelBenchmarkRunner: ObservableObject {
         errorMessage = nil
         status = "Preparing microphone…"
 
-        task = Task { [weak self] in
+        startOperation(runID: currentRunID) { [weak self] in
             guard let self else { return }
             do {
                 let samples = try await self.captureSample(
@@ -291,6 +291,7 @@ final class ModelBenchmarkRunner: ObservableObject {
                     vadConfiguration: vadConfiguration,
                     runID: currentRunID
                 )
+                try Task.checkCancellation()
                 guard self.runID == currentRunID else { throw CancellationError() }
                 self.recordedSamples = samples
                 self.sourceAudioSHA256 = nil
@@ -303,10 +304,8 @@ final class ModelBenchmarkRunner: ObservableObject {
                 self.result = nil
                 self.progress = 1
                 self.status = "Recorded sample ready for testing."
-                self.isRunning = false
                 self.isRecordingSample = false
                 self.showsDeterminateProgress = false
-                self.task = nil
                 self.sampleRecordingSettings = nil
                 self.inputReconnectTask?.cancel()
                 self.inputReconnectTask = nil
@@ -319,11 +318,9 @@ final class ModelBenchmarkRunner: ObservableObject {
                     self.capture.stop(flushFinalChunk: false)
                     self.capture.onAudioBuffer = nil
                     self.accumulator.reset()
-                    self.isRunning = false
                     self.isRecordingSample = false
                     self.showsDeterminateProgress = false
                     self.stopRecordingRequested = false
-                    self.task = nil
                     self.progress = 0
                     self.pipelineStage = nil
                     self.status = "Sample recording could not be completed."
@@ -337,7 +334,7 @@ final class ModelBenchmarkRunner: ObservableObject {
     }
 
     func importSample(at url: URL) {
-        guard !isRunning else { return }
+        guard !isRunning, !benchmarkOperation.isActive else { return }
         cancel()
 
         let currentRunID = UUID()
@@ -348,7 +345,7 @@ final class ModelBenchmarkRunner: ObservableObject {
         errorMessage = nil
         status = "Importing audio…"
 
-        task = Task { [weak self] in
+        startOperation(runID: currentRunID) { [weak self] in
             guard let self else { return }
             do {
                 let sample = try await AudioFileDecoder.decodeBenchmarkSample(url: url) { progress in
@@ -375,19 +372,15 @@ final class ModelBenchmarkRunner: ObservableObject {
                 self.pipelineSummary = nil
                 self.progress = 1
                 self.status = "Imported audio ready for testing."
-                self.isRunning = false
                 self.showsDeterminateProgress = false
-                self.task = nil
             } catch is CancellationError {
                 if self.runID == currentRunID { self.resetAfterCancellation() }
             } catch {
                 if self.runID == currentRunID {
-                    self.isRunning = false
                     self.showsDeterminateProgress = false
                     self.progress = 0
                     self.status = "Audio import could not be completed."
                     self.errorMessage = error.localizedDescription
-                    self.task = nil
                 }
             }
         }
@@ -401,7 +394,9 @@ final class ModelBenchmarkRunner: ObservableObject {
         sileroVADModels: SileroVADModelManager,
         whisperRuntime: WhisperRuntimeManager
     ) {
-        guard hasRecordedSample, !isRunning, settings.recognitionBackend == .whisper else { return }
+        guard hasRecordedSample, !isRunning, !benchmarkOperation.isActive,
+            settings.recognitionBackend == .whisper
+        else { return }
         cancel()
 
         let samples = recordedSamples
@@ -424,7 +419,7 @@ final class ModelBenchmarkRunner: ObservableObject {
         errorMessage = nil
         status = "Preparing Whisper comparison…"
 
-        task = Task { [weak self] in
+        startOperation(runID: currentRunID) { [weak self] in
             guard let self else { return }
             do {
                 let sileroRuntime: SileroVADRuntime?
@@ -471,6 +466,8 @@ final class ModelBenchmarkRunner: ObservableObject {
                         entry: entry,
                         samples: samples
                     )
+                    try Task.checkCancellation()
+                    guard self.runID == currentRunID else { throw CancellationError() }
                     let run = RecognitionValidationRun(
                         target: Self.comparisonTarget(target, entry: entry),
                         sampleDuration: execution.executedAudioDuration,
@@ -491,20 +488,16 @@ final class ModelBenchmarkRunner: ObservableObject {
 
                 guard self.runID == currentRunID else { throw CancellationError() }
                 self.status = "Whisper comparison complete"
-                self.isRunning = false
                 self.showsDeterminateProgress = false
                 self.progress = 1
-                self.task = nil
             } catch is CancellationError {
                 if self.runID == currentRunID { self.resetAfterCancellation() }
             } catch {
                 if self.runID == currentRunID {
-                    self.isRunning = false
                     self.showsDeterminateProgress = false
                     self.progress = 0
                     self.status = "Whisper comparison could not be completed."
                     self.errorMessage = error.localizedDescription
-                    self.task = nil
                 }
             }
         }
@@ -546,7 +539,9 @@ final class ModelBenchmarkRunner: ObservableObject {
         localONNXRuntime: LocalONNXRuntimeManager,
         russianCorrectionRuntime: RussianTextCorrectionRuntimeManager
     ) {
-        guard !isRunning, settings.recognitionBackend != .appleSpeech else { return }
+        guard !isRunning, !benchmarkOperation.isActive,
+            settings.recognitionBackend != .appleSpeech
+        else { return }
         cancel()
 
         let finalization = RecognitionBenchmarkFinalization(
@@ -614,7 +609,7 @@ final class ModelBenchmarkRunner: ObservableObject {
         errorMessage = nil
         status = "Loading \(backend.title)…"
 
-        task = Task { [weak self] in
+        startOperation(runID: currentRunID) { [weak self] in
             guard let self else { return }
             do {
                 let samples = try self.samplesForRun()
@@ -910,11 +905,9 @@ final class ModelBenchmarkRunner: ObservableObject {
                     self.capture.stop(flushFinalChunk: false)
                     self.capture.onAudioBuffer = nil
                     self.accumulator.reset()
-                    self.isRunning = false
                     self.isRecordingSample = false
                     self.showsDeterminateProgress = false
                     self.stopRecordingRequested = false
-                    self.task = nil
                     self.progress = 0
                     self.pipelineStage = nil
                     self.status =
@@ -993,14 +986,37 @@ final class ModelBenchmarkRunner: ObservableObject {
         stopSamplePlayback(updateStatus: false)
         runID = UUID()
         stopRecordingRequested = false
-        task?.cancel()
-        task = nil
+        benchmarkOperation.cancel()
         inputReconnectTask?.cancel()
         inputReconnectTask = nil
         sampleRecordingSettings = nil
         capture.stop(flushFinalChunk: false)
         capture.onAudioBuffer = nil
         resetAfterCancellation()
+        if benchmarkOperation.isActive {
+            status = "Cancelling test…"
+        } else {
+            isRunning = false
+        }
+    }
+
+    private func startOperation(
+        runID currentRunID: UUID,
+        _ operation: @escaping @MainActor () async -> Void
+    ) {
+        benchmarkOperation.start(
+            onDrained: { [weak self] in
+                guard let self else { return }
+                if self.runID != currentRunID {
+                    self.resetAfterCancellation()
+                }
+                self.isRunning = false
+            },
+            operation: { [weak self] in
+                guard let self, self.runID == currentRunID, !Task.isCancelled else { return }
+                await operation()
+            }
+        )
     }
 
     func discardSample() {
@@ -1355,6 +1371,7 @@ final class ModelBenchmarkRunner: ObservableObject {
                 accumulator.previousAcceptedText,
                 accumulator.previousAcceptedBoundaryReason
             )
+            try Task.checkCancellation()
             let recognitionState = accumulator.consume(
                 classified,
                 chunk: chunk,
@@ -1995,14 +2012,11 @@ final class ModelBenchmarkRunner: ObservableObject {
             benchmarkResult.pipelineSummary == nil
             ? "Model benchmark complete"
             : "Pipeline validation complete"
-        isRunning = false
         isRecordingSample = false
         showsDeterminateProgress = false
-        task = nil
     }
 
     private func resetAfterCancellation() {
-        isRunning = false
         isRecordingSample = false
         showsDeterminateProgress = false
         stopRecordingRequested = false
