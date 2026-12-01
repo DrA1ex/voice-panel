@@ -19,7 +19,9 @@ final class DictationDeliveryService {
         guard let app = NSWorkspace.shared.frontmostApplication,
             app.processIdentifier != ProcessInfo.processInfo.processIdentifier
         else { return nil }
-        return DictationTarget(processID: app.processIdentifier, bundleIdentifier: app.bundleIdentifier)
+        return DictationTarget(
+            processID: app.processIdentifier, bundleIdentifier: app.bundleIdentifier, launchDate: app.launchDate
+        )
     }
 
     @discardableResult
@@ -29,13 +31,11 @@ final class DictationDeliveryService {
         return writeText(text)
     }
 
-    /// Returns true only if a paste event was submitted to the captured app.
     /// Copy remains the fallback for an unavailable target or denied permission.
-    func paste(_ text: String, to target: DictationTarget?, restore: Bool) -> Bool {
-        guard !text.isEmpty else { return false }
+    func paste(_ text: String, to target: DictationTarget?, restore: Bool) -> DictationDeliveryOutcome {
+        guard !text.isEmpty else { return .failed }
         guard let target, target == Self.foregroundTarget() else {
-            copy(text)
-            return false
+            return DictationDeliveryOutcome(copied: copy(text))
         }
         let trusted = AXIsProcessTrusted()
         if !trusted, !requestedAccessibility {
@@ -47,8 +47,7 @@ final class DictationDeliveryService {
             let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true),
             let up = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false)
         else {
-            copy(text)
-            return false
+            return DictationDeliveryOutcome(copied: copy(text))
         }
 
         let board = NSPasteboard.general
@@ -57,21 +56,26 @@ final class DictationDeliveryService {
         if restore {
             snapshot = restoration.begin(changeCount: board.changeCount) { Self.capture(board) }
             guard snapshot != nil else {
-                copy(text)
-                return false
+                return DictationDeliveryOutcome(copied: copy(text))
             }
         } else {
             restoration.invalidate()
             snapshot = nil
         }
-        guard writeText(text) else { return false }
+        guard writeText(text) else { return .failed }
         let writtenChangeCount = board.changeCount
-        guard target == Self.foregroundTarget() else { return false }
 
         down.flags = .maskCommand
         up.flags = .maskCommand
-        down.postToPid(target.processID)
-        up.postToPid(target.processID)
+        let stillForeground = target == Self.foregroundTarget()
+        let ownsClipboard = board.string(forType: .string) == text && board.changeCount == writtenChangeCount
+        let outcome = DictationDeliveryOutcome.afterWrite(
+            ownsClipboard: ownsClipboard, targetMatches: stillForeground
+        ) {
+            down.postToPid(target.processID)
+            up.postToPid(target.processID)
+        }
+        guard outcome == .pasteSubmitted else { return outcome }
 
         if let snapshot {
             let generation = restoration.record(snapshot: snapshot, changeCount: writtenChangeCount)
@@ -91,13 +95,13 @@ final class DictationDeliveryService {
                     items.append(item)
                 }
                 guard board.changeCount == writtenChangeCount else { return }
-                board.clearContents()
-                if !items.isEmpty, !board.writeObjects(items) {
-                    _ = self.writeText(text)
+                let clearedChangeCount = board.clearContents()
+                if !items.isEmpty, !board.writeObjects(items), board.changeCount == clearedChangeCount {
+                    board.setString(text, forType: .string)
                 }
             }
         }
-        return true
+        return outcome
     }
 
     private func writeText(_ text: String) -> Bool {

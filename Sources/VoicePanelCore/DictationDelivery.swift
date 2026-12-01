@@ -3,14 +3,38 @@ import Foundation
 public struct DictationTarget: Equatable, Sendable {
     public let processID: Int32
     public let bundleIdentifier: String?
+    public let launchDate: Date?
 
-    public init(processID: Int32, bundleIdentifier: String?) {
+    public init(processID: Int32, bundleIdentifier: String?, launchDate: Date? = nil) {
         self.processID = processID
         self.bundleIdentifier = bundleIdentifier
+        self.launchDate = launchDate
     }
 
     public func permitsPaste(to foreground: Self?, trusted: Bool) -> Bool {
         trusted && foreground == self
+    }
+}
+
+/// A submitted paste event is not an acknowledgement from the receiving app.
+public enum DictationDeliveryOutcome: Equatable, Sendable {
+    case copied
+    case pasteSubmitted
+    case failed
+
+    public init(copied: Bool) {
+        self = copied ? .copied : .failed
+    }
+
+    /// The clipboard must still contain the submitted transcript before a
+    /// paste event may be posted. Losing ownership preserves the user's copy.
+    public static func afterWrite(
+        ownsClipboard: Bool, targetMatches: Bool, submit: () -> Void
+    ) -> Self {
+        guard ownsClipboard else { return .failed }
+        guard targetMatches else { return .copied }
+        submit()
+        return .pasteSubmitted
     }
 }
 

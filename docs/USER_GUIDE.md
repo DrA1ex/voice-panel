@@ -119,7 +119,9 @@ review the text first. Final transcripts can be edited before copying.
 Copying replaces the current clipboard content. Optional Paste and Paste & Restore
 for shortcut recordings send Command-V to the application active at recording
 start, only if it is still foreground and Accessibility permission is granted.
-Otherwise the result is copied. Restore attempts to preserve the previous clipboard
+Otherwise the result is copied. If writing the clipboard fails, the result stays
+available for review. A sent paste is not an acknowledgement from the target app.
+Restore attempts to preserve the previous clipboard
 (including non-text data) without overwriting subsequent clipboard changes. The
 optional Control-Option-Shift-V shortcut pastes the last successful dictation
 from this app session and attempts clipboard restoration. It is off by default.

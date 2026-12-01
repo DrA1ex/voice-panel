@@ -39,5 +39,31 @@ let dictationDeliveryChecks: [CheckCase] = [
         try expect(!target.permitsPaste(to: relaunched, trusted: true), "changed process")
         let different = DictationTarget(processID: 10, bundleIdentifier: "org.example.other")
         try expect(!target.permitsPaste(to: different, trusted: true), "changed identity")
+        let first = DictationTarget(
+            processID: 10, bundleIdentifier: "org.example.browser", launchDate: Date(timeIntervalSince1970: 1)
+        )
+        let second = DictationTarget(
+            processID: 10, bundleIdentifier: "org.example.browser", launchDate: Date(timeIntervalSince1970: 2)
+        )
+        try expect(!first.permitsPaste(to: second, trusted: true), "reused process identifier")
+    },
+    CheckCase(name: "clipboard ownership and target are checked before submitting paste") {
+        var submissions = 0
+        let lost = DictationDeliveryOutcome.afterWrite(ownsClipboard: false, targetMatches: true) {
+            submissions += 1
+        }
+        try expectEqual(lost, .failed)
+        let changed = DictationDeliveryOutcome.afterWrite(ownsClipboard: true, targetMatches: false) {
+            submissions += 1
+        }
+        try expectEqual(changed, .copied)
+        try expectEqual(submissions, 0)
+        let sent = DictationDeliveryOutcome.afterWrite(ownsClipboard: true, targetMatches: true) {
+            submissions += 1
+        }
+        try expectEqual(sent, .pasteSubmitted)
+        try expectEqual(submissions, 1)
+        try expectEqual(DictationDeliveryOutcome(copied: false), .failed)
+        try expectEqual(DictationDeliveryOutcome(copied: true), .copied)
     },
 ]
