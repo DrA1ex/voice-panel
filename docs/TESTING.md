@@ -39,6 +39,7 @@ synthesizer.
 
 ```bash
 python3 scripts/internal/test-asr-fixtures.py
+python3 scripts/internal/test-asr-resources.py
 python3 scripts/generate-asr-fixtures.py /tmp/voicepanel-asr
 ```
 
@@ -83,15 +84,52 @@ omitted; do not treat them as zero. The existing aggregate duration retains
 its original definition for compatibility. Whisper boundary-matrix runs
 without this instrumentation retain the old format.
 
-For end-to-end live comparisons use monotonic events at first accepted PCM,
-hotkey release (before any release tail), first nonempty user-visible text
-and final transcript ready. Derive time-to-first-text from capture start and
-release-to-final from release. Measure peak resident memory during the same
-run and mean process CPU during a separate, fixed 30-second idle window with
-the same model resident (record sampling interval and tool). Do not combine
-these live metrics with offline benchmark timings. Live instrumentation
-and real-device measurements remain outstanding; no baseline latency or
-quality claim is established by the synthetic fixture checks alone.
+The optional `readyBeforePreparation` flag records the runtime manager's
+readiness check just before preparation. True is evidence of a ready model;
+false can also mean prewarming is in flight, not necessarily a cold process.
+For process-cold runs disable preload, restart the app and confirm no earlier
+model load. For warm runs reuse the same process, model and compute settings.
+
+For live latency, launch the assembled app executable with opt-in diagnostics:
+
+```bash
+VOICEPANEL_ASR_BENCHMARK=1 /Applications/VoicePanel.app/Contents/MacOS/VoicePanel
+```
+
+Use the normal hotkey and inspect the completed recording's numeric metadata:
+
+```bash
+grep 'ASR live benchmark completed' "$HOME/Library/Logs/VoicePanel/voicepanel.log"
+```
+
+The events use monotonic process uptime. Capture start is the first positive
+capture-duration metrics callback (not the hardware sample timestamp);
+first text is the first nonempty applied presentation state, not a compositor
+render measurement. Release is the hotkey release before any tail, cleared
+when a new press resumes recording or the recording is latched. Final
+completion is after transcript post-processing and before output delivery.
+Readiness includes engine preparation, authorization/start, VAD and prepared
+capture activation. Missing events are omitted. Only completed recordings
+produce this line; count cancellations, errors and discarded recordings
+separately. No audio or text is added to the diagnostic log by this feature.
+
+For resources, find the app PID and sample it during the benchmark and during
+a separate 30-second idle window with the same model resident:
+
+```bash
+python3 scripts/measure-asr-resources.py PID --mode benchmark --duration 60 --interval 0.25
+python3 scripts/measure-asr-resources.py PID --mode idle --duration 30 --interval 0.25
+```
+
+Replace PID and benchmark duration with the actual process ID and a window
+covering the entire run. The script samples process RSS (not GPU/system
+memory or a true instantaneous peak), calculates mean CPU percent from
+cumulative process CPU time, and rejects a process identity change.
+100 percent is one fully used CPU core. Record the sampling window and
+interval, ensure the process is idle for idle tests, and do not run
+competing timed benchmarks. Do not mix live latency with offline timings.
+Real-device ASR measurements are still outstanding; no baseline quality or
+latency claim is established by the synthetic fixture and tool checks.
 
 ## UI regression suite
 
