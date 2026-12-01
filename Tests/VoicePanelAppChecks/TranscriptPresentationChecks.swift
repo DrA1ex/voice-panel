@@ -270,17 +270,23 @@ private struct TranscriptPresentationChecks {
     private static func checkScrollScheduling() async throws {
         let scroll = TranscriptScrollCoordinator(interval: .milliseconds(30))
         var events: [String] = []
+        func waitForEvent(_ expected: String) async throws {
+            let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+            while events.last != expected, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+        }
         for index in 0..<12 {
             scroll.schedule { events.append("\(index)") }
             try await Task.sleep(for: .milliseconds(10))
         }
         try require(!events.isEmpty, "Continuous updates indefinitely postponed scrolling")
         try require(events.count < 12, "Rapid updates were not coalesced")
-        try await Task.sleep(for: .milliseconds(50))
+        try await waitForEvent("11")
         try require(events.last == "11", "The final pending scroll was lost")
         scroll.schedule { events.append("до") }
         scroll.schedule { events.append("да") }
-        try await Task.sleep(for: .milliseconds(50))
+        try await waitForEvent("да")
         try require(
             events.last == "да" && !events.contains("до"), "A same-length correction kept a stale scroll action")
         let count = events.count
@@ -289,8 +295,12 @@ private struct TranscriptPresentationChecks {
         try await Task.sleep(for: .milliseconds(50))
         try require(events.count == count, "A closed preview executed a pending scroll")
         scroll.schedule { events.append("снова") }
-        try await Task.sleep(for: .milliseconds(50))
+        try await waitForEvent("снова")
         try require(events.last == "снова", "Reopening the preview did not resume scrolling")
+        try require(
+            events.count == count + 1 && !events.contains("закрыто"),
+            "A cancelled scroll executed after reopening"
+        )
         print("PASS  Continuous, same-length, cancelled, and resumed transcript scrolling")
     }
 
