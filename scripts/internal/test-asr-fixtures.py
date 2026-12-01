@@ -3,6 +3,7 @@
 import hashlib
 import importlib.util
 import json
+import struct
 import tempfile
 import unittest
 import wave
@@ -45,12 +46,21 @@ class FixtureChecks(unittest.TestCase):
                 audio = output / fixture["audio"]
                 self.assertEqual(hashlib.sha256(audio.read_bytes()).hexdigest(), fixture["sha256"])
                 with wave.open(str(audio), "rb") as source:
+                    self.assertEqual(source.getframerate(), 16000)
                     self.assertEqual(source.getnchannels(), 1)
                     self.assertEqual(source.getsampwidth(), 2)
                     self.assertEqual(source.getnframes() / source.getframerate(), fixture["durationSeconds"])
                     self.assertEqual(any(source.readframes(source.getnframes())), fixture["id"] != "silence")
                 for term in fixture["technicalTerms"]:
                     self.assertGreater(scorer.occurrences(fixture["referenceTranscript"], term), 0)
+
+    def test_normalization_is_deterministic_and_preserves_known_samples(self):
+        source = struct.pack("<hhh", -32768, 0, 32767)
+        converted = generator.normalize_pcm16(source, 8000, 16000)
+        self.assertEqual(struct.unpack("<hhhhhh", converted), (-32768, -16384, 0, 16383, 32767, 32767))
+        self.assertEqual(generator.normalize_pcm16(source, 16000), source)
+        with self.assertRaises(ValueError):
+            generator.normalize_pcm16(b"x", 16000)
 
     def test_technical_terms_use_whole_words_and_cap_duplicates(self):
         fixture = {"id": "mixed", "sha256": HASH, "referenceTranscript": "Swift Git Voice Panel", "technicalTerms": ["Swift", "Git", "Voice Panel"]}
