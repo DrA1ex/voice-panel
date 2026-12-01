@@ -115,7 +115,46 @@ private struct TranscriptPresentationChecks {
         try checkOutputScriptRestoration()
         try checkVocabularyLearningLifetime()
         try checkScriptVocabularyIsolation()
-        print("All 13 native transcript presentation checks passed.")
+        try checkQueuedResultDeliverySnapshot()
+        print("All 14 native transcript presentation checks passed.")
+    }
+
+    @MainActor
+    private static func checkQueuedResultDeliverySnapshot() throws {
+        let state = AppState()
+        state.finalizeResult(processedText: "rewritten", preOutputScriptText: "original")
+        let requested = state.resultDeliverySnapshot
+        var queue = PasteDeliveryQueue<AppState.ResultDeliverySnapshot>()
+        queue.recordPaste(at: 10)
+        queue.enqueue(requested)
+        try require(queue.takeReady(at: 10.02) == nil, "Copy did not respect paste settling")
+        state.editableText = "later edit"
+        guard let delayed = queue.takeReady(at: 10.11) else {
+            throw PresentationCheckFailure.failed("Queued copy was lost")
+        }
+        try require(delayed != state.resultDeliverySnapshot, "Later edit matched old copy request")
+        try require(state.resultTextForHistory == "original", "Queued edit reached history before approval")
+
+        let edited = state.resultDeliverySnapshot
+        state.restorePreOutputScriptText()
+        try require(edited != state.resultDeliverySnapshot, "Restored text matched stale review request")
+        try require(state.resultTextForHistory == "original", "Restore changed history unexpectedly")
+
+        state.finalizeResult(processedText: "rewritten", preOutputScriptText: "original")
+        let approved = state.resultDeliverySnapshot
+        try require(approved == state.resultDeliverySnapshot, "Unchanged request did not match")
+        state.acceptOutputScriptReview()
+        try require(approved != state.resultDeliverySnapshot, "Approval left old review snapshot current")
+        try require(state.resultTextForHistory == "rewritten", "Successful review did not update history text")
+
+        let automatic = state.resultDeliverySnapshot
+        state.editableText = "edited during delivery feedback"
+        try require(automatic != state.resultDeliverySnapshot, "Feedback could dismiss edited result")
+        state.phase = .idle
+        try require(automatic != state.resultDeliverySnapshot, "Dismissal left delivery current")
+        state.resetForNewSession()
+        try require(automatic != state.resultDeliverySnapshot, "New session matched stale delivery")
+        print("PASS  Queued result delivery invalidates edited, restored, approved and dismissed snapshots")
     }
 
     @MainActor

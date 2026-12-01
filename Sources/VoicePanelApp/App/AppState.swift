@@ -480,6 +480,18 @@ final class AppState: ObservableObject {
         }
     }
 
+    // A queued delivery belongs to the exact visible result and review state
+    // selected when the request was submitted, not a later edit or restore.
+    struct ResultDeliverySnapshot: Equatable {
+        let phase: Phase
+        let editableText: String
+        let preOutputScriptText: String?
+    }
+
+    var resultDeliverySnapshot: ResultDeliverySnapshot {
+        ResultDeliverySnapshot(phase: phase, editableText: editableText, preOutputScriptText: preOutputScriptText)
+    }
+
     // Unreviewed script output must not become the persisted transcript.
     var resultTextForHistory: String { preOutputScriptText ?? editableText }
 

@@ -2120,6 +2120,21 @@ final class TranscriptionCoordinator {
         }
     }
 
+    private func isCurrentResultDelivery(
+        operation: UUID, snapshot: AppState.ResultDeliverySnapshot
+    ) -> Bool {
+        guard operationID == operation, state.phase == snapshot.phase else { return false }
+        guard state.resultDeliverySnapshot == snapshot else {
+            if state.phase == .result {
+                state.completionPresentation = .interactive
+                state.statusMessage =
+                    state.preOutputScriptText == nil ? "Transcript changed · copy again" : "Review output script result"
+            }
+            return false
+        }
+        return true
+    }
+
     func copyResultToPasteboard(onSuccess: @escaping @MainActor () -> Void = {}) {
         guard state.phase == .result || state.phase == .failed else {
             switch state.phase {
@@ -2133,17 +2148,22 @@ final class TranscriptionCoordinator {
         let text = currentResultText
         guard !text.isEmpty else { return }
         let expectedOperation = operationID
+        let snapshot = state.resultDeliverySnapshot
         dictationDelivery.submit(
             text,
             mode: .copy,
             isCurrent: { [weak self] in
-                guard let self, self.operationID == expectedOperation else { return false }
-                return self.state.phase == .result || self.state.phase == .failed
+                guard let self else { return false }
+                return self.isCurrentResultDelivery(operation: expectedOperation, snapshot: snapshot)
+                    && self.currentResultText == text
             },
             completion: { [weak self] outcome in
-                guard let self else { return }
+                guard let self,
+                    self.isCurrentResultDelivery(operation: expectedOperation, snapshot: snapshot),
+                    self.currentResultText == text
+                else { return }
                 if outcome == .copied {
-                    if self.state.preOutputScriptText != nil {
+                    if snapshot.preOutputScriptText != nil {
                         self.state.acceptOutputScriptReview()
                         self.persistEditedResultIfNeeded()
                     }
@@ -2451,9 +2471,11 @@ final class TranscriptionCoordinator {
         switch recordingInitiator {
         case .hotKeyHold:
             let behavior = applicationConfiguration?.hotKeyCompletion ?? settings.hotKeyCompletionBehavior
+            let snapshot = state.resultDeliverySnapshot
             guard hasText else {
                 finishHotKeyResult(
-                    behavior: behavior, hasText: false, outcome: .copied, completionOperation: completionOperation
+                    behavior: behavior, hasText: false, outcome: .copied,
+                    completionOperation: completionOperation, snapshot: snapshot
                 )
                 return
             }
@@ -2473,11 +2495,12 @@ final class TranscriptionCoordinator {
                 mode: mode,
                 isCurrent: { [weak self] in
                     guard let self else { return false }
-                    return self.operationID == completionOperation && self.state.phase == .result
+                    return self.isCurrentResultDelivery(operation: completionOperation, snapshot: snapshot)
                 },
                 completion: { [weak self] outcome in
                     self?.finishHotKeyResult(
-                        behavior: behavior, hasText: true, outcome: outcome, completionOperation: completionOperation
+                        behavior: behavior, hasText: true, outcome: outcome,
+                        completionOperation: completionOperation, snapshot: snapshot
                     )
                 }
             )
@@ -2503,9 +2526,10 @@ final class TranscriptionCoordinator {
         behavior: AppSettings.HotKeyCompletionBehavior,
         hasText: Bool,
         outcome: DictationDeliveryOutcome,
-        completionOperation: UUID
+        completionOperation: UUID,
+        snapshot: AppState.ResultDeliverySnapshot
     ) {
-        guard operationID == completionOperation, state.phase == .result else { return }
+        guard isCurrentResultDelivery(operation: completionOperation, snapshot: snapshot) else { return }
         guard outcome != .failed else {
             state.completionPresentation = .interactive
             state.statusMessage = "Could not deliver transcript"
@@ -2521,7 +2545,7 @@ final class TranscriptionCoordinator {
         Task { [weak self] in
             guard let self else { return }
             try? await Task.sleep(for: .milliseconds(480))
-            guard self.operationID == completionOperation, self.state.phase == .result else { return }
+            guard self.isCurrentResultDelivery(operation: completionOperation, snapshot: snapshot) else { return }
 
             if hasText {
                 self.state.completionPresentation = .copied
@@ -2531,7 +2555,7 @@ final class TranscriptionCoordinator {
                 try? await Task.sleep(for: .milliseconds(550))
             }
 
-            guard self.operationID == completionOperation, self.state.phase == .result else { return }
+            guard self.isCurrentResultDelivery(operation: completionOperation, snapshot: snapshot) else { return }
             switch behavior {
             case .copyAndClose, .paste, .pasteAndRestore:
                 self.onHideCompactPanel?()
