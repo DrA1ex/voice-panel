@@ -81,16 +81,22 @@ final class AppState: ObservableObject {
 
     @Published var phase: Phase = .idle {
         didSet {
-            if phase != .result && oldValue == .result { clearVocabularyLearning() }
+            if phase != .result && oldValue == .result {
+                preOutputScriptText = nil
+                clearVocabularyLearning()
+            }
         }
     }
     @Published var completionPresentation: CompletionPresentation = .none
     private(set) var transcriptSession = TranscriptSession()
     @Published private(set) var transcriptPresentation = TranscriptPresentation()
     @Published var editableText = ""
+    @Published private(set) var preOutputScriptText: String?
     @Published private var vocabularyLearning = VocabularyLearningSession()
-    var canReviewVocabularyCorrection: Bool { vocabularyLearning.hasBaseline }
-    var pendingVocabularyProposal: VocabularyLearningProposal? { vocabularyLearning.pendingProposal }
+    var canReviewVocabularyCorrection: Bool { preOutputScriptText == nil && vocabularyLearning.hasBaseline }
+    var pendingVocabularyProposal: VocabularyLearningProposal? {
+        preOutputScriptText == nil ? vocabularyLearning.pendingProposal : nil
+    }
     private var vocabularyLearningID: UUID?
     @Published var statusMessage = "Ready"
     @Published private(set) var preparationProgress: Double?
@@ -165,6 +171,7 @@ final class AppState: ObservableObject {
         transcriptPresentation = TranscriptPresentation()
         recordingControlSource = source
         editableText = ""
+        preOutputScriptText = nil
         emittedChunkCount = 0
         transcriptBoundaryMetadata.reset()
         lastError = nil
@@ -233,6 +240,7 @@ final class AppState: ObservableObject {
         dimmedDraftSegmentIDs.removeAll(keepingCapacity: true)
         transcriptPresentation = TranscriptPresentation()
         editableText = ""
+        preOutputScriptText = nil
         shouldDimPartialText = false
         hasLiveDraftText = false
         audioImportProgress = nil
@@ -444,8 +452,10 @@ final class AppState: ObservableObject {
 
     func finalizeResult(
         finalizedSegmentsOnly: Bool = false,
-        processedText: String? = nil
+        processedText: String? = nil,
+        preOutputScriptText: String? = nil
     ) {
+        clearVocabularyLearning()
         clearPreparation()
         audioImportProgress = nil
         let sourceText =
@@ -455,6 +465,7 @@ final class AppState: ObservableObject {
                 : transcriptSession.combinedText)
         let text = sourceText.trimmingCharacters(in: .whitespacesAndNewlines)
         editableText = text
+        self.preOutputScriptText = preOutputScriptText
         shouldDimPartialText = false
         phase = .result
         if pendingRecognitionWork.failedChunkCount > 0 {
@@ -466,15 +477,33 @@ final class AppState: ObservableObject {
         }
     }
 
+    // Unreviewed script output must not become the persisted transcript.
+    var resultTextForHistory: String { preOutputScriptText ?? editableText }
+
+    func acceptOutputScriptReview() {
+        guard phase == .result else { return }
+        if preOutputScriptText != nil { clearVocabularyLearning() }
+        preOutputScriptText = nil
+    }
+
+    func restorePreOutputScriptText() {
+        guard phase == .result, let original = preOutputScriptText else { return }
+        clearVocabularyLearning()
+        editableText = original
+        preOutputScriptText = nil
+    }
+
     func beginVocabularyLearning(sessionID: UUID, enabled: Bool) {
         clearVocabularyLearning()
-        guard phase == .result, pendingRecognitionWork.failedChunkCount == 0 else { return }
+        guard phase == .result, preOutputScriptText == nil, pendingRecognitionWork.failedChunkCount == 0 else {
+            return
+        }
         vocabularyLearning.begin(sessionID: sessionID, presentedText: editableText, enabled: enabled)
         if vocabularyLearning.hasBaseline { vocabularyLearningID = sessionID }
     }
 
     func requestVocabularyReview(enabled: Bool) -> VocabularyLearningProposal? {
-        guard phase == .result else { return nil }
+        guard phase == .result, preOutputScriptText == nil else { return nil }
         return vocabularyLearning.requestReview(
             edited: editableText, activeSessionID: vocabularyLearningID, enabled: enabled
         )
@@ -483,7 +512,7 @@ final class AppState: ObservableObject {
     func approveVocabularyReview(
         _ expected: VocabularyLearningProposal, enabled: Bool
     ) -> VocabularyLearningProposal? {
-        guard phase == .result else { return nil }
+        guard phase == .result, preOutputScriptText == nil else { return nil }
         let approved = vocabularyLearning.approve(
             edited: editableText, activeSessionID: vocabularyLearningID, enabled: enabled
         )

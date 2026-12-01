@@ -11,6 +11,7 @@ struct VoicePanelCoreChecksMain {
         checks.append(contentsOf: audioInputRecoveryPolicyChecks)
         checks.append(contentsOf: audioCaptureLivenessChecks)
         checks.append(contentsOf: draftFinalSegmentAlignmentChecks)
+        checks.append(contentsOf: customOutputTransformationChecks)
         checks.append(contentsOf: finalizationFeedbackPolicyChecks)
         checks.append(contentsOf: forcedChunkAccumulatorChecks)
         checks.append(contentsOf: gigaAMChunkPolicyChecks)
