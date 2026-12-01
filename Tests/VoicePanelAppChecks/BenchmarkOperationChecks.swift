@@ -13,15 +13,17 @@ struct BenchmarkOperationChecks {
         var observedCancellation = false
         var drainCount = 0
 
-        guard operation.start(
-            onDrained: { drainCount += 1 },
-            operation: {
-                // Model a native call that only acknowledges cancellation
-                // after it returns, not when cancellation is requested.
-                await withCheckedContinuation { releaseWorker = $0 }
-                observedCancellation = Task.isCancelled
-            }
-        ) else { throw BenchmarkOperationCheckError.failed("Initial operation rejected") }
+        guard
+            operation.start(
+                onDrained: { drainCount += 1 },
+                operation: {
+                    // Model a native call that only acknowledges cancellation
+                    // after it returns, not when cancellation is requested.
+                    await withCheckedContinuation { releaseWorker = $0 }
+                    observedCancellation = Task.isCancelled
+                }
+            )
+        else { throw BenchmarkOperationCheckError.failed("Initial operation rejected") }
 
         defer { releaseWorker?.resume() }
         try await waitUntil { releaseWorker != nil }
