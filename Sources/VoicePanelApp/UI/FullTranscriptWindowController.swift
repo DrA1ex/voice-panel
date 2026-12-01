@@ -34,6 +34,7 @@ final class FullTranscriptWindowController: NSWindowController, NSWindowDelegate
         window.contentView = NSHostingView(
             rootView: FullTranscriptView(
                 state: state,
+                settings: settings,
                 onImportAudioFile: onImportAudioFile,
                 onCancel: onCancel,
                 onCopy: onCopy,
