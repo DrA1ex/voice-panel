@@ -248,6 +248,7 @@ protocol RecognitionEngine: AnyObject {
     func append(_ chunk: AudioChunk)
     func finish()
     func cancel()
+    func cancelAndDrain() async
 }
 SWIFT
 

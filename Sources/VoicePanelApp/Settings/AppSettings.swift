@@ -394,6 +394,8 @@ final class AppSettings: ObservableObject {
         static let voicePostRollDuration = "voicePostRollDurationV1"
         static let hallucinationProtectionEnabled = "hallucinationProtectionEnabledV1"
         static let finalTranscriptCleanupEnabled = "finalTranscriptCleanupEnabledV1"
+        static let removeSpeechFillersEnabled = "removeSpeechFillersEnabledV1"
+        static let spokenFormattingEnabled = "spokenFormattingEnabledV1"
         static let gigaAMRussianCorrectionEnabled = "gigaAMRussianCorrectionEnabledV1"
         static let whisperCompatibilityDefaultsMigrated = "whisperCompatibilityDefaultsMigratedV1"
         static let gigaAMPreferredChunkDuration = "gigaAMPreferredChunkDuration"
@@ -721,6 +723,21 @@ final class AppSettings: ObservableObject {
             )
             if oldValue != hallucinationProtectionEnabled { markRecognitionProfileCustom() }
         }
+    }
+
+    @Published var removeSpeechFillersEnabled: Bool {
+        didSet { defaults.set(removeSpeechFillersEnabled, forKey: Key.removeSpeechFillersEnabled) }
+    }
+
+    @Published var spokenFormattingEnabled: Bool {
+        didSet { defaults.set(spokenFormattingEnabled, forKey: Key.spokenFormattingEnabled) }
+    }
+
+    var conservativeSpeechCleanup: ConservativeSpeechCleanup {
+        ConservativeSpeechCleanup(
+            removesFillers: removeSpeechFillersEnabled,
+            formatsSpokenCommands: spokenFormattingEnabled
+        )
     }
 
     @Published var finalTranscriptCleanupEnabled: Bool {
@@ -1129,6 +1146,8 @@ final class AppSettings: ObservableObject {
             defaults.object(forKey: Key.voicePostRollDuration) as? Double ?? 0.15
         hallucinationProtectionEnabled =
             defaults.object(forKey: Key.hallucinationProtectionEnabled) as? Bool ?? false
+        removeSpeechFillersEnabled = defaults.object(forKey: Key.removeSpeechFillersEnabled) as? Bool ?? false
+        spokenFormattingEnabled = defaults.object(forKey: Key.spokenFormattingEnabled) as? Bool ?? false
         finalTranscriptCleanupEnabled =
             defaults.object(forKey: Key.finalTranscriptCleanupEnabled) as? Bool ?? false
         gigaAMRussianCorrectionEnabled =
@@ -1654,6 +1673,8 @@ final class AppSettings: ObservableObject {
         pauseBalancedChunkingEnabled = source.pauseBalancedChunkingEnabled
         whisperOverlapDuration = source.whisperOverlapDuration
         hallucinationProtectionEnabled = source.hallucinationProtectionEnabled
+        removeSpeechFillersEnabled = source.removeSpeechFillersEnabled
+        spokenFormattingEnabled = source.spokenFormattingEnabled
         finalTranscriptCleanupEnabled = source.finalTranscriptCleanupEnabled
         gigaAMRussianCorrectionEnabled = source.gigaAMRussianCorrectionEnabled
         whisperCustomDecodingEnabled = source.whisperCustomDecodingEnabled
