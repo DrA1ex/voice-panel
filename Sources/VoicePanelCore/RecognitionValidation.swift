@@ -737,6 +737,7 @@ public struct RecognitionValidationReport: Codable, Equatable, Sendable {
     public let environment: RecognitionValidationEnvironment
     public let referenceTranscript: String
     public let notes: String
+    public let sourceAudioSHA256: String?
     public let runs: [RecognitionValidationReportRun]
 
     public init(
@@ -744,13 +745,15 @@ public struct RecognitionValidationReport: Codable, Equatable, Sendable {
         environment: RecognitionValidationEnvironment,
         referenceTranscript: String,
         notes: String,
-        runs: [RecognitionValidationRun]
+        runs: [RecognitionValidationRun],
+        sourceAudioSHA256: String? = nil
     ) {
         schemaVersion = 2
         self.generatedAt = generatedAt
         self.environment = environment
         self.referenceTranscript = referenceTranscript
         self.notes = notes
+        self.sourceAudioSHA256 = sourceAudioSHA256
         self.runs = runs.map { run in
             let wordEditBreakdown = RecognitionTranscriptScorer.wordEditBreakdown(
                 reference: referenceTranscript,
