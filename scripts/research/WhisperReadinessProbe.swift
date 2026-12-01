@@ -70,7 +70,7 @@ private struct ModelReport: Codable {
     let afterTrial: ResourceSnapshot
 }
 
-private struct Report: Codable {
+private struct Report: Encodable {
     let schema = 1
     let os: String
     let physicalMemoryBytes: UInt64
@@ -94,7 +94,7 @@ struct WhisperReadinessProbe {
         let data = try file.read(upToCount: 30 * 16_000 * 2 + 1) ?? Data()
         guard data.count >= 2, data.count <= 30 * 16_000 * 2, data.count.isMultiple(of: 2)
         else { throw ProbeError.invalidPCM }
-        return data.withUnsafeBytes { bytes in
+        return data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
             stride(from: 0, to: bytes.count, by: 2).map { index in
                 let value = UInt16(bytes[index]) | (UInt16(bytes[index + 1]) << 8)
                 return Float(Int16(bitPattern: value)) / 32_768
@@ -125,7 +125,7 @@ struct WhisperReadinessProbe {
             let modelURL = URL(fileURLWithPath: path).standardizedFileURL
             guard let model = WhisperModelID.allCases.first(where: { $0.filename == modelURL.lastPathComponent })
             else { throw ProbeError.unknownModel(modelURL.lastPathComponent) }
-            let attributes = try FileManager.default.attributesOfItem(atPath: modelURL.path)
+            let attributes = try FileManager.default.attributesOfItem(atPath: modelURL.resolvingSymlinksInPath().path)
             guard let size = attributes[.size] as? NSNumber else { throw ProbeError.unknownModel(path) }
 
             // Like the production CPU/Metal path, use an alias without an adjacent
@@ -136,7 +136,7 @@ struct WhisperReadinessProbe {
             let alias = aliasDirectory.appendingPathComponent(model.filename)
             try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: modelURL)
             let files = WhisperPreparedRuntimeFiles(
-                modelFileURL: alias, runtimeModelURL: alias,
+                modelFileURL: modelURL.resolvingSymlinksInPath(), runtimeModelURL: alias,
                 configuration: WhisperRuntimeConfiguration(requestedComputeMode: compute, flashAttention: true))
             var idleBefore: ResourceSnapshot?
             var idleAfter: ResourceSnapshot?
