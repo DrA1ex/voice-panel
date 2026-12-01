@@ -44,7 +44,7 @@ def main():
         parser.add_argument(name, type=Path)
     parser.add_argument('--revision', required=True, help='Built transcribe.cpp git revision')
     parser.add_argument('--variant', required=True, help='Checkpoint and quantization')
-    parser.add_argument('--language', required=True)
+    parser.add_argument('--language', required=True, help='Explicit language code, or auto (no CLI language hint)')
     parser.add_argument('--backend', required=True, choices=('cpu', 'cpu_accel', 'metal', 'auto'))
     parser.add_argument('--threads', type=int, required=True)
     parser.add_argument('--passes', type=int, default=5)
@@ -77,8 +77,12 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         batch = Path(tmp) / 'samples.list'
         batch.write_text((str(sample) + '\n') * args.passes, encoding='utf-8')
-        command = [str(cli), '-m', str(model), '--backend', args.backend, '--language', args.language,
+        command = [str(cli), '-m', str(model), '--backend', args.backend,
                    '--threads', str(args.threads), '--timestamps', 'none', '--batch', str(batch), '--batch-jsonl', '--batch-size', '1']
+        # The pinned API uses NULL for autodetect; a literal "auto" is an
+        # unsupported language code. Omit the CLI flag, not the report label.
+        if args.language != 'auto':
+            command.extend(['--language', args.language])
         started = time.monotonic()
         result = subprocess.run(command, capture_output=True, text=True, timeout=args.timeout)
         wall_seconds = time.monotonic() - started
@@ -90,6 +94,7 @@ def main():
         'schema': 1, 'host': platform.uname()._asdict(), 'revision': args.revision,
         'variant': args.variant, 'language': args.language, 'requested_backend': args.backend,
         'threads': args.threads, 'timestamps': 'none',
+        'language_hint': None if args.language == 'auto' else args.language,
         'cli': identity(cli), 'model': identity(model), 'sample': identity(sample),
         'duration_seconds': duration, 'reported_load_ms': load, 'process_wall_seconds': wall_seconds,
         'child_peak_rss_bytes': rss if platform.system() == 'Darwin' else rss * 1024,
