@@ -19,7 +19,7 @@ let microphoneLingerPolicyChecks: [CheckCase] = [
             }
         }
         var attempts: [String] = []
-        let actual = try AudioInputProcessingPolicy.start(
+        let actual: String = try AudioInputProcessingPolicy.start(
             preferProcessed: true,
             processed: {
                 attempts.append("processed")

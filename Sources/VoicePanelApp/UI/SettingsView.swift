@@ -425,7 +425,8 @@ struct SettingsView: View {
             Toggle("Keep microphone open between dictations", isOn: $settings.microphoneLingerEnabled)
                 .accessibilityIdentifier("general.microphone-linger")
                 .disabled(
-                    stateActivity.phase.isRecordingRelated || modelBenchmark.isRunning || settings.voiceProcessingEnabled
+                    stateActivity.phase.isRecordingRelated || modelBenchmark.isRunning
+                        || settings.voiceProcessingEnabled
                 )
             if settings.voiceProcessingEnabled {
                 Text("Microphone linger is unavailable while macOS voice processing is requested.")
