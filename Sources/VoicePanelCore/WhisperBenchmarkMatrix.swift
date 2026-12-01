@@ -6,6 +6,7 @@ public enum WhisperBenchmarkVariant: Hashable, Identifiable, Sendable {
     case contextualRetry(WhisperContextPromptMode)
     case boundaryBridge
     case continuousFullAudio
+    case shortWholeUtterance
 
     public var id: String {
         switch self {
@@ -23,6 +24,8 @@ public enum WhisperBenchmarkVariant: Hashable, Identifiable, Sendable {
             return "boundary-bridge"
         case .continuousFullAudio:
             return "continuous-full-audio"
+        case .shortWholeUtterance:
+            return "short-whole-utterance"
         }
     }
 
@@ -42,6 +45,8 @@ public enum WhisperBenchmarkVariant: Hashable, Identifiable, Sendable {
             return "Boundary Bridge"
         case .continuousFullAudio:
             return "Continuous Full Audio"
+        case .shortWholeUtterance:
+            return "Short Whole Utterance (≤10 s)"
         }
     }
 
@@ -69,7 +74,9 @@ extension WhisperBenchmarkVariant: Codable {
     }
 
     private static let allCasesByIdentifier = Dictionary(
-        uniqueKeysWithValues: WhisperBenchmarkMatrix.defaultVariants.map { ($0.id, $0) }
+        uniqueKeysWithValues: (WhisperBenchmarkMatrix.defaultVariants + [.shortWholeUtterance]).map {
+            ($0.id, $0)
+        }
     )
 }
 
@@ -172,9 +179,13 @@ public enum WhisperBenchmarkMatrix {
 
     public static func make(
         edgePaddings: [TimeInterval],
-        maximumChunkDurationOffset: TimeInterval
+        maximumChunkDurationOffset: TimeInterval,
+        includeShortUtteranceCandidate: Bool = false
     ) -> [WhisperBenchmarkMatrixEntry] {
-        defaultVariants.flatMap { variant in
+        let variants =
+            includeShortUtteranceCandidate
+            ? defaultVariants + [.shortWholeUtterance] : defaultVariants
+        return variants.flatMap { variant in
             guard variant.usesExternalBoundaries else {
                 return [WhisperBenchmarkMatrixEntry(variant: variant, audioConfiguration: nil)]
             }
