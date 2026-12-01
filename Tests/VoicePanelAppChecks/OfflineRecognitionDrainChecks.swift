@@ -120,7 +120,8 @@ private enum OfflineRecognitionDrainChecks {
         let completed = await waitFor(finished)
         try require(completed, "reentrant finish deadlocked")
         await engine.cancelAndDrain()
-        try require(events.snapshot == ["native", "chunk", "outcome", "final", "finished"],
-                    "finish overtook admitted audio")
+        try require(
+            events.snapshot == ["native", "chunk", "outcome", "final", "finished"],
+            "finish overtook admitted audio")
     }
 }
