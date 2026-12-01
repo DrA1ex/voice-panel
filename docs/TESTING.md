@@ -102,9 +102,12 @@ Pipeline Validation snapshots the isolated performance setup's explicit pronunci
 replacements and applies them after built-in cleanup and optional SAGE correction.
 Model Benchmark and the boundary comparison remain independent of dictionary
 replacements. No benchmark executes arbitrary output scripts. Report metadata
-records whether replacements were enabled, disabled, or excluded; the private
-mapping entries are not exported or restored. Retain the same local dictionary
-and verify it before reproducing a run with replacements enabled.
+records whether filler removal, spoken formatting and replacements were enabled,
+disabled, or excluded. Restore Setup restores known option flags; raw-mode and
+legacy absent fields leave those local settings unchanged. Private mapping entries
+are not exported or restored. Retain the same local dictionary and verify it
+before reproducing a run with replacements enabled. Script consent and commands
+are never restored by benchmark results.
 
 Cancelling a benchmark invalidates its result generation immediately but keeps
 its runner busy until the asynchronous operation returns. This includes native
