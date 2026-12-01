@@ -23,6 +23,9 @@ generator = load("generator", "generate-asr-fixtures.py")
 scorer = load("scorer", "score-asr-fixture.py")
 
 
+HASH = "a" * 64
+
+
 class FixtureChecks(unittest.TestCase):
     def test_manifest_and_pcm_are_reproducible(self):
         def synthesize(_, voice, text):
@@ -50,8 +53,8 @@ class FixtureChecks(unittest.TestCase):
                     self.assertGreater(scorer.occurrences(fixture["referenceTranscript"], term), 0)
 
     def test_technical_terms_use_whole_words_and_cap_duplicates(self):
-        fixture = {"referenceTranscript": "Swift Git Voice Panel", "technicalTerms": ["Swift", "Git", "Voice Panel"]}
-        report = {"referenceTranscript": fixture["referenceTranscript"], "runs": [
+        fixture = {"id": "mixed", "sha256": HASH, "referenceTranscript": "Swift Git Voice Panel", "technicalTerms": ["Swift", "Git", "Voice Panel"]}
+        report = {"sourceAudioSHA256": HASH, "referenceTranscript": fixture["referenceTranscript"], "runs": [
             {"run": {"target": {}, "transcript": "SWIFT Swift GitHub Voice, Panel"}}
         ]}
         score = scorer.evaluate(fixture, report)[0]
@@ -60,8 +63,8 @@ class FixtureChecks(unittest.TestCase):
         self.assertIsNone(score["silenceOutputWords"])
 
     def test_empty_reference_measures_silence_output(self):
-        fixture = {"referenceTranscript": "", "technicalTerms": []}
-        report = {"referenceTranscript": "", "runs": [
+        fixture = {"id": "silence", "sha256": HASH, "referenceTranscript": "", "technicalTerms": []}
+        report = {"sourceAudioSHA256": HASH, "referenceTranscript": "", "runs": [
             {"run": {"target": {}, "transcript": "Спасибо!"}},
             {"run": {"target": {}, "transcript": ""}},
         ]}
@@ -71,7 +74,24 @@ class FixtureChecks(unittest.TestCase):
 
     def test_mismatched_reference_is_rejected(self):
         with self.assertRaises(ValueError):
-            scorer.evaluate({"referenceTranscript": "one"}, {"referenceTranscript": "two"})
+            scorer.evaluate(
+                {"id": "speech", "sha256": HASH, "referenceTranscript": "one"},
+                {"sourceAudioSHA256": HASH, "referenceTranscript": "two"},
+            )
+
+    def test_missing_and_mismatched_audio_identity_rejected(self):
+        fixture = {"id": "speech", "sha256": HASH, "referenceTranscript": "one"}
+        for report in [
+            {"referenceTranscript": "one"},
+            {"sourceAudioSHA256": "b" * 64, "referenceTranscript": "one"},
+        ]:
+            with self.assertRaisesRegex(ValueError, "audio identity"):
+                scorer.evaluate(fixture, report)
+
+    def test_silence_requires_explicit_fixture_identity(self):
+        fixture = {"id": "speech", "sha256": HASH, "referenceTranscript": ""}
+        with self.assertRaisesRegex(ValueError, "silence classification"):
+            scorer.evaluate(fixture, {"sourceAudioSHA256": HASH, "referenceTranscript": ""})
 
 
 if __name__ == "__main__":
