@@ -72,13 +72,13 @@ transcript state that is never observed by windows. The public application state
 only exposes a generic busy indication; admission currently requires an idle app
 (no outstanding interactive result). Local requests bypass history, clipboard,
 presentation and arbitrary output scripts. Ordinary cancellation and failure
-cleanup can retain the same recognition admission lease until the engine and
-coordinator tasks terminate.
+cleanup retains the same recognition admission lease until the engine and
+coordinator tasks terminate. The coordinator calls the merged, required
+`RecognitionEngine.cancelAndDrain()` directly; there is no optional fallback.
+The local result returns before output scripts or vocabulary review can run.
 
-The listener is **not enabled** in the application yet. The coordinator service
-factory requires an explicit asynchronous drain implementation. Its production
-binding must use the reviewed `RecognitionEngine.cancelAndDrain()` contract,
-and the benchmark runner must hold the coordinator admission token through
-actual cleanup. Those dependencies and native end-to-end admission, cancellation,
-privacy and service lifecycle checks must pass before exposing an opt-in listener.
+The listener is **not enabled** in the application yet. The benchmark runner
+must use the coordinator's admission token through actual cleanup. Combined
+native admission, cancellation, privacy and service lifecycle checks must pass
+before exposing an opt-in listener.
 There is no immediate-cancel or timeout-based substitute for native completion.

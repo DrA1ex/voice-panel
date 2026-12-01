@@ -235,8 +235,10 @@ private struct TranscriptPresentationChecks {
     @MainActor
     private static func checkExclusiveRecognitionAdmission() throws {
         let state = AppState()
-        state.phase = .listening
-        try require(state.reserveRecognitionAdmission() == nil, "admitted during dictation")
+        for phase: AppState.Phase in [.preparing, .listening, .stopping, .finalizing, .monitoring] {
+            state.phase = phase
+            try require(state.reserveRecognitionAdmission() == nil, "admitted during active recognition")
+        }
         guard let cleanup = state.reserveRecognitionAdmission(forCleanup: true) else {
             throw PresentationCheckFailure.failed("active operation could not retain cleanup admission")
         }
@@ -268,6 +270,11 @@ private struct TranscriptPresentationChecks {
     @MainActor
     private static func checkPrivateLocalImportResult() throws {
         let visible = AppState()
+        visible.finalizeResult(processedText: "previous rewritten", preOutputScriptText: "previous original")
+        visible.restorePreOutputScriptText()
+        visible.phase = .idle
+        visible.discardTranscriptContent()
+        visible.editableText = "previous unrelated transcript"
         guard let admission = visible.reserveRecognitionAdmission() else {
             throw PresentationCheckFailure.failed("could not reserve local import")
         }
@@ -302,6 +309,10 @@ private struct TranscriptPresentationChecks {
         next.completeAfterDrain(releasing: visible)
         try require(outcomes == [.cancelled, .completed("new private result")], "new result was not delivered once")
         try require(visible.combinedTranscript.isEmpty, "successful local result leaked into public state")
+        try require(visible.resultTextForHistory == "previous unrelated transcript", "private result reached history")
+        try require(visible.preOutputScriptText == nil, "private result exposed script review")
+        try require(!visible.canReviewVocabularyCorrection, "private result exposed a learning baseline")
+        try require(visible.requestVocabularyReview(enabled: true) == nil, "private result proposed vocabulary")
     }
 
     @MainActor
