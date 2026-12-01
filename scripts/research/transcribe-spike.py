@@ -46,20 +46,31 @@ def main():
     parser.add_argument('--variant', required=True, help='Checkpoint and quantization')
     parser.add_argument('--language', required=True)
     parser.add_argument('--backend', required=True, choices=('cpu', 'cpu_accel', 'metal', 'auto'))
+    parser.add_argument('--threads', type=int, required=True)
     parser.add_argument('--passes', type=int, default=5)
     parser.add_argument('--timeout', type=float, default=600)
     args = parser.parse_args()
-    if args.passes < 2 or not math.isfinite(args.timeout) or args.timeout <= 0:
-        parser.error('need at least two passes and a positive finite timeout')
+    if args.passes < 2 or not math.isfinite(args.timeout) or args.timeout <= 0 or args.threads < 1:
+        parser.error('need at least two passes, positive threads and a positive finite timeout')
     if platform.system() not in ('Darwin', 'Linux'):
         parser.error('RSS units are supported on macOS and Linux only')
     cli, model, sample = (p.resolve(strict=True) for p in (args.cli, args.model, args.sample))
-    if '\n' in str(sample) or '\r' in str(sample):
-        parser.error('sample path cannot contain line breaks')
+    if '\n' in str(sample) or '\r' in str(sample) or str(sample).endswith((' ', '\t')):
+        parser.error('sample path cannot contain line breaks or end with whitespace (CLI batch format)')
+    if args.report.exists() or args.report.is_symlink():
+        parser.error('report path already exists')
     with wave.open(str(sample), 'rb') as audio:
         if (audio.getnchannels(), audio.getframerate(), audio.getsampwidth()) != (1, 16000, 2):
             parser.error('sample must be mono 16 kHz PCM16 WAV')
-        duration = audio.getnframes() / 16000
+        frames = audio.getnframes()
+        duration = frames / 16000
+        # Validate the declared data size without buffering the whole sample.
+        remaining = frames
+        while remaining:
+            block = audio.readframes(min(remaining, 16000))
+            if not block or len(block) % 2:
+                parser.error('truncated PCM sample')
+            remaining -= len(block) // 2
     if duration <= 0:
         parser.error('empty sample')
     # Hash after inference so this script does not pre-read the model before loading.
@@ -67,7 +78,7 @@ def main():
         batch = Path(tmp) / 'samples.list'
         batch.write_text((str(sample) + '\n') * args.passes, encoding='utf-8')
         command = [str(cli), '-m', str(model), '--backend', args.backend, '--language', args.language,
-                   '--batch', str(batch), '--batch-jsonl', '--batch-size', '1']
+                   '--threads', str(args.threads), '--batch', str(batch), '--batch-jsonl', '--batch-size', '1']
         started = time.monotonic()
         result = subprocess.run(command, capture_output=True, text=True, timeout=args.timeout)
         wall_seconds = time.monotonic() - started
@@ -78,6 +89,7 @@ def main():
     report = {
         'schema': 1, 'host': platform.uname()._asdict(), 'revision': args.revision,
         'variant': args.variant, 'language': args.language, 'requested_backend': args.backend,
+        'threads': args.threads,
         'cli': identity(cli), 'model': identity(model), 'sample': identity(sample),
         'duration_seconds': duration, 'reported_load_ms': load, 'process_wall_seconds': wall_seconds,
         'child_peak_rss_bytes': rss if platform.system() == 'Darwin' else rss * 1024,
