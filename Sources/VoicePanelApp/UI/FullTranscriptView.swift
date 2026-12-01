@@ -250,7 +250,7 @@ struct FullTranscriptView: View {
         }
     }
 
-    private func dismissVocabularyReview()
+    private func dismissVocabularyReview() {
         showsVocabularyReview = false
         state.rejectVocabularyReview()
     }
