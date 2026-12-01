@@ -279,7 +279,7 @@ private struct TranscriptPresentationChecks {
             try await Task.sleep(for: .milliseconds(20))
         }
         try require(!FileManager.default.fileExists(atPath: location.socket.path), "service left its listener behind")
-        try require(!FileManager.default.fileExists(atPath: location.credential.path), "service left its credential behind")
+        try require(!FileManager.default.fileExists(atPath: location.credential.path), "service leaked credential")
         try FileManager.default.removeItem(at: directory)
     }
 
