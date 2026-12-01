@@ -2804,24 +2804,32 @@ final class TranscriptionCoordinator {
                 )
                 self.cancelImportedChunkWaiters()
                 self.persistCurrentTranscriptCheckpoint(reason: "recognition engine error", force: true)
-                if self.importedAudioDuration != nil {
-                    self.startTask?.cancel()
-                    self.retireOrdinaryRecognition(
-                        engine, waitingFor: [self.startTask, self.transcriptPostProcessingTask]
-                    )
-                    self.recognitionEngine = nil
-                    self.recognitionState.fail(error.localizedDescription)
-                } else if self.recognitionState.phase == .finalizing {
+                if self.importedAudioDuration == nil, self.recognitionState.phase == .finalizing {
                     self.recognitionState.lastError = error.localizedDescription
                     self.recognitionState.statusMessage = "A chunk failed; finishing the remaining recognition queue…"
-                } else {
-                    _ = self.audioCapture.stop(flushFinalChunk: false)
-                    self.inputReconnectTask?.cancel()
-                    self.retireOrdinaryRecognition(
-                        engine, waitingFor: [self.startTask, self.inputReconnectTask]
-                    )
-                    self.recognitionState.fail(error.localizedDescription)
+                    return
                 }
+
+                // A terminal error can arrive while engine start, capture
+                // activation or file preparation is suspended. Invalidate
+                // that operation before retiring its engine; keep the exact
+                // tasks admitted until their actual completion.
+                self.operationID = UUID()
+                let tasks = [self.startTask, self.inputReconnectTask, self.transcriptPostProcessingTask]
+                for task in tasks { task?.cancel() }
+                self.startTask = nil
+                self.inputReconnectTask = nil
+                self.transcriptPostProcessingTask = nil
+                self.finalizationTimeoutTask?.cancel()
+                self.finalizationTimeoutTask = nil
+                self.finalizationCompletionTask?.cancel()
+                self.finalizationCompletionTask = nil
+                self.hotKeyReleaseStopTask?.cancel()
+                self.hotKeyReleaseStopTask = nil
+                _ = self.audioCapture.stop(flushFinalChunk: false)
+                self.endDebugAudioRecording()
+                self.retireOrdinaryRecognition(engine, waitingFor: tasks)
+                self.recognitionState.fail(error.localizedDescription)
             }
         }
     }

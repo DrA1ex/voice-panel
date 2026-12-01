@@ -65,6 +65,16 @@ requests must not copy/paste, display a result editor, or create history entries
 by default. Explicitly document any future opt-in side effects. Existing Apple
 Speech on-device policy continues to apply.
 
+Model preparation follows the existing interactive import policy: missing
+selected ASR, optional neural VAD, and optional Russian correction models may
+be downloaded and installed using the configured model managers. Enabling the
+future service does not imply installed-only operation. No source audio or
+transcript is included in those model downloads. Existing Apple Speech
+permission and on-device availability requirements remain in effect. For
+network-free operation, install the required models before accepting requests
+and use a locally available recognition configuration. Cancellation retains
+admission until preparation and inference actually terminate.
+
 The socket transport, bounded input validation, decoded-sample limit, request
 lifecycle, service adapter and CLI are implemented. The coordinator uses the
 existing file-import executor and recognition engine, with a private per-request
