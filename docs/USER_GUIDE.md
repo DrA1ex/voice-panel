@@ -54,7 +54,7 @@ The default shortcut is `Control + Option + Space`.
 
 1. Hold the shortcut and begin speaking. After microphone permission is available, VoicePanel opens the microphone immediately, even while a local model or voice detector is still preparing.
 2. Audio captured during preparation is buffered. The first second is always included; longer preparation audio follows **Workflow → Include audio captured while preparing**, which is enabled by default.
-3. Release the shortcut when you finish. VoicePanel keeps capturing for the configurable release tail, including while the recognizer or VAD is still preparing; the default is 300 ms. A second press during that interval continues the same recording.
+3. Release the shortcut when you finish. VoicePanel keeps capturing for the configurable release tail, including while the recognizer or VAD is still preparing; the default is 300 ms. An optional adaptive release tail waits for fresh quiet audio after release (200–600 ms, with up to 100 ms of delivery grace). A second press during either interval continues the same recording.
 4. Wait while the remaining audio is processed.
 5. VoicePanel copies the final text or opens it for review, according to your settings.
 

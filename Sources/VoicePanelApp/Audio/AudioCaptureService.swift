@@ -1,5 +1,6 @@
 import AVFoundation
 import AudioToolbox
+import Darwin
 import Foundation
 import VoicePanelCore
 
@@ -115,6 +116,7 @@ final class AudioCaptureService: @unchecked Sendable {
     private let maximumPreparationBufferDuration: TimeInterval = 30
     private var running = false
     private var liveness = AudioCaptureLiveness()
+    private var adaptiveReleaseTail = HotKeyReleaseTailPolicy.Adaptive()
     private var receivedSessionAudio = false
     private var sessionActive = false
     private var activeRequestedDeviceSelection: AudioDeviceID?
@@ -158,6 +160,26 @@ final class AudioCaptureService: @unchecked Sendable {
         processingLock.performLocked {
             liveness.status(at: ProcessInfo.processInfo.systemUptime)
         }
+    }
+
+    func beginAdaptiveReleaseTail() {
+        processingLock.performLocked {
+            adaptiveReleaseTail.begin(at: Self.captureClockNow)
+        }
+    }
+
+    func cancelAdaptiveReleaseTail() {
+        processingLock.performLocked { adaptiveReleaseTail.cancel() }
+    }
+
+    var adaptiveReleaseTailShouldFinish: Bool {
+        processingLock.performLocked {
+            adaptiveReleaseTail.shouldFinish(at: Self.captureClockNow, captureAvailable: running)
+        }
+    }
+
+    private static var captureClockNow: TimeInterval {
+        AVAudioTime.seconds(forHostTime: mach_absolute_time())
     }
 
     var currentDeviceSelection: AudioDeviceID? {
@@ -425,6 +447,7 @@ final class AudioCaptureService: @unchecked Sendable {
             sileroVAD?.reset()
             sileroVAD = nil
             captureMode = .inactive
+            adaptiveReleaseTail.cancel()
             sessionActive = false
             activeRequestedDeviceSelection = nil
             activeResolvedDeviceSelection = nil
@@ -475,10 +498,10 @@ final class AudioCaptureService: @unchecked Sendable {
         try selectInputDevice(resolvedDeviceID, on: inputNode)
 
         let format = try selectedInputFormat(on: inputNode)
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, time in
             guard let self, self.beginAudioCallback() else { return }
             defer { self.endAudioCallback() }
-            self.consume(buffer)
+            self.consume(buffer, at: time)
         }
 
         engine.prepare()
@@ -531,7 +554,7 @@ final class AudioCaptureService: @unchecked Sendable {
         }
     }
 
-    private func consume(_ buffer: AVAudioPCMBuffer) {
+    private func consume(_ buffer: AVAudioPCMBuffer, at time: AVAudioTime) {
         guard let channels = buffer.floatChannelData else { return }
         let frameCount = Int(buffer.frameLength)
         guard frameCount > 0, buffer.format.sampleRate > 0 else { return }
@@ -556,6 +579,13 @@ final class AudioCaptureService: @unchecked Sendable {
         let rmsDB = Self.decibels(fromLinear: rms)
         let peakDB = Self.decibels(fromLinear: peak)
         let duration = Double(frameCount) / buffer.format.sampleRate
+        let captureRange: Range<TimeInterval>?
+        if time.isHostTimeValid {
+            let start = AVAudioTime.seconds(forHostTime: time.hostTime)
+            captureRange = start..<(start + duration)
+        } else {
+            captureRange = nil
+        }
         callbacksSnapshot().onCapturedSamples?(samples, buffer.format.sampleRate)
 
         let mode = processingLock.performLocked { captureMode }
@@ -576,6 +606,12 @@ final class AudioCaptureService: @unchecked Sendable {
 
                 let configuration = preparationVADConfiguration
                 let noiseFloor = configuration.initialNoiseFloorDB
+                if let captureRange {
+                    adaptiveReleaseTail.observe(
+                        captureRange: captureRange,
+                        isQuiet: rmsDB.isFinite && rmsDB < configuration.threshold(for: noiseFloor)
+                    )
+                }
                 let normalized = min(max((rmsDB + 60) / 60, 0), 1)
                 return AudioCaptureMetrics(
                     rmsDB: rmsDB,
@@ -604,7 +640,8 @@ final class AudioCaptureService: @unchecked Sendable {
             samples: samples,
             rmsDB: rmsDB,
             peakDB: peakDB,
-            duration: duration
+            duration: duration,
+            captureRange: captureRange
         )
     }
 
@@ -638,7 +675,8 @@ final class AudioCaptureService: @unchecked Sendable {
         samples: [Float],
         rmsDB: Float,
         peakDB: Float,
-        duration: TimeInterval
+        duration: TimeInterval,
+        captureRange: Range<TimeInterval>? = nil
     ) {
 
         let neuralVAD = processingLock.performLocked { sileroVAD }
@@ -649,12 +687,22 @@ final class AudioCaptureService: @unchecked Sendable {
         let processed = processingLock.performLocked {
             () -> RecognitionAudioChunkPipeline.ProcessResult? in
             guard captureMode == .active || captureMode == .activating else { return nil }
-            return chunkPipeline.process(
+            let result = chunkPipeline.process(
                 samples: samples,
                 sampleRate: buffer.format.sampleRate,
                 rmsDB: rmsDB,
                 neuralSpeechDetected: neuralSpeechDetected
             )
+            // Preparation replay has no live timestamp. Do not let it extend
+            // the tail or count as newly delivered quiet audio.
+            if let captureRange, let result {
+                adaptiveReleaseTail.observe(
+                    captureRange: captureRange,
+                    isQuiet: rmsDB.isFinite && rmsDB < result.snapshot.thresholdDB
+                        && neuralSpeechDetected != true
+                )
+            }
+            return result
         }
 
         guard let processed else { return }

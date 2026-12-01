@@ -416,6 +416,7 @@ final class AppSettings: ObservableObject {
         static let whisperLanguageCode = "whisperLanguageCode"
         static let hotKeyPreset = "hotKeyPreset"
         static let hotKeyReleaseTailEnabled = "hotKeyReleaseTailEnabledV1"
+        static let hotKeyReleaseTailAdaptive = "hotKeyReleaseTailAdaptiveV1"
         static let hotKeyReleaseTailDuration = "hotKeyReleaseTailDurationV1"
         static let includeAudioCapturedWhilePreparing =
             "includeAudioCapturedWhilePreparingV1"
@@ -796,6 +797,10 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(hotKeyReleaseTailEnabled, forKey: Key.hotKeyReleaseTailEnabled) }
     }
 
+    @Published var hotKeyReleaseTailAdaptive: Bool {
+        didSet { defaults.set(hotKeyReleaseTailAdaptive, forKey: Key.hotKeyReleaseTailAdaptive) }
+    }
+
     @Published var hotKeyReleaseTailDuration: Double {
         didSet { defaults.set(hotKeyReleaseTailDuration, forKey: Key.hotKeyReleaseTailDuration) }
     }
@@ -1173,6 +1178,7 @@ final class AppSettings: ObservableObject {
         hotKeyPreset = HotKeyPreset(rawValue: defaults.string(forKey: Key.hotKeyPreset) ?? "") ?? .controlOptionSpace
         hotKeyReleaseTailEnabled =
             defaults.object(forKey: Key.hotKeyReleaseTailEnabled) as? Bool ?? true
+        hotKeyReleaseTailAdaptive = defaults.object(forKey: Key.hotKeyReleaseTailAdaptive) as? Bool ?? false
         hotKeyReleaseTailDuration =
             defaults.object(forKey: Key.hotKeyReleaseTailDuration) as? Double
             ?? HotKeyReleaseTailPolicy.defaultDuration
