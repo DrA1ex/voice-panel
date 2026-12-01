@@ -253,4 +253,92 @@ let transcriptHistoryRepositoryChecks: [CheckCase] = [
         try expectEqual(countAfterExternalRemoval, 0)
     },
 
+
+    CheckCase(name: "History audio is encrypted, authenticated and immutable") {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let key = Data(repeating: 42, count: 32)
+        let repository = try TranscriptHistoryAudioRepository(
+            directory: directory, key: key, maximumRecordingBytes: 1024, maximumStorageBytes: 4096
+        )
+        let id = UUID()
+        let audio = Data("synthetic private audio marker".utf8)
+        let stored = try repository.store(audio, for: id)
+        try expectEqual(stored, .stored)
+        let url = directory.appendingPathComponent(id.uuidString.lowercased() + ".vpa")
+        let ciphertext = try Data(contentsOf: url)
+        try expect(!ciphertext.contains(audio), "audio must not appear in plaintext")
+        let reopened = try TranscriptHistoryAudioRepository(
+            directory: directory, key: key, maximumRecordingBytes: 1024, maximumStorageBytes: 4096
+        )
+        let original = try reopened.load(for: id)
+        try expectEqual(original, audio)
+        let duplicate = try reopened.store(Data([1, 2, 3]), for: id)
+        try expectEqual(duplicate, .alreadyStored)
+        let unchanged = try Data(contentsOf: url)
+        try expectEqual(unchanged, ciphertext)
+
+        let wrongKey = try TranscriptHistoryAudioRepository(
+            directory: directory, key: Data(repeating: 43, count: 32),
+            maximumRecordingBytes: 1024, maximumStorageBytes: 4096
+        )
+        var rejected = false
+        do {
+            _ = try wrongKey.load(for: id)
+        } catch {
+            rejected = true
+        }
+        try expect(rejected, "wrong key must fail authentication")
+
+        let otherID = UUID()
+        let otherURL = directory.appendingPathComponent(otherID.uuidString.lowercased() + ".vpa")
+        try ciphertext.write(to: otherURL)
+        rejected = false
+        do {
+            _ = try reopened.load(for: otherID)
+        } catch {
+            rejected = true
+        }
+        try expect(rejected, "record identity must be authenticated")
+
+        var damaged = ciphertext
+        damaged[damaged.count - 1] ^= 1
+        try damaged.write(to: url)
+        rejected = false
+        do {
+            _ = try reopened.load(for: id)
+        } catch {
+            rejected = true
+        }
+        try expect(rejected, "tampered ciphertext must be rejected")
+    },
+    CheckCase(name: "History audio respects recording and storage limits and prunes expired records") {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let repository = try TranscriptHistoryAudioRepository(
+            directory: directory, key: Data(repeating: 42, count: 32),
+            maximumRecordingBytes: 32, maximumStorageBytes: 100
+        )
+        let first = UUID()
+        let second = UUID()
+        let audio = Data(repeating: 7, count: 32)
+        let oversized = try repository.store(Data(repeating: 7, count: 33), for: first)
+        try expectEqual(oversized, .capacityExceeded)
+        let stored = try repository.store(audio, for: first)
+        try expectEqual(stored, .stored)
+        let overCapacity = try repository.store(audio, for: second)
+        try expectEqual(overCapacity, .capacityExceeded)
+        let missing = try repository.load(for: second)
+        try expectEqual(missing, nil)
+        try repository.prune(keeping: [first])
+        let retained = try repository.load(for: first)
+        try expectEqual(retained, audio)
+        try repository.prune(keeping: [])
+        let expired = try repository.load(for: first)
+        try expectEqual(expired, nil)
+        let storedAfterPrune = try repository.store(audio, for: second)
+        try expectEqual(storedAfterPrune, .stored)
+    },
 ]
