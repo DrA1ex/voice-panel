@@ -21,6 +21,9 @@ Normal microphone sessions, imported audio, and benchmark samples are processed
 in memory. Imported source files are not modified or copied into history.
 Benchmark JSON exports omit sample audio but may contain recognized text,
 reference text, microphone and Mac information, and notes you entered.
+For verified PCM WAV benchmark fixtures, the export may also contain the
+source file's SHA-256 checksum. Verification reads the same bounded in-memory
+bytes used for decoding and does not create an audio copy on disk.
 
 **Save microphone recordings for debugging** is off by default. If enabled in
 the audio debugging section of History settings, each microphone recording is
