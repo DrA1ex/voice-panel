@@ -135,6 +135,7 @@ struct SettingsView: View {
         _modelBenchmark = StateObject(
             wrappedValue: modelBenchmark
                 ?? ModelBenchmarkRunner(
+                    coordinator: coordinator,
                     monitorsAudioInputDevices: !AppRuntimeEnvironment.suppressesLiveServices
                 )
         )
@@ -145,6 +146,7 @@ struct SettingsView: View {
     }
 
     @State private var selectedPage: SettingsPage = .general
+    @State private var newApplicationBundleIdentifier = ""
     @State private var devices: [AudioInputDevice] = []
     @State private var appleSpeechLanguages: [RecognitionLanguageOption] = []
     @State private var whisperLanguages: [RecognitionLanguageOption] = []
@@ -152,7 +154,7 @@ struct SettingsView: View {
     @State private var speechAuthorizationStatus = SFSpeechRecognizer.authorizationStatus()
     @State private var showsInstalledModels = false
     @State private var asksToDisableHistory = false
-    @State private var asksToEnableOutputScript = false
+    @State private var reviewedOutputScript: CustomOutputTransformation.Configuration?
     @State private var showsContextEditor = false
     @State private var showsVocabularyEditor = false
     @State private var showsSaveRecognitionPreset = false
@@ -173,6 +175,7 @@ struct SettingsView: View {
     @State private var performanceWhisperComparisonAdvancedExpanded = false
     @State private var whisperComparisonEdgePadding: TimeInterval = 0
     @State private var whisperComparisonMaximumChunkOffset: TimeInterval = 0
+    @State private var includeShortUtteranceCandidate = false
     @State private var asksToReplacePerformanceSample = false
     @State private var isRestoringPerformanceRunConfiguration = false
     @State private var restoredPerformanceRunID: UUID?
@@ -293,15 +296,21 @@ struct SettingsView: View {
         }
         .confirmationDialog(
             "Trust this output script?",
-            isPresented: $asksToEnableOutputScript
-        ) {
+            isPresented: Binding(
+                get: { reviewedOutputScript != nil },
+                set: { if !$0 { reviewedOutputScript = nil } }
+            ),
+            presenting: reviewedOutputScript
+        ) { reviewed in
             Button("Trust and Enable", role: .destructive) {
-                settings.outputScriptEnabled = true
+                settings.authorizeOutputScript(reviewed)
             }
             Button("Cancel", role: .cancel) {}
-        } message: {
+        } message: { reviewed in
             Text(
-                "This executable receives your completed transcript, can access your files and network, and is not sandboxed. Enable only code you trust, including future changes to the executable at this path."
+                verbatim:
+                    "This executable receives your completed transcript, can access your files and network, and is not sandboxed. Enable only code you trust, including future changes to the executable at this path."
+                    + "\n\nExecutable: \(String(reflecting: reviewed.executablePath))\nArguments: \(reviewed.arguments)"
             )
         }
         .confirmationDialog(
@@ -313,7 +322,9 @@ struct SettingsView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("All saved transcripts, including pinned items, will be deleted. This cannot be undone.")
+            Text(
+                "All saved transcripts and retained source audio, including pinned items, will be deleted. This cannot be undone."
+            )
         }
         .confirmationDialog(
             "Record a new comparison sample?",
@@ -345,6 +356,7 @@ struct SettingsView: View {
                     case .workflow:
                         recordingSection
                         completionSection
+                        applicationProfilesSection
                         compactPanelSection
                     case .history:
                         historySection
@@ -1120,6 +1132,13 @@ struct SettingsView: View {
             // Runs created before configuration signatures were introduced remain viewable.
             return true
         }
+        let recordedOptions = RecognitionBenchmarkFinalization.RecordedOptions(target: result.target)
+        guard
+            recordedOptions.matches(
+                replacementsEnabled: performanceSettings.recognitionVocabularyReplacementsEnabled,
+                speechCleanup: performanceSettings.conservativeSpeechCleanup
+            )
+        else { return false }
         return performanceTestMode(for: result) == performanceTestMode
             && storedSignature == currentPerformanceConfigurationSignature
     }
@@ -1180,6 +1199,16 @@ struct SettingsView: View {
                         .foregroundStyle(.orange)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("performance.result-configuration-changed")
+                    }
+
+                    if result.target.configuration?["pronunciationReplacements"] == "enabled" {
+                        Text(
+                            "Pronunciation mappings are local and not saved in this setup. "
+                                + "Verify the same dictionary before rerunning."
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                     }
 
                     if let summary = result.pipelineSummary {
@@ -1551,6 +1580,8 @@ struct SettingsView: View {
                         .frame(width: 90)
                         .accessibilityIdentifier("performance.whisper-forced-cut-offset")
                     }
+                    Toggle("Include short whole-utterance candidate (≤10 s)", isOn: $includeShortUtteranceCandidate)
+                        .accessibilityIdentifier("performance.whisper-short-utterance-candidate")
                     Text(
                         "Padding is applied to a fresh 16 kHz copy before VAD. The offset adjusts the selected profile's maximum chunk duration within 2–30 seconds."
                     )
@@ -2342,14 +2373,14 @@ struct SettingsView: View {
                     get: { settings.outputScriptEnabled },
                     set: { enabled in
                         if enabled {
-                            asksToEnableOutputScript = true
+                            reviewedOutputScript = settings.outputScriptConfiguration
                         } else {
                             settings.outputScriptEnabled = false
                         }
                     }
                 )
             )
-            .disabled(!settings.outputScriptPath.hasPrefix("/"))
+            .disabled(!settings.outputScriptEnabled && !settings.outputScriptConfiguration.hasValidExecutableCommand)
             Text(
                 "Receives completed dictations and imports on stdin, returns text on stdout. May access files or network. Timeout: 5 seconds. Changed output requires review; errors keep the original. Editing the command revokes approval and cancels a running script."
             )
@@ -2795,6 +2826,11 @@ struct SettingsView: View {
     private var performanceConfigurationMatchesGeneral: Bool {
         completePerformanceConfigurationSignature(for: performanceSettings)
             == completePerformanceConfigurationSignature(for: settings)
+            && performanceSettings.removeSpeechFillersEnabled == settings.removeSpeechFillersEnabled
+            && performanceSettings.spokenFormattingEnabled == settings.spokenFormattingEnabled
+            && performanceSettings.recognitionVocabularyReplacementsEnabled
+                == settings.recognitionVocabularyReplacementsEnabled
+            && performanceSettings.recognitionVocabularyReplacements == settings.recognitionVocabularyReplacements
     }
 
     private var modelBenchmarkTargetMatchesGeneral: Bool {
@@ -2984,6 +3020,7 @@ struct SettingsView: View {
             target: currentValidationTarget,
             edgePadding: whisperComparisonEdgePadding,
             maximumChunkDurationOffset: whisperComparisonMaximumChunkOffset,
+            includeShortUtteranceCandidate: includeShortUtteranceCandidate,
             sileroVADModels: sileroVADModels,
             whisperRuntime: whisperRuntime
         )
@@ -3022,6 +3059,16 @@ struct SettingsView: View {
         guard performanceSettings.applyPerformanceConfigurationSnapshot(snapshot) else {
             showPerformanceConfigurationMessage("The selected run setup could not be restored.")
             return
+        }
+        let recordedOptions = RecognitionBenchmarkFinalization.RecordedOptions(target: run.target)
+        if let enabled = recordedOptions.replacementsEnabled {
+            performanceSettings.recognitionVocabularyReplacementsEnabled = enabled
+        }
+        if let enabled = recordedOptions.removesFillers {
+            performanceSettings.removeSpeechFillersEnabled = enabled
+        }
+        if let enabled = recordedOptions.formatsSpokenCommands {
+            performanceSettings.spokenFormattingEnabled = enabled
         }
         restoredPerformanceRunID = run.id
         installPerformanceSileroVADIfNeeded()
@@ -3550,16 +3597,105 @@ struct SettingsView: View {
                     Text(behavior.title).tag(behavior)
                 }
             }
+            Toggle("Paste last dictation (⌃⌥⇧V)", isOn: $settings.pasteLastEnabled)
+                .onChange(of: settings.pasteLastEnabled) { _, _ in onHotKeyChanged() }
             Picker("Menu recording", selection: $settings.menuCompletionBehavior) {
                 ForEach(AppSettings.MenuCompletionBehavior.allCases) { behavior in
                     Text(behavior.title).tag(behavior)
                 }
             }
             Text(
-                "Hot-key results are copied automatically after all queued chunks finish. Menu recordings can remain in the compact result or open directly in the editor."
+                "Paste requires Accessibility permission and only targets the app active when recording began. "
+                    + "If unavailable, the text is copied. Menu recordings retain their existing review options."
             )
             .font(.caption)
             .foregroundStyle(.secondary)
+        }
+    }
+
+    private var applicationProfilesSection: some View {
+        Section("Application profiles") {
+            HStack {
+                TextField("Bundle ID (e.g. com.apple.TextEdit)", text: $newApplicationBundleIdentifier)
+                Button("Add") {
+                    let identifier = newApplicationBundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !identifier.isEmpty, settings.applicationDictationProfiles[identifier] == nil else { return }
+                    settings.applicationDictationProfiles[identifier] = ApplicationDictationProfile()
+                    newApplicationBundleIdentifier = ""
+                }
+                .disabled(newApplicationBundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            ForEach(settings.applicationDictationProfiles.keys.sorted(), id: \.self) { identifier in
+                applicationProfileRow(identifier)
+            }
+            Text(
+                "Profiles are selected once at recording start. Unmapped apps use global settings. "
+                    + "Backend and model selection remain global."
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+    }
+
+    private func applicationProfileRow(_ identifier: String) -> some View {
+        let profile = Binding<ApplicationDictationProfile>(
+            get: { settings.applicationDictationProfiles[identifier] ?? ApplicationDictationProfile() },
+            set: {
+                guard settings.applicationDictationProfiles[identifier] != nil else { return }
+                settings.applicationDictationProfiles[identifier] = $0
+            }
+        )
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(identifier).font(.headline)
+                Spacer()
+                Button("Remove", role: .destructive) {
+                    settings.applicationDictationProfiles.removeValue(forKey: identifier)
+                }
+            }
+            Picker("Recognition profile", selection: profile.recognitionProfileKey) {
+                Text("Global").tag(String?.none)
+                ForEach(RecognitionProfileID.allCases.filter(\.isBuiltIn)) { item in
+                    Text(item.title).tag(Optional(item.rawValue))
+                }
+                ForEach(settings.savedRecognitionPresets) { preset in
+                    Text(preset.name).tag(Optional(preset.id.uuidString))
+                }
+                if let key = profile.wrappedValue.recognitionProfileKey,
+                    !RecognitionProfileID.allCases.contains(where: { $0.isBuiltIn && $0.rawValue == key }),
+                    !settings.savedRecognitionPresets.contains(where: { $0.id.uuidString == key })
+                {
+                    Text("Unavailable (uses global)").tag(Optional(key))
+                }
+            }
+            Picker("Hot-key completion", selection: profile.hotKeyCompletion) {
+                Text("Global").tag(String?.none)
+                ForEach(AppSettings.HotKeyCompletionBehavior.allCases) { item in
+                    Text(item.title).tag(Optional(item.rawValue))
+                }
+            }
+            Picker("Menu completion", selection: profile.menuCompletion) {
+                Text("Global").tag(String?.none)
+                ForEach(AppSettings.MenuCompletionBehavior.allCases) { item in
+                    Text(item.title).tag(Optional(item.rawValue))
+                }
+            }
+            Toggle(
+                "Override vocabulary",
+                isOn: Binding(
+                    get: { profile.wrappedValue.vocabulary != nil },
+                    set: { profile.wrappedValue.vocabulary = $0 ? settings.recognitionVocabulary : nil }
+                )
+            )
+            if profile.wrappedValue.vocabulary != nil {
+                TextField(
+                    "Vocabulary (comma-separated)",
+                    text: Binding(
+                        get: { profile.wrappedValue.vocabulary ?? "" },
+                        set: { profile.wrappedValue.vocabulary = $0 }
+                    )
+                )
+            }
         }
     }
 
@@ -3603,18 +3739,29 @@ struct SettingsView: View {
                     }
                 }
                 .accessibilityIdentifier("history.retention")
+                Toggle("Retain encrypted source audio", isOn: $settings.historyAudioRetentionEnabled)
+                    .disabled(state.phase.isRecordingRelated)
+                    .accessibilityIdentifier("history.retain-source-audio")
+                Text(
+                    "Off by default. Audio follows transcript retention, with a 32 MiB recording limit and a 256 MiB total limit. Turning this off stops saving new audio; delete history entries to remove existing audio."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
                 Text(
                     settings.debugAudioRecordingEnabled
                         ? "Text and basic metadata are encrypted with AES-GCM. The key is stored in macOS Keychain; viewing history requires Touch ID or your Mac login password. Debug audio is stored separately and is not encrypted."
-                        : "Text and basic metadata are encrypted with AES-GCM. The key is stored in macOS Keychain; viewing history requires Touch ID or your Mac login password. Audio is never saved."
+                        : "Text and basic metadata are encrypted with AES-GCM. The key is stored in macOS Keychain; viewing history requires Touch ID or your Mac login password."
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
                 LabeledContent("Stored data") {
-                    Label("Encrypted text", systemImage: "lock.shield.fill")
-                        .foregroundStyle(.secondary)
-                        .accessibilityIdentifier("history.stored-data.encrypted")
+                    Label(
+                        settings.historyAudioRetentionEnabled ? "Encrypted text and audio" : "Encrypted text",
+                        systemImage: "lock.shield.fill"
+                    )
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("history.stored-data.encrypted")
                 }
 
                 LabeledContent("History access") {
@@ -6371,7 +6518,9 @@ enum SettingsPage: String, CaseIterable, Identifiable, Hashable {
 
         init(page: SettingsPage) {
             let environment = VoicePanelPreviewEnvironment()
-            let benchmark = ModelBenchmarkRunner(monitorsAudioInputDevices: false)
+            let benchmark = ModelBenchmarkRunner(
+                coordinator: environment.coordinator, monitorsAudioInputDevices: false
+            )
             if page == .performance {
                 benchmark.configurePreview(
                     visualization: VoicePanelPreviewData.pipelineVisualization,

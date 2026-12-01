@@ -15,35 +15,25 @@ OUTPUT_FILE="$TMP_DIR/whisper-file-import-checks"
     exit 1
 }
 
-"$SWIFTC_BIN" \
-    "${VOICEPANEL_SWIFTC_ARGS[@]}" \
-    -swift-version 5 \
-    -emit-library \
-    -emit-module \
-    -module-name VoicePanelCore \
-    -emit-module-path "$TMP_DIR/VoicePanelCore.swiftmodule" \
-    "$ROOT_DIR/Sources/VoicePanelCore/AudioSegmenter.swift" \
-    "$ROOT_DIR/Sources/VoicePanelCore/AudioImportProgress.swift" \
-    "$ROOT_DIR/Sources/VoicePanelCore/CompactAudioImportLayoutPolicy.swift" \
-    "$ROOT_DIR/Sources/VoicePanelCore/CompactAudioImportPresentation.swift" \
-    "$ROOT_DIR/Sources/VoicePanelCore/RecognitionPendingWork.swift" \
-    "$ROOT_DIR/Sources/VoicePanelCore/TranscriptSession.swift" \
-    "$ROOT_DIR/Sources/VoicePanelCore/TranscriptTextNormalizer.swift" \
-    "$ROOT_DIR/Sources/VoicePanelCore/VoiceActivityDetector.swift" \
-    "$ROOT_DIR/Sources/VoicePanelCore/WhisperBoundaryModes.swift" \
-    "$ROOT_DIR/Sources/VoicePanelCore/WhisperFileImportPolicy.swift" \
-    -o "$TMP_DIR/libVoicePanelCore.dylib"
+# Use the complete core module, like the existing native presentation checks.
+# RecognitionEngine now uses TimedDraftToken and other shared core types.
+cd "$ROOT_DIR"
+"$SWIFT_BIN" build "${VOICEPANEL_SWIFT_BUILD_ARGS[@]}" --target VoicePanelCore >/dev/null
+CORE_BIN_DIR="$("$SWIFT_BIN" build "${VOICEPANEL_SWIFT_BUILD_ARGS[@]}" --show-bin-path)"
+CORE_OBJECTS=("$CORE_BIN_DIR"/VoicePanelCore.build/*.swift.o)
 
 "$SWIFTC_BIN" \
     "${VOICEPANEL_SWIFTC_ARGS[@]}" \
     -swift-version 5 \
     -parse-as-library \
-    -I "$TMP_DIR" \
-    -L "$TMP_DIR" \
-    -lVoicePanelCore \
+    -warnings-as-errors \
+    -I "$CORE_BIN_DIR/Modules" \
     "$ROOT_DIR/Sources/VoicePanelApp/Recognition/RecognitionEngine.swift" \
+    "$ROOT_DIR/Sources/VoicePanelApp/Audio/AudioFileDecoder.swift" \
+    "$ROOT_DIR/Sources/VoicePanelApp/Audio/BenchmarkPCMFile.swift" \
     "$EXECUTOR_FILE" \
     "$CHECK_FILE" \
-    -o "$OUTPUT_FILE"
+    "${CORE_OBJECTS[@]}" -o "$OUTPUT_FILE"
 
-DYLD_LIBRARY_PATH="$TMP_DIR${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}" "$OUTPUT_FILE"
+"$OUTPUT_FILE"
+

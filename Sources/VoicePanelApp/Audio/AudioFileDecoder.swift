@@ -1,6 +1,7 @@
 import AVFoundation
 import AudioToolbox
 import CoreMedia
+import CryptoKit
 import Foundation
 
 struct DecodedAudioFile: Sendable {
@@ -20,6 +21,7 @@ enum AudioFileDecoderError: LocalizedError {
     case decodingFailed(String)
     case emptyAudio
     case noSpeechDetected
+    case inputLimitExceeded
 
     var errorDescription: String? {
         switch self {
@@ -35,6 +37,8 @@ enum AudioFileDecoderError: LocalizedError {
             return "The selected file contains no usable audio."
         case .noSpeechDetected:
             return "No speech was detected in the selected audio file."
+        case .inputLimitExceeded:
+            return "The selected audio exceeds the configured input limit."
         }
     }
 }
@@ -42,16 +46,54 @@ enum AudioFileDecoderError: LocalizedError {
 enum AudioFileDecoder {
     static let outputSampleRate: Double = 16_000
 
-    static func decode(
+    /// Verify canonical fixture bytes without writing any private audio to disk.
+    /// Other formats retain the normal decoder, but do not claim file provenance.
+    static func decodeBenchmarkSample(
         url: URL,
         progress: @escaping @Sendable (Double) -> Void
+    ) async throws -> (audio: DecodedAudioFile, sourceAudioSHA256: String?) {
+        try Task.checkCancellation()
+        if url.pathExtension.lowercased() == "wav" {
+            let task = Task.detached(priority: .userInitiated) {
+                () throws -> (DecodedAudioFile, String)? in
+                guard let bytes = try BenchmarkPCMFile.read(url: url) else { return nil }
+                progress(0)
+                guard let samples = try BenchmarkPCMFile.decode(bytes) else { return nil }
+                try Task.checkCancellation()
+                let hash = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+                try Task.checkCancellation()
+                progress(1)
+                return (DecodedAudioFile(samples: samples, sampleRate: outputSampleRate), hash)
+            }
+            let verified = try await withTaskCancellationHandler {
+                try await task.value
+            } onCancel: {
+                task.cancel()
+            }
+            try Task.checkCancellation()
+            if let verified { return verified }
+        }
+        let audio = try await decode(url: url, progress: progress)
+        try Task.checkCancellation()
+        return (audio, nil)
+    }
+
+    static func decode(
+        url: URL,
+        maximumSamples: Int? = nil,
+        progress: @escaping @Sendable (Double) -> Void
     ) async throws -> DecodedAudioFile {
-        try await Task.detached(priority: .userInitiated) {
+        try Task.checkCancellation()
+        if let maximumSamples, maximumSamples <= 0 {
+            throw AudioFileDecoderError.inputLimitExceeded
+        }
+        let decoding = Task.detached(priority: .userInitiated) {
             let asset = AVURLAsset(url: url)
             let duration = try await asset.load(.duration)
             let tracks = try await asset.loadTracks(withMediaType: .audio)
             guard let track = tracks.first else { throw AudioFileDecoderError.noAudioTrack }
 
+            try Task.checkCancellation()
             let reader = try AVAssetReader(asset: asset)
             let outputSettings: [String: Any] = [
                 AVFormatIDKey: kAudioFormatLinearPCM,
@@ -71,11 +113,19 @@ enum AudioFileDecoder {
                     ?? AudioFileDecoderError.readerCouldNotStart
             }
 
+            defer {
+                if reader.status == .reading { reader.cancelReading() }
+            }
             let durationSeconds = max(CMTimeGetSeconds(duration), 0)
+            // Asset duration may include video or another longer track. Only
+            // the actual decoded audio samples determine whether it fits.
             var samples: [Float] = []
             var lastReportedPercent = -1
             if durationSeconds.isFinite, durationSeconds > 0 {
-                samples.reserveCapacity(Int(durationSeconds * outputSampleRate))
+                let estimated = durationSeconds * outputSampleRate
+                // Do not trust metadata to request an enormous initial allocation.
+                let reserve = min(estimated, Double(maximumSamples ?? 16_000 * 60 * 5))
+                samples.reserveCapacity(Int(reserve))
             }
 
             while let sampleBuffer = output.copyNextSampleBuffer() {
@@ -83,6 +133,14 @@ enum AudioFileDecoder {
                 guard let blockBuffer = CMSampleBufferGetDataBuffer(sampleBuffer) else { continue }
                 let byteCount = CMBlockBufferGetDataLength(blockBuffer)
                 guard byteCount > 0 else { continue }
+                guard byteCount.isMultiple(of: MemoryLayout<Float>.size) else {
+                    throw AudioFileDecoderError.unsupportedFormat
+                }
+                if let maximumSamples,
+                    byteCount / MemoryLayout<Float>.size > maximumSamples - samples.count
+                {
+                    throw AudioFileDecoderError.inputLimitExceeded
+                }
 
                 var bytes = Data(count: byteCount)
                 let status = bytes.withUnsafeMutableBytes { rawBuffer -> OSStatus in
@@ -129,6 +187,13 @@ enum AudioFileDecoder {
                 progress(1)
             }
             return DecodedAudioFile(samples: samples, sampleRate: outputSampleRate)
-        }.value
+        }
+        return try await withTaskCancellationHandler {
+            let result = try await decoding.value
+            try Task.checkCancellation()
+            return result
+        } onCancel: {
+            decoding.cancel()
+        }
     }
 }

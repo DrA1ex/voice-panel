@@ -87,6 +87,7 @@ final class AppState: ObservableObject {
             }
         }
     }
+    @Published private(set) var exclusiveRecognitionAdmission: UUID?
     @Published var completionPresentation: CompletionPresentation = .none
     private(set) var transcriptSession = TranscriptSession()
     @Published private(set) var transcriptPresentation = TranscriptPresentation()
@@ -117,6 +118,7 @@ final class AppState: ObservableObject {
     @Published var shouldDimPartialText = false
     @Published var activeEngineName = "Apple Speech"
     @Published var hasLiveDraftText = false
+    @Published var sessionUsesAppleSpeechDraft: Bool?
     var recognitionUsesAudioChunks = false
     @Published var recognitionQueueDepth = 0
     @Published var lastChunkProcessingDuration: TimeInterval = 0
@@ -156,12 +158,32 @@ final class AppState: ObservableObject {
     }
 
     var canStartRecording: Bool {
+        guard exclusiveRecognitionAdmission == nil else { return false }
         switch phase {
         case .idle, .result, .failed, .cancelled:
             return true
         default:
             return false
         }
+    }
+
+    /// Only the coordinator admits noninteractive recognition or benchmarking.
+    /// Keep the lease independent of presentation phases: cancellation and UI
+    /// dismissal cannot release a still-running operation.
+    func reserveRecognitionAdmission(forCleanup: Bool = false) -> UUID? {
+        guard exclusiveRecognitionAdmission == nil,
+            forCleanup || canStartRecording
+        else { return nil }
+        let id = UUID()
+        exclusiveRecognitionAdmission = id
+        return id
+    }
+
+    @discardableResult
+    func releaseRecognitionAdmission(_ id: UUID) -> Bool {
+        guard exclusiveRecognitionAdmission == id else { return false }
+        exclusiveRecognitionAdmission = nil
+        return true
     }
 
     func resetForNewSession(source: RecordingControlSource? = nil) {
@@ -190,6 +212,7 @@ final class AppState: ObservableObject {
         lastChunkDuration = 0
         realTimeFactor = 0
         hasLiveDraftText = false
+        sessionUsesAppleSpeechDraft = nil
         recognitionUsesAudioChunks = false
         recordingDuration = 0
         activePendingFeedbackVoicedDuration = 0
@@ -226,6 +249,7 @@ final class AppState: ObservableObject {
     }
 
     func clearRecordingContext() {
+        sessionUsesAppleSpeechDraft = nil
         recordingControlSource = nil
     }
 
@@ -477,6 +501,29 @@ final class AppState: ObservableObject {
         }
     }
 
+    // A queued delivery belongs to the exact visible result and review state
+    // selected when the request was submitted, not a later edit or restore.
+    struct ResultDeliverySnapshot: Equatable {
+        let phase: Phase
+        let editableText: String
+        let preOutputScriptText: String?
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            if lhs.phase != rhs.phase || !lhs.editableText.utf8.elementsEqual(rhs.editableText.utf8) {
+                return false
+            }
+            switch (lhs.preOutputScriptText, rhs.preOutputScriptText) {
+            case (nil, nil): return true
+            case let (left?, right?): return left.utf8.elementsEqual(right.utf8)
+            default: return false
+            }
+        }
+    }
+
+    var resultDeliverySnapshot: ResultDeliverySnapshot {
+        ResultDeliverySnapshot(phase: phase, editableText: editableText, preOutputScriptText: preOutputScriptText)
+    }
+
     // Unreviewed script output must not become the persisted transcript.
     var resultTextForHistory: String { preOutputScriptText ?? editableText }
 
@@ -536,6 +583,51 @@ final class AppState: ObservableObject {
         completionPresentation = .none
         statusMessage = message
         phase = .failed
+    }
+}
+
+/// A noninteractive import has its own unpublished transcript state, never the
+/// AppState observed by windows. The coordinator remains the sole engine owner.
+@MainActor
+final class LocalFileTranscriptionSession {
+    let id: UUID
+    let admissionID: UUID
+    let state = AppState()
+    private var completion: (@MainActor (LocalTranscriptionOutcome) -> Void)?
+    private var outcome: LocalTranscriptionOutcome?
+
+    var isTerminating: Bool { outcome != nil }
+
+    init(
+        id: UUID,
+        admissionID: UUID,
+        completion: @escaping @MainActor (LocalTranscriptionOutcome) -> Void
+    ) {
+        self.id = id
+        self.admissionID = admissionID
+        self.completion = completion
+    }
+
+    /// The first terminal event starts cleanup. Cancellation during cleanup
+    /// overrides a pending result, but never starts another drain.
+    func beginTermination(_ result: LocalTranscriptionOutcome) -> Bool {
+        guard completion != nil else { return false }
+        guard outcome == nil else {
+            if result == .cancelled { outcome = .cancelled }
+            return false
+        }
+        outcome = result
+        state.discardTranscriptContent()
+        return true
+    }
+
+    func completeAfterDrain(releasing visibleState: AppState) {
+        guard let outcome, let completion,
+            visibleState.releaseRecognitionAdmission(admissionID)
+        else { return }
+        self.completion = nil
+        self.outcome = nil
+        completion(outcome)
     }
 }
 

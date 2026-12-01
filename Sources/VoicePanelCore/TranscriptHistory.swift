@@ -9,6 +9,10 @@ public struct TranscriptHistoryRecord: Codable, Identifiable, Equatable, Sendabl
     public var languageIdentifier: String
     public var engineName: String
     public var isPinned: Bool
+    public var rawText: String?
+    public var modelIdentifier: String?
+    public var profileIdentifier: String?
+    public var sourceHistoryRecordID: UUID?
 
     public init(
         id: UUID = UUID(),
@@ -18,7 +22,11 @@ public struct TranscriptHistoryRecord: Codable, Identifiable, Equatable, Sendabl
         duration: TimeInterval,
         languageIdentifier: String,
         engineName: String,
-        isPinned: Bool = false
+        isPinned: Bool = false,
+        rawText: String? = nil,
+        modelIdentifier: String? = nil,
+        profileIdentifier: String? = nil,
+        sourceHistoryRecordID: UUID? = nil
     ) {
         self.id = id
         self.createdAt = createdAt
@@ -28,6 +36,22 @@ public struct TranscriptHistoryRecord: Codable, Identifiable, Equatable, Sendabl
         self.languageIdentifier = languageIdentifier
         self.engineName = engineName
         self.isPinned = isPinned
+        self.rawText = rawText
+        self.modelIdentifier = modelIdentifier
+        self.profileIdentifier = profileIdentifier
+        self.sourceHistoryRecordID = sourceHistoryRecordID
+    }
+}
+
+/// Explicit history retries are new results, not recovery checkpoints for the
+/// original recording. Failed and cancelled retries must not leave new entries.
+public enum TranscriptHistoryRetryPolicy {
+    public static func shouldPersist(
+        sourceHistoryRecordID: UUID?,
+        isFinalResult: Bool,
+        failedChunkCount: Int
+    ) -> Bool {
+        sourceHistoryRecordID == nil || (isFinalResult && failedChunkCount == 0)
     }
 }
 
@@ -69,6 +93,22 @@ public final class TranscriptHistoryRepository: @unchecked Sendable {
         encoder.dateEncodingStrategy = .iso8601
         decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
+    }
+
+    public func makeAudioRepository(
+        directory: URL,
+        namespace: String,
+        maximumRecordingBytes: Int,
+        maximumStorageBytes: Int
+    ) throws -> TranscriptHistoryAudioRepository {
+        guard let encryptionKey else { throw TranscriptHistoryRepositoryError.missingEncryptionKey }
+        return try TranscriptHistoryAudioRepository(
+            directory: directory,
+            namespace: namespace,
+            key: encryptionKey,
+            maximumRecordingBytes: maximumRecordingBytes,
+            maximumStorageBytes: maximumStorageBytes
+        )
     }
 
     public func load() throws -> [TranscriptHistoryRecord] {

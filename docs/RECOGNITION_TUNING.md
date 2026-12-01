@@ -189,6 +189,8 @@ Advanced → Output Script accepts an absolute executable path and optional
 arguments (one per line, no shell parsing by VoicePanel). Enable only after
 reviewing the explicit trust disclosure. The feature is off by default,
 and editing the path or arguments disables it again and cancels active execution.
+Confirmation covers the displayed exact path and arguments; a changed command
+must be reviewed again.
 
 The executable receives completed text on stdin and returns UTF-8 on stdout.
 The five-second timeout and 64 KiB input/output cap limit ordinary execution;
@@ -215,6 +217,29 @@ or external data transfer occurs. Changed script results are excluded for
 the entire result, including after restoration or acceptance, so automated
 rewrites and restoration cannot be learned. Disable the review option to
 discard its transient state. Delete approved pairs in the existing mapping editor.
+
+### Experimental short-utterance comparison
+
+In Performance Testing, open **Advanced Whisper Comparison** and enable
+**Include short whole-utterance candidate (≤10 s)** before running the Whisper
+comparison. This opt-in, offline-only variant preserves the standard control's
+model, decoding settings, VAD and edge padding. When the complete padded PCM
+is at most ten seconds, the recording is accepted and baseline speech metadata
+can be mapped to the original samples exactly, it submits the original
+contiguous audio once, including internal pauses. Longer, rejected or uncertain
+samples retain the standard segmented path. The speech range in the combined
+chunk is the envelope of the detected speech, including intervening pauses.
+
+Use zero edge padding for the initial short-vs-long threshold experiment.
+Compare the standard and short whole-utterance entries on identical audio with
+WER/CER, insertion/deletion counts, technical terms, boundary errors and
+inference count. The comparison measures offline processing, not live
+release-to-final latency or streaming overlap. Use short and long Russian,
+English and mixed samples, pauses, silence and real human dictation. Keep the
+current production scheduling/defaults until matched quality and paced live
+latency measurements justify a change. A live implementation must defer only
+bounded short audio, hand off the existing chunks once at the threshold, and
+preserve cancellation, input changes and long-recording background inference.
 
 ## Final transcript cleanup
 

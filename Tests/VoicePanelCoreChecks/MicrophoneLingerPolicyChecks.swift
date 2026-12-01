@@ -219,6 +219,39 @@ let microphoneLingerPolicyChecks: [CheckCase] = [
         try expectEqual(recent.map { $0.buffer }, [2])
     },
 
+    CheckCase(name: "Warm ring preserves exact sample identity across request and buffer boundaries") {
+        for rate in [16_000, 44_100, 48_000] {
+            for chunkSize in [512, 1_024] {
+                for offset in [0.0, 0.25, 0.5, 0.99] {
+                    for includeBeforeRequest in [false, true] {
+                        var ring = MicrophonePrePressBuffer<[Int]>()
+                        let end = rate * 2 / 5
+                        let pressFrame = rate * 3 / 10 + 3
+                        for start in stride(from: 0, to: end, by: chunkSize) {
+                            let stop = min(start + chunkSize, end)
+                            ring.append(
+                                Array(start..<stop), frameCount: stop - start,
+                                captureRange: (Double(start) / Double(rate))..<(Double(stop) / Double(rate))
+                            )
+                        }
+                        let request = (Double(pressFrame) + offset) / Double(rate)
+                        let firstLive = pressFrame + (offset > 0 ? 1 : 0)
+                        let prefix = includeBeforeRequest ? rate / 5 : 0
+                        let slices = ring.take(requestedAt: request, includeBeforeRequest: includeBeforeRequest)
+                        let actual = slices.flatMap { Array($0.buffer[$0.frames]) }
+                        let live = slices.flatMap {
+                            Array($0.buffer[($0.frames.lowerBound + $0.prePressFrames)..<$0.frames.upperBound])
+                        }
+                        try expectEqual(actual, Array((firstLive - prefix)..<end))
+                        try expectEqual(live, Array(firstLive..<end))
+                        try expectEqual(slices.reduce(0) { $0 + $1.prePressFrames }, prefix)
+                        try expect(ring.take(requestedAt: request, includeBeforeRequest: true).isEmpty, "drain once")
+                    }
+                }
+            }
+        }
+    },
+
     CheckCase(name: "Clock discontinuity and cancellation discard the old idle ring") {
         var ring = MicrophonePrePressBuffer<Int>()
         ring.append(1, frameCount: 100, captureRange: 9.8..<9.9)
