@@ -62,3 +62,21 @@ Keep the existing RecognitionEngine boundary; reuse capture/coordinator ownershi
 ## Status
 
 Local C++ behavior checks on Linux passed (tail delivery, partial/empty result, slow/stuck decode, finalization deadline, invalid input). These exercise the scheduler with a fake backend only. Native compilation/linking and inference with the actual sherpa package are not yet verified; local checkout/network and the Mac SDK/model assets are unavailable. The shared macOS suite validates the repository, not this standalone C++ experiment. No new workflows. Keep #7 open.
+
+## Cycle 4: bounded same-host offline control
+
+The merged online probe now also accepts `--offline` for the separate **Parakeet Unified English INT8 non-streaming export**, using the same pinned runtime, CPU thread count and raw PCM. The [non-streaming archive](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-unified-en-0.6b-int8-non-streaming.tar.bz2) is 501350460 bytes, SHA256 `99f63605b3a85a54c250c0869670a687b7d6598a47bf2421515e1f839a76e150`. It is a same-family diagnostic, **not** a byte-identical streaming export or the production VoicePanel dual path. The offline result measures full-audio submission and decoding after all samples are available; the streaming result measures wall time after the last scheduled real sample. Neither measures the microphone or UI pipeline. Native API shapes and model export names were checked against upstream v1.13.2; actual linked compatibility is outstanding.
+
+With both verified packages extracted and the probe compiled against the pinned sherpa/ORT libraries described above, start small: a single English fixture, one pair, 120 s process watchdog, then silence and a speech clip with a non-divisible tail. Use **only public/synthetic research fixtures** (this tool creates temporary PCM files and reports containing text). Do not use it as an app import path.
+
+```sh
+python3 scripts/research/test-sherpa-paired-smoke.py
+python3 scripts/research/sherpa-paired-smoke.py /tmp/vp-streaming-probe \
+    "$STREAMING_DIR" "$OFFLINE_DIR" en-short.wav en-short-pair.json --threads 3
+python3 scripts/research/sherpa-paired-smoke.py /tmp/vp-streaming-probe \
+    "$STREAMING_DIR" "$OFFLINE_DIR" silence.wav silence-pair.json --threads 3 --silence
+```
+
+Record the actual archive and linked library SHA256 values, native architecture, OS and compiler/link command. Wrapper hashes the executable, four model files per arm, and the same bounded WAV bytes/PCM payload; it does not resample or drop tail frames. Prehashing may warm filesystem cache: process-cold only. Each arm uses a fresh process, with AB/BA ordering for 2–3 repetitions, no parallel benchmarks. Native errors, process timeout, report mismatch, empty speech and unexpected silence output remain in the report; a failure does not suppress the other arm. Nonzero script exit signals failed acceptance; never average those rows as successful timing. The per-process watchdog cannot preserve a result that a killed process never produced. Do not equate exact accepted sample count with correct semantic tail recognition; compare with the independent reference.
+
+Eight local Python subprocess tests passed (including 1603 samples with an uneven tail, AB/BA, retained failed/timeout rows, sample identity mismatch, empty speech, valid empty silence, unexpected silence text, truncated WAV rejection). These use a fake CLI, not actual inference. The new offline native arm has not linked or run: Linux x86_64 environment, GitHub DNS and raw-header download unavailable, no sherpa/ORT libraries or model files installed. Shared macOS repository CI does not compile this scratch executable. No workflow, runtime or settings changes. After the small pair passes, extend to repeated same-host English long/tail fixtures and #18's reference scorer, then the existing dual draft/final path; multilingual testing requires a validated multilingual runtime. Production adoption remains no-go and #7 open.
