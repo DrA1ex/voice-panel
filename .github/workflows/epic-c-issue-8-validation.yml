@@ -1,0 +1,22 @@
+# Temporary epic C research validation; remove before merging.
+name: Epic C issue 8 macOS validation
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+jobs:
+  checks:
+    if: github.head_ref == 'agent-c/issue-8-short-utterance-experiment'
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain and host
+        run: |
+          sw_vers
+          uname -m
+          swift --version
+      - name: Full project validation
+        run: ./scripts/test.sh
