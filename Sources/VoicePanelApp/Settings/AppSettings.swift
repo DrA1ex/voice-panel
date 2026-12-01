@@ -432,6 +432,7 @@ final class AppSettings: ObservableObject {
         static let menuCompletionBehavior = "menuCompletionBehavior"
         static let historyRetentionPreset = "historyRetentionPreset"
         static let historyStorageMode = "historyStorageModeV1"
+        static let historyAudioRetentionEnabled = "historyAudioRetentionEnabledV1"
         static let debugAudioRecordingEnabled = "debugAudioRecordingEnabledV1"
         static let vadPreset = "vadPreset"
         static let adaptiveVAD = "adaptiveVAD"
@@ -863,6 +864,10 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(historyStorageMode.rawValue, forKey: Key.historyStorageMode) }
     }
 
+    @Published var historyAudioRetentionEnabled: Bool {
+        didSet { defaults.set(historyAudioRetentionEnabled, forKey: Key.historyAudioRetentionEnabled) }
+    }
+
     @Published var debugAudioRecordingEnabled: Bool {
         didSet { defaults.set(debugAudioRecordingEnabled, forKey: Key.debugAudioRecordingEnabled) }
     }
@@ -1218,6 +1223,8 @@ final class AppSettings: ObservableObject {
             HistoryStorageMode(
                 rawValue: defaults.string(forKey: Key.historyStorageMode) ?? ""
             ) ?? (legacyHistoryRetention == "doNotStore" ? .none : .encrypted)
+        historyAudioRetentionEnabled =
+            defaults.object(forKey: Key.historyAudioRetentionEnabled) as? Bool ?? false
         debugAudioRecordingEnabled =
             defaults.object(forKey: Key.debugAudioRecordingEnabled) as? Bool ?? false
         vadPreset = VADPreset(rawValue: defaults.string(forKey: Key.vadPreset) ?? "") ?? .balanced

@@ -1,3 +1,4 @@
+import AVFoundation
 import Combine
 import Foundation
 import VoicePanelCore
@@ -12,6 +13,14 @@ final class HistoryModel: ObservableObject {
     @Published private(set) var isRecoveringHistory = false
     @Published private(set) var recoverableArchiveCount = 0
     @Published private(set) var canStartNewEncryptedHistory = false
+    @Published private(set) var sourceAudioRecordIDs: Set<UUID> = []
+    @Published private(set) var playingAudioRecordID: UUID?
+
+    var onRetryAudio: ((UUID, Data) -> Bool)?
+    static let maximumSourceAudioBytes = 32 * 1024 * 1024
+    private static let maximumSourceAudioStorageBytes = 256 * 1024 * 1024
+    private var audioPlayer: AVAudioPlayer?
+    private var audioPlaybackCompletionTask: Task<Void, Never>?
 
     private var repository: TranscriptHistoryRepository?
     private let settings: AppSettings
@@ -132,6 +141,14 @@ final class HistoryModel: ObservableObject {
         settings.historyStorageMode == .encrypted
     }
 
+    var retainsSourceAudio: Bool {
+        storageEnabled && settings.historyAudioRetentionEnabled
+    }
+
+    var canRetrySourceAudio: Bool {
+        onRetryAudio != nil
+    }
+
     var canResetEncryptedHistory: Bool {
         storageEnabled && !isUnlocked && !isUnlocking && canStartNewEncryptedHistory
     }
@@ -187,6 +204,7 @@ final class HistoryModel: ObservableObject {
             allowsAutomaticRepositoryAccess = true
             canStartNewEncryptedHistory = false
             lastError = nil
+            synchronizeSourceAudio(retaining: records, repository: repository)
         } catch {
             lock()
             allowsAutomaticRepositoryAccess = false
@@ -198,6 +216,8 @@ final class HistoryModel: ObservableObject {
     }
 
     func lock() {
+        stopSourceAudio()
+        sourceAudioRecordIDs = []
         unlockGeneration = UUID()
         authenticator.cancel()
         repository?.invalidateCache()
@@ -225,6 +245,80 @@ final class HistoryModel: ObservableObject {
             lastError = error.localizedDescription
             return false
         }
+    }
+
+    func storeSourceAudio(_ audio: Data, id: UUID) {
+        guard retainsSourceAudio else { return }
+        do {
+            let repository = try repositoryForWrite()
+            defer {
+                if !isUnlocked { repository.invalidateCache() }
+            }
+            guard try repository.load().contains(where: { $0.id == id }) else { return }
+            let audioRepository = try sourceAudioRepository(repository, keyIdentifier: activeKeyIdentifier)
+            switch try audioRepository.store(audio, for: id) {
+            case .stored, .alreadyStored:
+                if isUnlocked { sourceAudioRecordIDs.insert(id) }
+            case .capacityExceeded:
+                lastError = "Source audio was not saved because the encrypted audio storage limit was reached."
+            }
+        } catch {
+            lastError = "Source audio could not be saved: " + error.localizedDescription
+        }
+    }
+
+    func playSourceAudio(id: UUID) {
+        stopSourceAudio()
+        do {
+            let audio = try readSourceAudio(id: id)
+            let player = try AVAudioPlayer(data: audio)
+            guard player.play() else { throw HistorySourceAudioError.playbackFailed }
+            audioPlayer = player
+            playingAudioRecordID = id
+            lastError = nil
+            let duration = player.duration
+            audioPlaybackCompletionTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(duration))
+                guard let self, !Task.isCancelled, self.playingAudioRecordID == id else { return }
+                self.stopSourceAudio()
+            }
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    func stopSourceAudio() {
+        audioPlaybackCompletionTask?.cancel()
+        audioPlaybackCompletionTask = nil
+        audioPlayer?.stop()
+        audioPlayer = nil
+        playingAudioRecordID = nil
+    }
+
+    func retrySourceAudio(id: UUID) {
+        guard let onRetryAudio else { return }
+        do {
+            let audio = try readSourceAudio(id: id)
+            stopSourceAudio()
+            guard onRetryAudio(id, audio) else {
+                lastError = "VoicePanel is busy. Finish or cancel the current session before retrying."
+                return
+            }
+            lastError = nil
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    private func readSourceAudio(id: UUID) throws -> Data {
+        guard storageEnabled, isUnlocked, let repository,
+            records.contains(where: { $0.id == id })
+        else { throw HistorySourceAudioError.requiresUnlock }
+        let audioRepository = try sourceAudioRepository(repository, keyIdentifier: activeKeyIdentifier)
+        guard let audio = try audioRepository.load(for: id) else {
+            throw HistorySourceAudioError.notAvailable
+        }
+        return audio
     }
 
     func updateText(id: UUID, text: String) {
@@ -271,6 +365,7 @@ final class HistoryModel: ObservableObject {
         do {
             records = try repository.remove(id: id)
             lastError = nil
+            synchronizeSourceAudio(retaining: records, repository: repository)
         } catch {
             lastError = error.localizedDescription
         }
@@ -281,6 +376,7 @@ final class HistoryModel: ObservableObject {
         do {
             records = try repository.removeAllUnpinned()
             lastError = nil
+            synchronizeSourceAudio(retaining: records, repository: repository)
         } catch {
             lastError = error.localizedDescription
         }
@@ -342,7 +438,7 @@ final class HistoryModel: ObservableObject {
         do {
             let archives = try recoveryArchiveStore.archives()
             var recordSets = [try repository.load()]
-            var recoveredArchives: [TranscriptHistoryRecoveryArchive] = []
+            var recoveredArchives: [(TranscriptHistoryRecoveryArchive, TranscriptHistoryRepository, [TranscriptHistoryRecord])] = []
             var recoveryFailures: [String] = []
 
             for archive in archives {
@@ -351,8 +447,9 @@ final class HistoryModel: ObservableObject {
                         fileURL: recoveryArchiveStore.fileURL(for: archive),
                         encryptionKey: try recoveryKey(for: archive)
                     )
-                    recordSets.append(try archiveRepository.load())
-                    recoveredArchives.append(archive)
+                    let archiveRecords = try archiveRepository.load()
+                    recordSets.append(archiveRecords)
+                    recoveredArchives.append((archive, archiveRepository, archiveRecords))
                 } catch {
                     recoveryFailures.append(error.localizedDescription)
                 }
@@ -367,16 +464,33 @@ final class HistoryModel: ObservableObject {
 
             _ = try repository.replaceAll(TranscriptHistoryMergePolicy.merge(recordSets))
             records = try retainedRecordsForCurrentPolicy(repository: repository)
-            for archive in recoveredArchives {
-                try recoveryArchiveStore.remove(archive)
+            let retainedIDs = Set(records.map(\.id))
+            var removedArchiveCount = 0
+            for (archive, archiveRepository, archiveRecords) in recoveredArchives {
+                do {
+                    try recoverSourceAudio(
+                        from: archiveRepository,
+                        keyIdentifier: archive.keyIdentifier,
+                        recordIDs: retainedIDs.intersection(archiveRecords.map(\.id)),
+                        into: repository
+                    )
+                    try recoveryArchiveStore.remove(archive)
+                    removedArchiveCount += 1
+                } catch {
+                    // The text may already be merged. Keep the original archive
+                    // and key namespace until all retained source audio is recovered.
+                    recoveryFailures.append(error.localizedDescription)
+                }
             }
             if recoveryFailures.isEmpty {
                 lastError = nil
             } else {
                 lastError =
-                    "Recovered \(recoveredArchives.count) previous history archive(s). "
-                    + "\(recoveryFailures.count) archive(s) remain unavailable."
+                    "Recovered \(removedArchiveCount) previous history archive(s). "
+                    + "\(recoveryFailures.count) archive(s) remain unavailable. "
+                    + (recoveryFailures.first ?? "")
             }
+            synchronizeSourceAudio(retaining: records, repository: repository)
         } catch {
             lastError = "Previous history could not be recovered: \(error.localizedDescription)"
         }
@@ -397,6 +511,7 @@ final class HistoryModel: ObservableObject {
             let retainedRecords = try retainedRecordsForCurrentPolicy(now: now, repository: repository)
             if isUnlocked { records = retainedRecords }
             lastError = nil
+            synchronizeSourceAudio(retaining: retainedRecords, repository: repository)
         } catch {
             if isUnlocked { records = [] }
             lastError = error.localizedDescription
@@ -484,6 +599,76 @@ final class HistoryModel: ObservableObject {
         }
     }
 
+    private var sourceAudioDirectory: URL {
+        legacyFileURL.deletingLastPathComponent().appendingPathComponent("History Audio", isDirectory: true)
+    }
+
+    private func sourceAudioRepository(
+        _ repository: TranscriptHistoryRepository,
+        keyIdentifier: String
+    ) throws -> TranscriptHistoryAudioRepository {
+        try repository.makeAudioRepository(
+            directory: sourceAudioDirectory,
+            namespace: keyIdentifier,
+            maximumRecordingBytes: Self.maximumSourceAudioBytes,
+            maximumStorageBytes: Self.maximumSourceAudioStorageBytes
+        )
+    }
+
+    private func synchronizeSourceAudio(
+        retaining retainedRecords: [TranscriptHistoryRecord],
+        repository: TranscriptHistoryRepository
+    ) {
+        guard FileManager.default.fileExists(atPath: sourceAudioDirectory.path) else {
+            sourceAudioRecordIDs = []
+            return
+        }
+        do {
+            let audio = try sourceAudioRepository(repository, keyIdentifier: activeKeyIdentifier)
+            let retainedIDs = Set(retainedRecords.map(\.id))
+            let archivedNamespaces = Set(try recoveryArchiveStore.archives().map(\.keyIdentifier))
+            if !archivedNamespaces.contains(activeKeyIdentifier) {
+                try audio.prune(keeping: retainedIDs)
+            }
+            try audio.pruneObsoleteNamespaces(keeping: archivedNamespaces.union([activeKeyIdentifier]))
+            let available = try audio.availableRecordIDs().intersection(retainedIDs)
+            if let playingAudioRecordID, !available.contains(playingAudioRecordID) {
+                stopSourceAudio()
+            }
+            if isUnlocked { sourceAudioRecordIDs = available }
+        } catch {
+            lastError = "Encrypted audio cleanup failed: " + error.localizedDescription
+        }
+    }
+
+    private func recoverSourceAudio(
+        from archiveRepository: TranscriptHistoryRepository,
+        keyIdentifier: String,
+        recordIDs: Set<UUID>,
+        into repository: TranscriptHistoryRepository
+    ) throws {
+        guard keyIdentifier != activeKeyIdentifier,
+            keyIdentifier != Self.plaintextLegacyArchiveIdentifier,
+            FileManager.default.fileExists(atPath: sourceAudioDirectory.path)
+        else { return }
+        let archivedAudio = try sourceAudioRepository(archiveRepository, keyIdentifier: keyIdentifier)
+        let activeAudio = try sourceAudioRepository(repository, keyIdentifier: activeKeyIdentifier)
+        let available = try archivedAudio.availableRecordIDs().intersection(recordIDs)
+        for id in available {
+            guard let audio = try archivedAudio.load(for: id) else { continue }
+            switch try activeAudio.store(audio, for: id) {
+            case .stored:
+                break
+            case .alreadyStored:
+                guard try activeAudio.load(for: id) != nil else {
+                    throw HistorySourceAudioError.notAvailable
+                }
+            case .capacityExceeded:
+                throw HistorySourceAudioError.capacityExceeded
+            }
+        }
+    }
+
     private func recoveryKey(for archive: TranscriptHistoryRecoveryArchive) throws -> Data? {
         guard archive.keyIdentifier != Self.plaintextLegacyArchiveIdentifier else { return nil }
         SystemPromptFocusCoordinator.willBegin()
@@ -535,6 +720,9 @@ final class HistoryModel: ObservableObject {
                 try FileManager.default.removeItem(at: encryptedFileURL)
             }
             try recoveryArchiveStore.removeAll()
+            if FileManager.default.fileExists(atPath: sourceAudioDirectory.path) {
+                try FileManager.default.removeItem(at: sourceAudioDirectory)
+            }
             if FileManager.default.fileExists(atPath: legacyFileURL.path) {
                 try FileManager.default.removeItem(at: legacyFileURL)
             }
@@ -600,5 +788,21 @@ private enum HistoryAutomaticAccessError: LocalizedError {
 
     var errorDescription: String? {
         "History remains locked. Unlock it explicitly to resume encrypted storage."
+    }
+}
+
+private enum HistorySourceAudioError: LocalizedError {
+    case requiresUnlock
+    case notAvailable
+    case playbackFailed
+    case capacityExceeded
+
+    var errorDescription: String? {
+        switch self {
+        case .requiresUnlock: return "Unlock history to access source audio."
+        case .notAvailable: return "Source audio is no longer available."
+        case .playbackFailed: return "Source audio could not be played."
+        case .capacityExceeded: return "Free encrypted audio storage before retrying history recovery."
+        }
     }
 }

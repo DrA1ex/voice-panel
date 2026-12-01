@@ -63,7 +63,7 @@ struct HistoryView: View {
             }
             Button("Cancel", role: .cancel) { pendingDeletion = nil }
         } message: { _ in
-            Text("This removes the saved text from encrypted history. This action cannot be undone.")
+            Text("This removes the saved text and any retained source audio from encrypted history. This action cannot be undone.")
         }
         .alert(
             "Start a New Encrypted History?",
@@ -261,6 +261,11 @@ struct HistoryView: View {
                         Text("\(record.languageIdentifier) · \(record.engineName) · \(formatDuration(record.duration))")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                        if let profile = record.profileIdentifier {
+                            Text("Recognition profile: \(profile)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                     Spacer()
                     Button {
@@ -277,13 +282,41 @@ struct HistoryView: View {
                 Divider()
 
                 ScrollView {
-                    Text(record.text)
-                        .textSelection(.enabled)
-                        .font(.system(size: 16, design: .rounded))
-                        .accessibilityIdentifier("history-window.transcript")
-                        .lineSpacing(3)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(22)
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text(record.text)
+                            .textSelection(.enabled)
+                            .font(.system(size: 16, design: .rounded))
+                            .accessibilityIdentifier("history-window.transcript")
+                            .lineSpacing(3)
+                        if let rawText = record.rawText, rawText != record.text {
+                            DisclosureGroup("Raw recognition text") {
+                                Text(rawText)
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(22)
+                }
+
+                if history.sourceAudioRecordIDs.contains(record.id) {
+                    Divider()
+                    HStack {
+                        if history.playingAudioRecordID == record.id {
+                            Button("Stop Audio", systemImage: "stop.fill") { history.stopSourceAudio() }
+                        } else {
+                            Button("Play Audio", systemImage: "play.fill") { history.playSourceAudio(id: record.id) }
+                        }
+                        if history.canRetrySourceAudio {
+                            Button("Retry with Current Model", systemImage: "arrow.clockwise") {
+                                history.retrySourceAudio(id: record.id)
+                            }
+                            .help("Choose another recognition model in Settings first. Retry creates a new transcript.")
+                        }
+                        Spacer()
+                    }
+                    .padding(12)
                 }
 
                 Divider()

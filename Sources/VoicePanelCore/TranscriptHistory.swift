@@ -9,6 +9,10 @@ public struct TranscriptHistoryRecord: Codable, Identifiable, Equatable, Sendabl
     public var languageIdentifier: String
     public var engineName: String
     public var isPinned: Bool
+    public var rawText: String?
+    public var modelIdentifier: String?
+    public var profileIdentifier: String?
+    public var sourceHistoryRecordID: UUID?
 
     public init(
         id: UUID = UUID(),
@@ -18,7 +22,11 @@ public struct TranscriptHistoryRecord: Codable, Identifiable, Equatable, Sendabl
         duration: TimeInterval,
         languageIdentifier: String,
         engineName: String,
-        isPinned: Bool = false
+        isPinned: Bool = false,
+        rawText: String? = nil,
+        modelIdentifier: String? = nil,
+        profileIdentifier: String? = nil,
+        sourceHistoryRecordID: UUID? = nil
     ) {
         self.id = id
         self.createdAt = createdAt
@@ -28,6 +36,10 @@ public struct TranscriptHistoryRecord: Codable, Identifiable, Equatable, Sendabl
         self.languageIdentifier = languageIdentifier
         self.engineName = engineName
         self.isPinned = isPinned
+        self.rawText = rawText
+        self.modelIdentifier = modelIdentifier
+        self.profileIdentifier = profileIdentifier
+        self.sourceHistoryRecordID = sourceHistoryRecordID
     }
 }
 

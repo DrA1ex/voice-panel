@@ -299,7 +299,7 @@ struct SettingsView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("All saved transcripts, including pinned items, will be deleted. This cannot be undone.")
+            Text("All saved transcripts and retained source audio, including pinned items, will be deleted. This cannot be undone.")
         }
         .confirmationDialog(
             "Record a new comparison sample?",
@@ -3489,16 +3489,25 @@ struct SettingsView: View {
                     }
                 }
                 .accessibilityIdentifier("history.retention")
+                Toggle("Retain encrypted source audio", isOn: $settings.historyAudioRetentionEnabled)
+                    .disabled(state.phase.isRecordingRelated)
+                    .accessibilityIdentifier("history.retain-source-audio")
+                Text("Off by default. Audio follows transcript retention, with a 32 MiB recording limit and a 256 MiB total limit. Turning this off stops saving new audio; delete history entries to remove existing audio.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 Text(
                     settings.debugAudioRecordingEnabled
                         ? "Text and basic metadata are encrypted with AES-GCM. The key is stored in macOS Keychain; viewing history requires Touch ID or your Mac login password. Debug audio is stored separately and is not encrypted."
-                        : "Text and basic metadata are encrypted with AES-GCM. The key is stored in macOS Keychain; viewing history requires Touch ID or your Mac login password. Audio is never saved."
+                        : "Text and basic metadata are encrypted with AES-GCM. The key is stored in macOS Keychain; viewing history requires Touch ID or your Mac login password."
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
                 LabeledContent("Stored data") {
-                    Label("Encrypted text", systemImage: "lock.shield.fill")
+                    Label(
+                        settings.historyAudioRetentionEnabled ? "Encrypted text and audio" : "Encrypted text",
+                        systemImage: "lock.shield.fill"
+                    )
                         .foregroundStyle(.secondary)
                         .accessibilityIdentifier("history.stored-data.encrypted")
                 }
