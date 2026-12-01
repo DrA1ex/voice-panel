@@ -227,10 +227,12 @@ final class DictationDeliveryService {
         // Reject promises across all items before requesting any data from a
         // provider. Promised files cannot be restored by copying their bytes.
         let types = items.map { $0.types }
-        guard types.allSatisfy({ itemTypes in
-            !itemTypes.isEmpty
-                && itemTypes.allSatisfy { !$0.rawValue.hasPrefix("com.apple.pasteboard.promised-") }
-        }), board.changeCount == changeCount else { return nil }
+        guard
+            types.allSatisfy({ itemTypes in
+                !itemTypes.isEmpty
+                    && itemTypes.allSatisfy { !$0.rawValue.hasPrefix("com.apple.pasteboard.promised-") }
+            }), board.changeCount == changeCount
+        else { return nil }
 
         var remainingBytes = maximumBytes
         var snapshot: ClipboardSnapshot = []
