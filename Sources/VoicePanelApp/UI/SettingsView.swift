@@ -3466,7 +3466,10 @@ struct SettingsView: View {
             ForEach(settings.applicationDictationProfiles.keys.sorted(), id: \.self) { identifier in
                 applicationProfileRow(identifier)
             }
-            Text("Profiles are selected once at recording start. Unmapped apps use global settings. Backend and model selection remain global.")
+            Text(
+                "Profiles are selected once at recording start. Unmapped apps use global settings. "
+                    + "Backend and model selection remain global."
+            )
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

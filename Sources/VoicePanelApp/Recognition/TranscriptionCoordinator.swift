@@ -54,7 +54,12 @@ final class TranscriptionCoordinator {
     }
 
     private var currentDetectionMode: VoiceActivityDetectionMode {
-        applicationConfiguration?.effective.tuning.voiceActivityDetectionMode ?? settings.effectiveVoiceActivityDetectionMode
+        applicationConfiguration?.effective.tuning.voiceActivityDetectionMode
+            ?? settings.effectiveVoiceActivityDetectionMode
+    }
+
+    private var currentHallucinationGuardConfiguration: RecognitionHallucinationGuard.Configuration {
+        applicationConfiguration?.hallucinationGuard ?? settings.hallucinationGuardConfiguration
     }
 
     private let audioCapture: AudioCaptureService
@@ -1259,7 +1264,7 @@ final class TranscriptionCoordinator {
                 model: finalModel,
                 runtime: finalRuntime,
                 inferenceConfiguration: inferenceConfiguration,
-                hallucinationGuardConfiguration: applicationConfiguration?.hallucinationGuard ?? settings.hallucinationGuardConfiguration
+                hallucinationGuardConfiguration: currentHallucinationGuardConfiguration
             )
             guard includeDraft else { return finalEngine }
 
@@ -1326,7 +1331,7 @@ final class TranscriptionCoordinator {
                 model: finalModel,
                 runtime: finalRuntime,
                 policy: settings.makeGigaAMChunkPolicy(),
-                hallucinationGuardConfiguration: applicationConfiguration?.hallucinationGuard ?? settings.hallucinationGuardConfiguration
+                hallucinationGuardConfiguration: currentHallucinationGuardConfiguration
             )
             guard includeDraft else { return finalEngine }
 
@@ -1389,7 +1394,7 @@ final class TranscriptionCoordinator {
                 model: model,
                 runtime: runtime,
                 policy: settings.makeLocalONNXChunkPolicy(),
-                hallucinationGuardConfiguration: applicationConfiguration?.hallucinationGuard ?? settings.hallucinationGuardConfiguration
+                hallucinationGuardConfiguration: currentHallucinationGuardConfiguration
             )
             guard includeDraft else { return finalEngine }
 
@@ -2192,8 +2197,10 @@ final class TranscriptionCoordinator {
                 boundaryMetadata: state.boundaryMetadata(forTranscriptSegment: segment)
             )
         }
-        let cleanupConfiguration = applicationConfiguration?.postProcessing ?? settings.transcriptPostProcessingConfiguration
-        let shouldRunRussianCorrection = applicationConfiguration?.usesRussianCorrection ?? settings.usesGigaAMRussianCorrection
+        let cleanupConfiguration =
+            applicationConfiguration?.postProcessing ?? settings.transcriptPostProcessingConfiguration
+        let shouldRunRussianCorrection =
+            applicationConfiguration?.usesRussianCorrection ?? settings.usesGigaAMRussianCorrection
         state.statusMessage =
             cleanupConfiguration.isEnabled
             ? "Cleaning up transcript…"
