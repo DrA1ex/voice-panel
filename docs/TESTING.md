@@ -98,6 +98,20 @@ omitted; do not treat them as zero. The existing aggregate duration retains
 its original definition for compatibility. Whisper boundary-matrix runs
 without this instrumentation retain the old format.
 
+Pipeline Validation snapshots the isolated performance setup's explicit pronunciation
+replacements and applies them after built-in cleanup and optional SAGE correction.
+Model Benchmark and the boundary comparison remain independent of dictionary
+replacements. No benchmark executes arbitrary output scripts. Report metadata
+records whether replacements were enabled, disabled, or excluded; the private
+mapping entries are not exported or restored. Retain the same local dictionary
+and verify it before reproducing a run with replacements enabled.
+
+Cancelling a benchmark invalidates its result generation immediately but keeps
+its runner busy until the asynchronous operation returns. This includes native
+work that cannot stop immediately. Shared coordinator admission additionally
+requires the agreed coordinator lease and runtime drain integration; runner
+completion alone is not proof that ordinary dictation has drained.
+
 The optional `readyBeforePreparation` flag records the runtime manager's
 readiness check just before preparation. True is evidence of a ready model;
 false can also mean prewarming is in flight, not necessarily a cold process.
