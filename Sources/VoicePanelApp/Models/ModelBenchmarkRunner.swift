@@ -686,6 +686,7 @@ final class ModelBenchmarkRunner: ObservableObject {
 
                 case .whisper:
                     let model = whisperModel
+                    let readyBeforePreparation = whisperRuntime.isReady(model, runtimeConfiguration: whisperRuntimeConfiguration)
                     let preparationStartedAt = ContinuousClock.now
                     let runtime = try await whisperRuntime.prepare(
                         model,
@@ -753,6 +754,7 @@ final class ModelBenchmarkRunner: ObservableObject {
                             benchmarkTiming: RecognitionBenchmarkTiming(
                                 audioAnalysisDuration: prepared.analysisDuration,
                                 modelPreparationDuration: preparationDuration,
+                                readyBeforePreparation: readyBeforePreparation,
                                 passes: repeated.passes
                             )
                         ),
@@ -761,6 +763,7 @@ final class ModelBenchmarkRunner: ObservableObject {
 
                 case .gigaAM:
                     let model = gigaAMModel
+                    let readyBeforePreparation = gigaAMRuntime.isReady(model)
                     let preparationStartedAt = ContinuousClock.now
                     let runtime = try await gigaAMRuntime.prepare(
                         model,
@@ -819,6 +822,7 @@ final class ModelBenchmarkRunner: ObservableObject {
                             benchmarkTiming: RecognitionBenchmarkTiming(
                                 audioAnalysisDuration: prepared.analysisDuration,
                                 modelPreparationDuration: preparationDuration,
+                                readyBeforePreparation: readyBeforePreparation,
                                 passes: repeated.passes
                             )
                         ),
@@ -829,6 +833,7 @@ final class ModelBenchmarkRunner: ObservableObject {
                     guard let model = localONNXModel else {
                         throw ModelBenchmarkError.modelUnavailable
                     }
+                    let readyBeforePreparation = localONNXRuntime.isReady(model)
                     let preparationStartedAt = ContinuousClock.now
                     let runtime = try await localONNXRuntime.prepare(
                         model,
@@ -875,6 +880,7 @@ final class ModelBenchmarkRunner: ObservableObject {
                             benchmarkTiming: RecognitionBenchmarkTiming(
                                 audioAnalysisDuration: prepared.analysisDuration,
                                 modelPreparationDuration: preparationDuration,
+                                readyBeforePreparation: readyBeforePreparation,
                                 passes: repeated.passes
                             )
                         ),
