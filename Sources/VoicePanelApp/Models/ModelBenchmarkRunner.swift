@@ -394,6 +394,7 @@ final class ModelBenchmarkRunner: ObservableObject {
         target: RecognitionValidationTarget,
         edgePadding: TimeInterval,
         maximumChunkDurationOffset: TimeInterval,
+        includeShortUtteranceCandidate: Bool = false,
         sileroVADModels: SileroVADModelManager,
         whisperRuntime: WhisperRuntimeManager
     ) {
@@ -404,7 +405,8 @@ final class ModelBenchmarkRunner: ObservableObject {
         let currentRunID = UUID()
         let matrix = WhisperBenchmarkMatrix.make(
             edgePaddings: [edgePadding],
-            maximumChunkDurationOffset: maximumChunkDurationOffset
+            maximumChunkDurationOffset: maximumChunkDurationOffset,
+            includeShortUtteranceCandidate: includeShortUtteranceCandidate
         )
         let inferenceConfiguration = settings.whisperInferenceConfiguration
         let detectionMode = settings.effectiveVoiceActivityDetectionMode
