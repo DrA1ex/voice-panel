@@ -57,6 +57,24 @@ let recognitionValidationChecks: [CheckCase] = [
             ["captureToFinalSeconds": 2]
         )
     },
+    CheckCase(name: "validation report preserves source audio identity and legacy absence") {
+        let hash = String(repeating: "a", count: 64)
+        let report = RecognitionValidationReport(
+            environment: sampleValidationEnvironment,
+            referenceTranscript: "test",
+            notes: "",
+            runs: [],
+            sourceAudioSHA256: hash
+        )
+        let encoded = try JSONEncoder().encode(report)
+        let decoded = try JSONDecoder().decode(RecognitionValidationReport.self, from: encoded)
+        try expectEqual(decoded.sourceAudioSHA256, hash)
+        let legacy = try JSONDecoder().decode(
+            RecognitionValidationReport.self,
+            from: Data(schemaVersionOneFixture.utf8)
+        )
+        try expectEqual(legacy.sourceAudioSHA256, nil)
+    },
     CheckCase(name: "offline timing without readiness decodes as unknown") {
         let data = Data(#"{"audioAnalysisDuration":0.5,"passes":[]}"#.utf8)
         let timing = try JSONDecoder().decode(RecognitionBenchmarkTiming.self, from: data)
