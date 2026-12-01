@@ -138,11 +138,10 @@ final class TranscriptionCoordinator {
     /// C's benchmark runner holds this lease through actual native cleanup.
     /// Its own running flag and UI phase are not termination acknowledgements.
     func beginBenchmarkAdmission() -> UUID? {
-        guard !audioCapture.hasActiveSession,
-            let id = state.reserveRecognitionAdmission()
-        else { return nil }
-        audioCapture.closeLingeringMicrophone()
-        return id
+        guard !audioCapture.hasActiveSession else { return nil }
+        return state.reserveRecognitionAdmission {
+            audioCapture.closeLingeringMicrophone()
+        }
     }
 
     func endBenchmarkAdmission(_ id: UUID) {

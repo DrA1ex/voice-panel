@@ -103,6 +103,7 @@ private struct TranscriptPresentationChecks {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.prohibited)
         try checkExclusiveRecognitionAdmission()
+        try checkAdmissionBeforeCaptureHandoff()
         try checkPrivateLocalImportResult()
         try await checkLocalServiceAdmission()
         try checkDraftAndFinalLifetime()
@@ -119,7 +120,7 @@ private struct TranscriptPresentationChecks {
         try checkVocabularyLearningLifetime()
         try checkScriptVocabularyIsolation()
         try checkQueuedResultDeliverySnapshot()
-        print("All 17 native transcript presentation checks passed.")
+        print("All 18 native transcript presentation checks passed.")
     }
 
     @MainActor
@@ -324,6 +325,45 @@ private struct TranscriptPresentationChecks {
         try require(!state.releaseRecognitionAdmission(first), "stale completion released new owner")
         try require(state.releaseRecognitionAdmission(second), "second owner could not release")
         try require(state.canStartRecording, "recording was not restored after release")
+    }
+
+    @MainActor
+    private static func checkAdmissionBeforeCaptureHandoff() throws {
+        let state = AppState()
+        var closeCount = 0
+        var tokenAtClose: UUID?
+        func closeIdleCapture() {
+            closeCount += 1
+            tokenAtClose = state.exclusiveRecognitionAdmission
+        }
+        for phase: AppState.Phase in [.preparing, .listening, .monitoring, .stopping, .finalizing] {
+            state.phase = phase
+            try require(
+                state.reserveRecognitionAdmission(onAdmitted: closeIdleCapture) == nil,
+                "active recognition admitted a capture handoff"
+            )
+        }
+        try require(closeCount == 0, "rejected admission closed idle capture")
+        state.phase = .idle
+        guard let token = state.reserveRecognitionAdmission(onAdmitted: closeIdleCapture) else {
+            throw PresentationCheckFailure.failed("idle capture handoff was not admitted")
+        }
+        try require(closeCount == 1, "admitted handoff did not synchronously close once")
+        try require(tokenAtClose == token, "capture closed before exclusive admission was held")
+        try require(!state.canStartRecording, "independent capture could start without exclusivity")
+        try require(
+            state.reserveRecognitionAdmission(onAdmitted: closeIdleCapture) == nil,
+            "busy capture handoff admitted a second operation"
+        )
+        try require(closeCount == 1, "busy reservation closed capture again")
+        try require(state.releaseRecognitionAdmission(token), "completed handoff could not release")
+        guard let next = state.reserveRecognitionAdmission(onAdmitted: closeIdleCapture) else {
+            throw PresentationCheckFailure.failed("next handoff rejected after drain")
+        }
+        try require(closeCount == 2 && tokenAtClose == next, "next handoff did not close under its own token")
+        try require(!state.releaseRecognitionAdmission(token), "stale completion released next handoff")
+        try require(state.releaseRecognitionAdmission(next), "next completed handoff could not release")
+        print("PASS  Capture handoff follows successful exclusive recognition admission")
     }
 
     @MainActor

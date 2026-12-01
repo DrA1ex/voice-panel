@@ -170,12 +170,13 @@ final class AppState: ObservableObject {
     /// Only the coordinator admits noninteractive recognition or benchmarking.
     /// Keep the lease independent of presentation phases: cancellation and UI
     /// dismissal cannot release a still-running operation.
-    func reserveRecognitionAdmission(forCleanup: Bool = false) -> UUID? {
+    func reserveRecognitionAdmission(forCleanup: Bool = false, onAdmitted: () -> Void = {}) -> UUID? {
         guard exclusiveRecognitionAdmission == nil,
             forCleanup || canStartRecording
         else { return nil }
         let id = UUID()
         exclusiveRecognitionAdmission = id
+        onAdmitted()
         return id
     }
 
