@@ -2,6 +2,29 @@ import Foundation
 import VoicePanelCore
 
 let recognitionValidationChecks: [CheckCase] = [
+    CheckCase(name: "offline benchmark timing survives report export") {
+        let timing = RecognitionBenchmarkTiming(
+            audioAnalysisDuration: 0.25,
+            modelPreparationDuration: 2,
+            passes: [
+                .init(processingDuration: 1, firstAcceptedChunkDuration: 0.5),
+                .init(processingDuration: 0.75),
+            ]
+        )
+        let run = RecognitionValidationRun(
+            target: sampleValidationTarget,
+            sampleDuration: 5,
+            processingDurations: [1.25, 1],
+            transcript: "expected text",
+            benchmarkTiming: timing
+        )
+        let data = try JSONEncoder().encode(run)
+        let decoded = try JSONDecoder().decode(RecognitionValidationRun.self, from: data)
+        try expectEqual(decoded, run)
+        try expectEqual(decoded.benchmarkTiming, timing)
+        try expectApproximatelyEqual(decoded.processingDuration, 1.125, accuracy: 0.000_001)
+        try expectEqual(decoded.benchmarkTiming?.passes.last?.firstAcceptedChunkDuration, nil)
+    },
     CheckCase(name: "validation scorer ignores case and punctuation") {
         let score = try requireScore(
             reference: "VoicePanel, works well!",
@@ -198,6 +221,7 @@ let recognitionValidationChecks: [CheckCase] = [
         try expectEqual(report.schemaVersion, 1)
         try expectEqual(report.runs.count, 1)
         try expectEqual(report.runs[0].run.boundaryDiagnostics, [])
+        try expectEqual(report.runs[0].run.benchmarkTiming, nil)
         try expectEqual(report.runs[0].wordSubstitutions, 0)
         try expectEqual(report.runs[0].wordInsertions, 0)
         try expectEqual(report.runs[0].wordDeletions, 0)
