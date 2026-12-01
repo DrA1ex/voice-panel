@@ -176,7 +176,8 @@ let customOutputTransformationChecks: [CheckCase] = [
     CheckCase(name: "custom script policy permits normalization of unprotected prose") {
         let original = "cafe\u{301}"
         let candidate = "caf\u{e9}"
-        let result = CustomOutputTransformation.evaluate(original: original, configuration: scriptConfiguration("cat")) {
+        let config = scriptConfiguration("cat")
+        let result = CustomOutputTransformation.evaluate(original: original, configuration: config) {
             .success(Data(candidate.utf8))
         }
         try expectEqual(result.outcome, .applied)
