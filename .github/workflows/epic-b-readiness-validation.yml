@@ -1,0 +1,22 @@
+# Temporary research-branch validation; remove before merging.
+name: Epic B readiness validation
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+jobs:
+  checks:
+    if: github.head_ref == 'agent-b/issue-9-prewarm-readiness'
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Standalone research checks
+        run: |
+          swiftc -swift-version 6 -strict-concurrency=complete -warnings-as-errors scripts/research/ReadinessTrial.swift scripts/research/ReadinessTrialChecks.swift -o "$RUNNER_TEMP/readiness-checks"
+          "$RUNNER_TEMP/readiness-checks"
+          bash -n scripts/research/whisper-readiness.sh
+      - name: Full project validation
+        run: ./scripts/test.sh
