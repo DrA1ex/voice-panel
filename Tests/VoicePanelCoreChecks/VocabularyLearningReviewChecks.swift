@@ -273,7 +273,8 @@ let vocabularyLearningReviewChecks: [CheckCase] = [
         let proposal = session.requestReview(edited: "Try SwiftUI today", activeSessionID: id, enabled: true)
         session.rejectReview()
         try expectEqual(session.approve(edited: "Try SwiftUI today", activeSessionID: id, enabled: true), nil)
-        try expectEqual(session.requestReview(edited: "Try SwiftUI today", activeSessionID: id, enabled: true), proposal)
+        try expectEqual(
+            session.requestReview(edited: "Try SwiftUI today", activeSessionID: id, enabled: true), proposal)
         session.clear()
         try expectEqual(session.approve(edited: "Try SwiftUI today", activeSessionID: id, enabled: true), nil)
     },
