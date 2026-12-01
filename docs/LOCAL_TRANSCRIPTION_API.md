@@ -5,16 +5,18 @@ recognition daemon, TCP listener, remote service, or automatic launch.
 
 ## Transport and credentials
 
-Use a per-user Unix-domain socket with a private runtime directory (0700),
-socket/credential files restricted to the owner, and peer UID verification.
-Generate a fresh 32-byte random credential at service startup. The client reads
-its hex encoding from the private credential file, not a command-line argument.
+The transport uses `/tmp/voicepanel-UID/api.sock` in a private runtime directory
+(0700), with socket and credential files restricted to mode 0600, peer UID
+verification and an exclusive listener lock. It rejects unsafe existing paths.
+A fresh 32-byte random credential is generated when the listener is constructed.
+The client reads its hex encoding from `api.token` in the private directory,
+not a command-line argument.
 The transport must reject unsafe pre-existing paths and disable/clean up on quit.
 
 One request per connection. Each frame is a 4-byte unsigned big-endian payload
 length followed by UTF-8 JSON. Requests are limited to 16 KiB, responses to 4 MiB.
-Check the length before allocating/reading the payload. Apply read/write deadlines
-and a bounded connection count. Do not log credentials, file paths or text.
+Check the length before allocating/reading the payload. Read/write deadlines are three seconds per frame, and one accepted connection
+is processed at a time with a bounded kernel backlog. Do not log credentials, file paths or text.
 
 ## Request lifecycle
 
@@ -40,10 +42,21 @@ clears them when disabled. Bound file bytes (128 MiB), decoded 16 kHz samples
 
 ## CLI and privacy
 
-Planned CLI: use the same VoicePanel executable in a client-only mode, with no
-NSApplication event loop in the client. A file submission waits for its result
-and writes only the recognized text to stdout; errors go to stderr with nonzero
-exit status. An explicit cancel command targets the job UUID.
+The client-only entry point is implemented in the existing VoicePanel executable,
+without an NSApplication event loop or recognition runtime in the client:
+
+```sh
+VP=/Applications/VoicePanel.app/Contents/MacOS/VoicePanel
+"$VP" --local-api transcribe /absolute/path/audio.wav
+"$VP" --local-api submit /absolute/path/audio.wav
+"$VP" --local-api status REQUEST_UUID
+"$VP" --local-api cancel REQUEST_UUID
+```
+
+`transcribe` waits for the result, writes the transcript to stdout and attempts
+cancellation on Ctrl-C (exit 130). `submit` prints a request UUID; poll with
+`status` or cancel that UUID. Errors go to stderr with a nonzero exit status.
+The CLI does not start the app or expose a listener.
 
 The initial API supports files only. Dictation control is optional and is not
 enabled until its user-consent and ownership contract is implemented. Use the
@@ -52,5 +65,11 @@ requests must not copy/paste, display a result editor, or create history entries
 by default. Explicitly document any future opt-in side effects. Existing Apple
 Speech on-device policy continues to apply.
 
-Implementation requires coordinator admission, async terminal callbacks and
-bounded file decoding. Coordinate those interfaces with epics B/C and D/E.
+The socket transport, bounded input validation, optional decoded-sample limit,
+request lifecycle, app service adapter and CLI are implemented. The listener is
+**not enabled** in the application yet. Integration requires coordinator admission
+and terminal callbacks after actual engine drain, including exclusion of model
+benchmark runs and suppression of the default history/clipboard/UI completion path.
+Coordinate those shared interfaces with epics B/C and D/E. Existing engine
+`cancel()` methods invalidate generations without a portable drain acknowledgement;
+that contract must be resolved before enabling external admission.
