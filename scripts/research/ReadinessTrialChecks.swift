@@ -3,6 +3,7 @@ import Foundation
 @main
 struct ReadinessTrialChecks {
     enum Failure: Error { case probe }
+    final class Runtime {}
 
     @MainActor
     static func main() async throws {
@@ -66,6 +67,52 @@ struct ReadinessTrialChecks {
             _ = try await cancelled.value
             fatalError("cancel ignored")
         } catch is CancellationError {}
-        print("Readiness trial checks passed (cold, 1s, 8s, invalid, failure, cancellation).")
+        // Cancel from inside each stage, including a native operation that returns
+        // normally after its cancellation signal was sent.
+        for stage in ["load", "probe", "idle", "speech"] {
+            let task = Task { @MainActor in
+                var events: [String] = []
+                func record(_ event: String) {
+                    events.append(event)
+                    if event == stage { withUnsafeCurrentTask { $0?.cancel() } }
+                }
+                do {
+                    _ = try await ReadinessTrial.run(
+                        speech: speech, probeDuration: 1,
+                        load: {
+                            record("load")
+                            return Runtime()
+                        },
+                        infer: { _, samples in
+                            record(samples == speech ? "speech" : "probe")
+                            return ""
+                        }, idle: { record("idle") })
+                    fatalError("cancellation ignored")
+                } catch is CancellationError {
+                    let all = ["load", "probe", "idle", "speech"]
+                    precondition(events == Array(all.prefix(through: all.firstIndex(of: stage)!)))
+                }
+            }
+            try await task.value
+        }
+        // A report must not keep native runtime ownership across model switches.
+        weak var previous: Runtime?
+        for _ in 0..<3 {
+            let result = try await ReadinessTrial.run(
+                speech: speech, probeDuration: 1,
+                load: {
+                    precondition(previous == nil)
+                    let runtime = Runtime()
+                    previous = runtime
+                    return runtime
+                },
+                infer: { runtime, samples in
+                    precondition(previous === runtime)
+                    return samples == speech ? "speech" : "   "
+                }, idle: { precondition(previous != nil) })
+            precondition(previous == nil)
+            precondition(result.probeProducedText == false)
+        }
+        print("Readiness trial checks passed (baseline, probes, failure, cancellation, model lifetime).")
     }
 }
