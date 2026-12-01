@@ -523,7 +523,7 @@ let transcriptHistoryRepositoryChecks: [CheckCase] = [
         try expectEqual(loaded.first(where: { $0.id == retry.id })?.profileIdentifier, "custom")
         try expectEqual(loaded.first(where: { $0.id == retry.id })?.sourceHistoryRecordID, original.id)
     },
-CheckCase(name: "History retry suppresses partial checkpoints, cancellation and failed final results") {
+    CheckCase(name: "History retry suppresses partial checkpoints, cancellation and failed final results") {
         let sourceID = UUID()
         try expect(
             !TranscriptHistoryRetryPolicy.shouldPersist(
