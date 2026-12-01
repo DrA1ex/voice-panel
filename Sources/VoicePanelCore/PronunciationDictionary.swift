@@ -38,9 +38,9 @@ public struct PronunciationDictionary: Sendable {
         var matches: [(range: NSRange, canonical: String)] = []
         for rule in rules {
             let pattern =
-                #"(?<![\p{L}\p{M}\p{N}_/\\+\-])(?<![\p{L}\p{M}\p{N}_]\.)"#
+                #"(?<![\p{L}\p{M}\p{N}_/\\+\-@#=$.])(?<![\p{L}\p{M}\p{N}_]:)"#
                 + NSRegularExpression.escapedPattern(for: rule.alias)
-                + #"(?![\p{L}\p{M}\p{N}_/\\+\-])(?!\.[\p{L}\p{M}\p{N}_])"#
+                + #"(?![\p{L}\p{M}\p{N}_/\\+\-@#=$])(?![.:]+[\p{L}\p{M}\p{N}_/\\])"#
             guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive) else {
                 continue
             }

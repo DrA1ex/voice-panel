@@ -91,7 +91,9 @@ mappings, one per line (for example `кью вен => Qwen`). Enable the separat
 replacement switch to apply them locally after boundary cleanup and optional
 Russian correction, regardless of recognition engine. The switch is off by
 default; the existing recognition vocabulary and engine bias are unchanged.
-Matching is case-insensitive, literal and token-boundary aware; longer aliases
+Matching is case-insensitive, literal and token-boundary aware. Embedded
+identifiers, dotfiles, addresses and numeric substrings are protected; an
+explicitly configured complete token is still eligible. Longer aliases
 at the same position take precedence. Conflicting or malformed mappings are
 ignored and replacement output is never searched again. Use distinctive aliases
 rather than ordinary words. These replacements do not send text to a service.

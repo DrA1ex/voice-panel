@@ -15,6 +15,25 @@ let pronunciationDictionaryChecks: [CheckCase] = [
             "digit GitHub git-lfs git.swift /git git+1 GitHub."
         )
     },
+    CheckCase(name: "dotfiles and email or code tokens are protected") {
+        let dictionary = PronunciationDictionary("git => GitHub", enabled: true)
+        try expectEqual(
+            dictionary.replacing(in: ".git git@example.com user@git $git key:git git:key git#1 git. git: next"),
+            ".git git@example.com user@git $git key:git git:key git#1 GitHub. GitHub: next"
+        )
+    },
+    CheckCase(name: "explicit dot-prefixed alias remains literal") {
+        let dictionary = PronunciationDictionary(".net => .NET", enabled: true)
+        try expectEqual(dictionary.replacing(in: ".net, example.net .net/path"), ".NET, example.net .net/path")
+    },
+    CheckCase(name: "numeric substrings and leading decimal point are protected") {
+        let dictionary = PronunciationDictionary("5 => five", enabled: true)
+        try expectEqual(dictionary.replacing(in: ".5 1.5 50 -5 5."), ".5 1.5 50 -5 five.")
+    },
+    CheckCase(name: "combining mark prevents replacement of a word prefix") {
+        let dictionary = PronunciationDictionary("cafe => CAFÉ", enabled: true)
+        try expectEqual(dictionary.replacing(in: "cafe\u{301} cafe"), "cafe\u{301} CAFÉ")
+    },
     CheckCase(name: "non-cascading replacements") {
         let dictionary = PronunciationDictionary("foo => Bar\nbar => Baz", enabled: true)
         try expectEqual(
