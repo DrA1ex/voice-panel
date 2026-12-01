@@ -62,7 +62,8 @@ struct AudioBenchmarkProvenanceChecks {
         // source name so unrelated temporary files cannot trigger this check.
         let temporary = FileManager.default.temporaryDirectory
         let directories = try FileManager.default.contentsOfDirectory(at: temporary, includingPropertiesForKeys: nil)
-        for candidate in directories where UUID(uuidString: candidate.lastPathComponent) != nil && candidate != directory {
+        for candidate in directories where UUID(uuidString: candidate.lastPathComponent) != nil {
+            guard candidate.standardizedFileURL != directory.standardizedFileURL else { continue }
             guard !FileManager.default.fileExists(
                 atPath: candidate.appendingPathComponent(source.lastPathComponent).path
             ) else { throw ProvenanceCheckError.failed("Import left a private temporary audio copy") }
