@@ -1,0 +1,38 @@
+# transcribe.cpp feasibility spike (#6)
+
+Status: candidate for research, not approved for production. No runtime or defaults changed.
+
+## Source findings
+
+Hex pins [762cd9f](https://github.com/anomalyco/transcribe.cpp/tree/762cd9f9df42975a91a2690012fa12c3f34d2528). The MIT C/C++17 library uses ggml and miniz, also MIT; model licenses are separate. It exposes a C API and Swift bindings. Metal defaults on for Apple Silicon; CPU is available, with conservative x86 SIMD build configuration. Intel macOS support is not demonstrated by the source alone. Vulkan/CUDA/HIP are not necessary for VoicePanel. Record build flags, linked libraries, stripped binary size and signed bundle size delta before adoption.
+
+| Existing VoicePanel target | Candidate GGUF | Comparison caveat |
+| --- | --- | --- |
+| Whisper large-v3-turbo | whisper-large-v3-turbo | compare matching checkpoint and precision; Core ML is a separate baseline |
+| GigaAM v3 E2E RNNT | gigaam-v3-e2e-rnnt | Russian only; ONNX INT8 and GGUF Q8_0 are different exports |
+| Parakeet TDT 0.6B v3 | parakeet-tdt-0.6b-v3 | multilingual offline, not Unified English |
+| Qwen3-ASR 0.6B/1.7B | qwen3-asr-0.6b/1.7b | ONNX INT8 and GGUF Q8_0 not equivalent |
+
+GGUF packages are not interchangeable with existing Whisper GGML or sherpa-onnx artifacts. Hex maps vocabulary to Whisper prompts, Qwen terms, or Parakeet bias extensions when advertised, not a universal interface. Keep vocabulary disabled for baseline; coordinate separate bias tests with Epic E.
+
+Nemotron 3.5 streaming advertises ru-RU (OpenMDW-1.1 model license), whereas Parakeet Unified English is English-only. Existing Parakeet v3 cannot simply be switched to streaming. Hex gates streaming on runtime capabilities and normally GPU; it recreates sessions to release scratch and probes with silence. These are candidate strategies, not VoicePanel measurements.
+
+## Reproduction
+
+Build the pinned upstream separately, following its README; use Release and explicit backend flags. On Intel also test CPU with a conservative x86 build. No new application dependency is introduced.
+
+Prepare consented or synthetic 16 kHz mono PCM16 WAV files with independent reference text: Russian, English, mixed/code-switching, short dictation, technical vocabulary, and a long sample. Do not compare GigaAM on unsupported English. Keep the exact audio bytes and reference fixed. Import the same WAV in VoicePanel Performance Testing / Model Benchmark, use raw model mode, disable vocabulary/context, use identical language hints where supported, export JSON, retain all passes. Coordinate scoring/report schema with #18 rather than introducing a different WER/CER definition.
+
+Run the isolated wrapper once per sample/model/backend:
+
+```sh
+python3 scripts/research/transcribe-spike.py /path/to/transcribe-cli /path/to/model.gguf /path/to/sample.wav report.json --revision 762cd9f9df42975a91a2690012fa12c3f34d2528 --variant whisper-large-v3-turbo-Q8_0 --language ru --backend metal
+python3 scripts/research/test-transcribe-spike.py
+./scripts/test.sh
+```
+
+The wrapper uses the pinned CLI serial JSONL batch interface: one process/session, five identical samples by default. It records model/audio/executable SHA256 and size, host, per-pass transcript, mel/encode/decode times, compute RTF, reported load, overall process wall time and child peak RSS. Reports are local and contain transcript/path data; do not publish private speech. The wrapper rejects incomplete/failed rows. First pass is process-cold, not necessarily filesystem-cache-cold; later passes are same-session, not production release latency. Record actual device and hardware RAM, OS version, native architecture, build flags and model source/checkpoint independently. Peak RSS is process-wide and does not measure total GPU allocations or system pressure. Use Instruments or equivalent on the Mac. Repeat independent processes and report cold-cache policy. Compare WER/CER with VoicePanel's existing scorer; release-to-final latency requires real paced capture/pipeline tests (#18/#7), not batch RTF.
+
+## Decision and missing evidence
+
+Static compatibility: proceed with isolated experiments only. Production backend adoption, streaming integration and custom import are on hold pending matched quality, resource and responsiveness measurements and license/architecture checks. No actual model inference, macOS hardware measurements or full project test run were possible in this session: Linux x86_64 sandbox, GitHub DNS unavailable for checkout, no model files or macOS SDK. Five isolated parser/RTF behavior tests passed; this is not inference validation. Do not close #6 until same-audio evidence is recorded.
