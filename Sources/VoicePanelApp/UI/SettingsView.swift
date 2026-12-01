@@ -172,6 +172,7 @@ struct SettingsView: View {
     @State private var performanceWhisperComparisonAdvancedExpanded = false
     @State private var whisperComparisonEdgePadding: TimeInterval = 0
     @State private var whisperComparisonMaximumChunkOffset: TimeInterval = 0
+    @State private var includeShortUtteranceCandidate = false
     @State private var asksToReplacePerformanceSample = false
     @State private var isRestoringPerformanceRunConfiguration = false
     @State private var restoredPerformanceRunID: UUID?
@@ -1499,6 +1500,8 @@ struct SettingsView: View {
                         .frame(width: 90)
                         .accessibilityIdentifier("performance.whisper-forced-cut-offset")
                     }
+                    Toggle("Include short whole-utterance candidate (≤10 s)", isOn: $includeShortUtteranceCandidate)
+                        .accessibilityIdentifier("performance.whisper-short-utterance-candidate")
                     Text(
                         "Padding is applied to a fresh 16 kHz copy before VAD. The offset adjusts the selected profile's maximum chunk duration within 2–30 seconds."
                     )
@@ -2878,6 +2881,7 @@ struct SettingsView: View {
             target: currentValidationTarget,
             edgePadding: whisperComparisonEdgePadding,
             maximumChunkDurationOffset: whisperComparisonMaximumChunkOffset,
+            includeShortUtteranceCandidate: includeShortUtteranceCandidate,
             sileroVADModels: sileroVADModels,
             whisperRuntime: whisperRuntime
         )
