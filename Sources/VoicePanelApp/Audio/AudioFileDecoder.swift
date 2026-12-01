@@ -50,6 +50,10 @@ enum AudioFileDecoder {
         maximumSamples: Int? = nil,
         progress: @escaping @Sendable (Double) -> Void
     ) async throws -> DecodedAudioFile {
+        try Task.checkCancellation()
+        if let maximumSamples, maximumSamples <= 0 {
+            throw AudioFileDecoderError.inputLimitExceeded
+        }
         let decoding = Task.detached(priority: .userInitiated) {
             let asset = AVURLAsset(url: url)
             let duration = try await asset.load(.duration)
@@ -80,14 +84,8 @@ enum AudioFileDecoder {
                 if reader.status == .reading { reader.cancelReading() }
             }
             let durationSeconds = max(CMTimeGetSeconds(duration), 0)
-            if let maximumSamples, maximumSamples <= 0 {
-                throw AudioFileDecoderError.inputLimitExceeded
-            }
-            if let maximumSamples, durationSeconds.isFinite,
-                durationSeconds * outputSampleRate > Double(maximumSamples)
-            {
-                throw AudioFileDecoderError.inputLimitExceeded
-            }
+            // Asset duration may include video or another longer track. Only
+            // the actual decoded audio samples determine whether it fits.
             var samples: [Float] = []
             var lastReportedPercent = -1
             if durationSeconds.isFinite, durationSeconds > 0 {
@@ -158,7 +156,9 @@ enum AudioFileDecoder {
             return DecodedAudioFile(samples: samples, sampleRate: outputSampleRate)
         }
         return try await withTaskCancellationHandler {
-            try await decoding.value
+            let result = try await decoding.value
+            try Task.checkCancellation()
+            return result
         } onCancel: {
             decoding.cancel()
         }

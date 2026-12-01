@@ -67,6 +67,7 @@ private enum WhisperFileImportExecutorChecks {
     @MainActor
     static func main() async {
         do {
+            try await checkBoundedAudioDecoder()
             try await checkProfileRouteUsesConfiguredSegmentation()
             try await checkContinuousSuccessUsesOneDecodeAndNoVAD()
             try await checkPreparationFailureFallsBackOnce()
@@ -84,6 +85,55 @@ private enum WhisperFileImportExecutorChecks {
             )
             exit(1)
         }
+    }
+
+    @MainActor
+    private static func checkBoundedAudioDecoder() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        // Synthetic 20 ms, 16 kHz, mono signed 16-bit PCM fixture.
+        // No real recording is written by this test.
+        let url = directory.appendingPathComponent("fixture.wav")
+        let sampleCount = 320
+        let header: [UInt8] = [
+            82, 73, 70, 70, 164, 2, 0, 0,
+            87, 65, 86, 69, 102, 109, 116, 32,
+            16, 0, 0, 0, 1, 0, 1, 0,
+            128, 62, 0, 0, 0, 125, 0, 0,
+            2, 0, 16, 0, 100, 97, 116, 97,
+            128, 2, 0, 0,
+        ]
+        let pcm = Data(repeating: 0, count: sampleCount * 2)
+        try (Data(header) + pcm).write(to: url)
+        let ordinary = try await AudioFileDecoder.decode(url: url) { _ in }
+        try require(ordinary.samples.count == sampleCount, "default import changed sample count")
+
+        let exact = try await AudioFileDecoder.decode(url: url, maximumSamples: sampleCount) { _ in }
+        try require(exact.samples == ordinary.samples, "bounded import changed valid audio")
+        for limit in [0, sampleCount - 1] {
+            var rejected = false
+            do {
+                _ = try await AudioFileDecoder.decode(url: url, maximumSamples: limit) { _ in }
+            } catch AudioFileDecoderError.inputLimitExceeded {
+                rejected = true
+            }
+            try require(rejected, "audio decoder accepted a file above its actual sample limit")
+        }
+
+        let cancelled = Task {
+            try await AudioFileDecoder.decode(url: url, maximumSamples: sampleCount) { _ in }
+        }
+        cancelled.cancel()
+        var cancellationObserved = false
+        do {
+            _ = try await cancelled.value
+        } catch is CancellationError {
+            cancellationObserved = true
+        }
+        try require(cancellationObserved, "cancelled import returned decoded audio")
     }
 
     @MainActor
