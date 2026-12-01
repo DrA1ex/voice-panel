@@ -950,7 +950,8 @@ final class AppSettings: ObservableObject {
     }
 
     private func liveDraftEnabled(for profile: RecognitionProfileID) -> Bool {
-        defaults.object(forKey: Self.liveDraftPreferenceKey(for: profile)) as? Bool ?? true
+        let key = Self.liveDraftPreferenceKey(for: profile)
+        return defaults.object(forKey: key) as? Bool ?? true
     }
 
     var effectiveWhisperDraftSource: WhisperDraftSource {
