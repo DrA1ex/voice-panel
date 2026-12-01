@@ -39,6 +39,10 @@ class BatchTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.parse(self.row)
 
+    def test_non_object_result(self):
+        with self.assertRaises(ValueError):
+            self.parse(self.row, [])
+
     def test_wrong_sample(self):
         with self.assertRaises(ValueError):
             self.parse(self.row, dict(self.row, file='/tmp/other.wav'))
@@ -64,7 +68,7 @@ class HarnessTests(unittest.TestCase):
             audio.setparams((1, 2, 16000, 0, 'NONE', 'not compressed'))
             audio.writeframes(b'\x00\x00' * 16000)
         self.cli.write_text('''#!/usr/bin/env python3
-import json, os, sys
+import json, os, sys, time
 from pathlib import Path
 args = sys.argv[1:]
 assert args[args.index('--threads') + 1] == '3'
@@ -84,15 +88,23 @@ for i, sample in enumerate(samples):
     row = dict(file=sample, text='Привет world', mel_ms=10, encode_ms=30, decode_ms=60-i*10)
     if os.environ.get('FAKE_FAILURE') and i == 1:
         row['error'] = 'truncated'
-    print(json.dumps(row))
+    print(json.dumps(row), flush=True)
+    if os.environ.get('FAKE_TIMEOUT') and i == 0:
+        time.sleep(10)
+if os.environ.get('FAKE_MUTATE') == 'sample':
+    path = Path(samples[0])
+    data = path.read_bytes()
+    path.write_bytes(data[:-2] + b'\\x01\\x00')
+elif os.environ.get('FAKE_MUTATE') == 'model':
+    Path(args[args.index('-m') + 1]).write_bytes(b'changed model')
 ''', encoding='utf-8')
         self.cli.chmod(0o700)
 
-    def run_harness(self, language='ru', **env):
+    def run_harness(self, language='ru', options=(), **env):
         return subprocess.run(
             [sys.executable, str(Path(spike.__file__)), str(self.cli), str(self.model),
              str(self.sample), str(self.report), '--revision', 'fixture', '--variant', 'fixture',
-             '--language', language, '--backend', 'cpu', '--threads', '3', '--passes', '2'],
+             '--language', language, '--backend', 'cpu', '--threads', '3', '--passes', '2', *options],
             env=dict(os.environ, FAKE_MARKER=str(self.marker), **env),
             capture_output=True, text=True, timeout=10)
 
@@ -105,6 +117,7 @@ for i, sample in enumerate(samples):
         self.assertEqual(report['language_hint'], 'ru')
         self.assertEqual(report['sample']['sha256'], hashlib.sha256(self.sample.read_bytes()).hexdigest())
         self.assertEqual(report['duration_seconds'], 1)
+        self.assertIn('prehashed', report['cache_policy'])
         self.assertEqual([row['compute_rtf'] for row in report['passes']], [0.1, 0.09])
 
     def test_auto_omits_hint_and_records_request(self):
@@ -125,6 +138,40 @@ for i, sample in enumerate(samples):
         self.assertNotEqual(result.returncode, 0)
         self.assertTrue(self.marker.exists())
         self.assertFalse(self.report.exists())
+
+    def test_changed_input_cannot_publish_success(self):
+        for target in ('sample', 'model'):
+            result = self.run_harness(FAKE_MUTATE=target)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(f'{target} input changed', result.stderr)
+            self.assertFalse(self.report.exists())
+
+    def test_failed_rows_retained_separately(self):
+        failed = self.root / 'failure.json'
+        result = self.run_harness(options=('--failure-report', str(failed)), FAKE_FAILURE='1')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.report.exists())
+        report = json.loads(failed.read_text())
+        self.assertEqual(report['status'], 'failed')
+        self.assertIn('truncated', report['stdout'])
+        self.assertNotIn('passes', report)
+
+    def test_timeout_preserves_partial_rows(self):
+        failed = self.root / 'failure.json'
+        result = self.run_harness(options=('--failure-report', str(failed), '--timeout', '2'), FAKE_TIMEOUT='1')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.report.exists())
+        report = json.loads(failed.read_text())
+        self.assertEqual(report['status'], 'failed')
+        self.assertIn('batch_header', report['stdout'])
+        self.assertIn('timed out', report['reason'])
+
+    def test_failure_report_must_not_overwrite_or_alias_success(self):
+        for failed in (self.report, self.model):
+            result = self.run_harness(options=('--failure-report', str(failed)))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(self.marker.exists())
+        self.assertEqual(self.model.read_bytes(), b'fake model')
 
     def test_existing_report_not_overwritten_or_rerun(self):
         self.report.write_text('previous evidence')
