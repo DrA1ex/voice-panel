@@ -115,7 +115,121 @@ private struct TranscriptPresentationChecks {
         try checkNativeWrappedRendering()
         try checkAnimationCatchup()
         try checkLongTranscriptUpdates()
-        print("All 13 native transcript presentation checks passed.")
+        try checkOutputScriptRestoration()
+        try checkVocabularyLearningLifetime()
+        try checkScriptVocabularyIsolation()
+        print("All 16 native transcript presentation checks passed.")
+    }
+
+    @MainActor
+    private static func checkOutputScriptRestoration() throws {
+        let state = AppState()
+        state.finalizeResult(processedText: "normal transcript")
+        try require(state.editableText == "normal transcript", "Default finalization changed")
+        try require(state.preOutputScriptText == nil, "Disabled script retained an original")
+
+        state.finalizeResult(processedText: "rewritten transcript", preOutputScriptText: "original transcript")
+        try require(state.editableText == "rewritten transcript", "Script result was not presented")
+        try require(state.preOutputScriptText == "original transcript", "Pre-script text was lost")
+        try require(state.resultTextForHistory == "original transcript", "Unapproved script output reached history")
+        state.restorePreOutputScriptText()
+        try require(state.editableText == "original transcript", "Restoration did not recover original")
+        try require(state.preOutputScriptText == nil, "Restoration left a stale original")
+        state.editableText = "edited restored original"
+        try require(state.resultTextForHistory == "edited restored original", "Restored edits did not reach history")
+
+        state.finalizeResult(processedText: "rewritten transcript", preOutputScriptText: "original transcript")
+        state.editableText = "reviewed and edited transcript"
+        try require(state.resultTextForHistory == "original transcript", "Unapproved edit reached history")
+        state.acceptOutputScriptReview()
+        try require(
+            state.resultTextForHistory == "reviewed and edited transcript", "Approved edit did not reach history")
+        try require(state.preOutputScriptText == nil, "Approval retained stale script input")
+        state.finalizeResult(processedText: "rewritten again", preOutputScriptText: "original again")
+        state.phase = .idle
+        try require(state.preOutputScriptText == nil, "Leaving result retained script input")
+
+        state.finalizeResult(processedText: "rewritten again", preOutputScriptText: "original again")
+        state.resetForNewSession()
+        state.restorePreOutputScriptText()
+        try require(state.preOutputScriptText == nil && state.editableText.isEmpty, "New session leaked script text")
+        state.finalizeResult(processedText: "rewritten again", preOutputScriptText: "original again")
+        state.discardTranscriptContent()
+        state.restorePreOutputScriptText()
+        try require(state.preOutputScriptText == nil && state.editableText.isEmpty, "Dismissal leaked script text")
+        print("PASS  Script result review, restoration, and session isolation")
+    }
+
+    @MainActor
+    private static func checkVocabularyLearningLifetime() throws {
+        let state = AppState()
+        let id = UUID()
+        state.finalizeResult(processedText: "Try swiftui today")
+        state.beginVocabularyLearning(sessionID: id, enabled: false)
+        try require(!state.canReviewVocabularyCorrection, "Disabled review captured a baseline")
+        state.beginVocabularyLearning(sessionID: id, enabled: true)
+        state.editableText = "Try SwiftUI today"
+        guard let proposal = state.requestVocabularyReview(enabled: true) else {
+            throw PresentationCheckFailure.failed("No proposal for explicit edit")
+        }
+        try require(proposal.canonical == "SwiftUI", "Unexpected proposed mapping")
+        try require(state.pendingVocabularyProposal == proposal, "Pending review was not exposed")
+        state.editableText = "Try SwiftUI tomorrow"
+        try require(state.approveVocabularyReview(proposal, enabled: true) == nil, "Stale edit was approved")
+        state.editableText = "Try SwiftUI today"
+        _ = state.requestVocabularyReview(enabled: true)
+        state.clearVocabularyLearning()
+        try require(state.approveVocabularyReview(proposal, enabled: true) == nil, "Opt-out retained review")
+        state.finalizeResult(processedText: "Try swiftui today")
+        state.beginVocabularyLearning(sessionID: UUID(), enabled: true)
+        state.editableText = "Try SwiftUI today"
+        _ = state.requestVocabularyReview(enabled: true)
+        state.phase = .idle
+        try require(!state.canReviewVocabularyCorrection, "Dismissal retained baseline")
+        try require(state.pendingVocabularyProposal == nil, "Dismissal retained pending proposal")
+        state.finalizeResult(processedText: "Try swiftui today")
+        state.beginVocabularyLearning(sessionID: UUID(), enabled: true)
+        state.editableText = "Try SwiftUI today"
+        _ = state.requestVocabularyReview(enabled: true)
+        try require(state.approveVocabularyReview(proposal, enabled: true) == proposal, "Approval failed")
+        try require(!state.canReviewVocabularyCorrection, "Approval retained baseline")
+        print("PASS  Explicit vocabulary review, stale edit, opt-out and dismissal")
+    }
+
+    @MainActor
+    private static func checkScriptVocabularyIsolation() throws {
+        let state = AppState()
+        let id = UUID()
+        state.finalizeResult(processedText: "Try swiftui today")
+        state.beginVocabularyLearning(sessionID: id, enabled: true)
+        state.editableText = "Try SwiftUI today"
+        guard let old = state.requestVocabularyReview(enabled: true) else {
+            throw PresentationCheckFailure.failed("Expected initial proposal")
+        }
+
+        state.finalizeResult(processedText: "Try swiftui today", preOutputScriptText: "Try SwiftUI today")
+        state.beginVocabularyLearning(sessionID: id, enabled: true)
+        try require(!state.canReviewVocabularyCorrection, "Script review exposed vocabulary learning")
+        try require(state.pendingVocabularyProposal == nil, "Script review retained previous proposal")
+        state.editableText = "Try SwiftUI today"
+        try require(state.requestVocabularyReview(enabled: true) == nil, "Pending script review learned an edit")
+        try require(state.approveVocabularyReview(old, enabled: true) == nil, "Pending script approved stale proposal")
+        state.restorePreOutputScriptText()
+        try require(state.editableText == "Try SwiftUI today", "Restore lost pre-script text")
+        try require(!state.canReviewVocabularyCorrection, "Restore reactivated learning")
+        try require(state.requestVocabularyReview(enabled: true) == nil, "Automated restore was learned")
+
+        state.finalizeResult(processedText: "Try swiftui today", preOutputScriptText: "Try SwiftUI today")
+        state.beginVocabularyLearning(sessionID: UUID(), enabled: true)
+        state.acceptOutputScriptReview()
+        try require(!state.canReviewVocabularyCorrection, "Script acceptance reactivated learning")
+
+        state.resetForNewSession()
+        state.finalizeResult(processedText: "Try swiftui today")
+        state.beginVocabularyLearning(sessionID: UUID(), enabled: true)
+        state.editableText = "Try SwiftUI today"
+        try require(state.requestVocabularyReview(enabled: true)?.canonical == "SwiftUI", "Next session lost learning")
+        print("PASS  Script review and restoration cannot produce vocabulary mappings")
     }
 
     @MainActor
