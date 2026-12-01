@@ -113,3 +113,102 @@ let localTranscriptionProtocolChecks: [CheckCase] = [
         try expectEqual(gate.status(id: ids[4], now: now).status, .notFound)
     },
 ]
+
+
+#if os(macOS)
+    import Darwin
+
+    private final class SocketHandlerCounter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = 0
+
+        func increment() {
+            lock.lock()
+            value += 1
+            lock.unlock()
+        }
+
+        var count: Int {
+            lock.lock()
+            defer { lock.unlock() }
+            return value
+        }
+    }
+
+    let localTranscriptionSocketChecks: [CheckCase] = [
+        CheckCase(name: "Local transcription Unix socket requires a credential and an exclusive private listener") {
+            let directory = URL(fileURLWithPath: "/tmp/vp-api-\(UUID().uuidString.prefix(12))", isDirectory: true)
+            let location = LocalTranscriptionSocketLocation(directory: directory)
+            let counter = SocketHandlerCounter()
+            let server = try LocalTranscriptionSocketServer(location: location) { request in
+                counter.increment()
+                return LocalTranscriptionResponse(status: .accepted, requestID: request.requestID)
+            }
+            defer {
+                server.stop()
+                // Server cleanup is asynchronous. Do not remove its lock or
+                // directory while the cancellation handler may still own them.
+                let timeout = Date().addingTimeInterval(4)
+                while FileManager.default.fileExists(atPath: location.socket.path), Date() < timeout {
+                    Thread.sleep(forTimeInterval: 0.01)
+                }
+                try? FileManager.default.removeItem(at: directory)
+            }
+            let token = try LocalTranscriptionSocketClient.credential(at: location)
+            let id = UUID()
+            let invalid = LocalTranscriptionRequest(
+                credential: LocalTranscriptionProtocol.makeCredential(), command: .status, requestID: id
+            )
+            let rejected = try LocalTranscriptionSocketClient.exchange(invalid, at: location)
+            try expectEqual(rejected.status, .unauthorized)
+            try expectEqual(counter.count, 0)
+
+            let valid = LocalTranscriptionRequest(credential: token, command: .status, requestID: id)
+            let accepted = try LocalTranscriptionSocketClient.exchange(valid, at: location)
+            try expectEqual(accepted.status, .accepted)
+            try expectEqual(accepted.requestID, id)
+            try expectEqual(counter.count, 1)
+
+            var secondRejected = false
+            do {
+                let second = try LocalTranscriptionSocketServer(location: location) { request in
+                    LocalTranscriptionResponse(status: .failed, requestID: request.requestID)
+                }
+                second.stop()
+            } catch {
+                secondRejected = true
+            }
+            try expect(secondRejected, "second listener must not replace the first")
+
+            try expect(chmod(location.credential.path, 0o644) == 0, "could not change fixture permission")
+            var unsafeCredentialRejected = false
+            do {
+                _ = try LocalTranscriptionSocketClient.credential(at: location)
+            } catch {
+                unsafeCredentialRejected = true
+            }
+            try expect(unsafeCredentialRejected, "non-private credential was accepted")
+            _ = chmod(location.credential.path, 0o600)
+        },
+        CheckCase(name: "Local transcription refuses an unsafe runtime directory") {
+            let directory = URL(fileURLWithPath: "/tmp/vp-api-\(UUID().uuidString.prefix(12))", isDirectory: true)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            try expect(chmod(directory.path, 0o755) == 0, "could not change fixture permission")
+            var rejected = false
+            do {
+                let server = try LocalTranscriptionSocketServer(
+                    location: LocalTranscriptionSocketLocation(directory: directory)
+                ) { request in
+                    LocalTranscriptionResponse(status: .failed, requestID: request.requestID)
+                }
+                server.stop()
+            } catch LocalTranscriptionSocketError.unsafePath {
+                rejected = true
+            }
+            try expect(rejected, "listener accepted a publicly traversable directory")
+        },
+    ]
+#else
+    let localTranscriptionSocketChecks: [CheckCase] = []
+#endif
