@@ -80,7 +80,8 @@ let microphoneLingerPolicyChecks: [CheckCase] = [
         try expectEqual(attempts, ["processed", "raw", "raw"])
         mode = .init(requestsVoiceProcessing: false)
         try expect(
-            MicrophoneLingerPolicy.allowsRawLinger(enabled: true, requestsVoiceProcessing: mode.requestsVoiceProcessing),
+            MicrophoneLingerPolicy.allowsRawLinger(
+                enabled: true, requestsVoiceProcessing: mode.requestsVoiceProcessing),
             "a genuinely new raw session may retain the microphone"
         )
     },
