@@ -44,6 +44,9 @@ final class TranscriptionCoordinator {
     var onShowFullTranscript: (() -> Void)?
     var onHideFullTranscript: (() -> Void)?
 
+    private let dictationDelivery = DictationDeliveryService()
+    private(set) var dictationTarget: DictationTarget?
+    private var lastDictation = ""
     private let audioCapture: AudioCaptureService
     private let history: HistoryModel
     private let whisperModels: WhisperModelManager
@@ -306,6 +309,7 @@ final class TranscriptionCoordinator {
         operationID = UUID()
         finalizedOperationID = nil
         recordingInitiator = initiator
+        dictationTarget = DictationDeliveryService.foregroundTarget()
         stopAfterPreparation = false
         recordingStartedAt = nil
         currentHistoryRecordID = nil
@@ -505,6 +509,7 @@ final class TranscriptionCoordinator {
         operationID = UUID()
         finalizedOperationID = nil
         recordingInitiator = .menu
+        dictationTarget = nil
         recordingStartedAt = Date()
         currentHistoryRecordID = nil
         importedAudioDuration = nil
@@ -2078,9 +2083,12 @@ final class TranscriptionCoordinator {
         }
         let text = currentResultText
         guard !text.isEmpty else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-        state.statusMessage = "Copied"
+        if dictationDelivery.copy(text) { state.statusMessage = "Copied" }
+    }
+
+    func pasteLastDictation() {
+        guard !state.phase.isRecordingRelated, !lastDictation.isEmpty else { return }
+        dictationDelivery.paste(lastDictation, to: DictationDeliveryService.foregroundTarget(), restore: true)
     }
 
     func copyFromTranscriptWindow() {
@@ -2286,14 +2294,25 @@ final class TranscriptionCoordinator {
             return
         }
         state.completionPresentation = hasText ? .success : .noSpeech
+        if hasText, settings.pasteLastEnabled { lastDictation = currentResultText }
 
         switch recordingInitiator {
         case .hotKeyHold:
+            let behavior = settings.hotKeyCompletionBehavior
+            var deliveryStatus = "Copied"
             if hasText {
                 // The success presentation means the transcript is ready for use.
                 // Keep the following delays purely visual; the pasteboard must
                 // already contain this result when the green state appears.
-                copyResultToPasteboard()
+                switch behavior {
+                case .paste, .pasteAndRestore:
+                    if dictationDelivery.paste(currentResultText, to: dictationTarget, restore: behavior == .pasteAndRestore) {
+                        deliveryStatus = "Pasted"
+                    }
+                    state.statusMessage = deliveryStatus
+                case .copyAndClose, .copyAndOpenEditor:
+                    copyResultToPasteboard()
+                }
             }
             Task { [weak self] in
                 guard let self else { return }
@@ -2302,15 +2321,15 @@ final class TranscriptionCoordinator {
 
                 if hasText {
                     self.state.completionPresentation = .copied
-                    self.state.statusMessage = "Copied"
+                    self.state.statusMessage = deliveryStatus
                     try? await Task.sleep(for: .milliseconds(650))
                 } else {
                     try? await Task.sleep(for: .milliseconds(550))
                 }
 
                 guard self.operationID == completionOperation, self.state.phase == .result else { return }
-                switch self.settings.hotKeyCompletionBehavior {
-                case .copyAndClose:
+                switch behavior {
+                case .copyAndClose, .paste, .pasteAndRestore:
                     self.onHideCompactPanel?()
                     self.onHideFullTranscript?()
                     self.state.phase = .idle

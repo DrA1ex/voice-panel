@@ -504,7 +504,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         hotKey.register(
             preset: settings.hotKeyPreset,
             onPressed: { [weak self] in self?.handleHotKeyPressed() },
-            onReleased: { [weak self] in self?.handleHotKeyReleased() }
+            onReleased: { [weak self] in self?.handleHotKeyReleased() },
+            onPasteLast: settings.pasteLastEnabled ? { [weak self] in self?.coordinator?.pasteLastDictation() } : nil
         )
     }
 

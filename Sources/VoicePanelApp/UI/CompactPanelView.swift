@@ -1063,7 +1063,7 @@ struct CompactPanelView: View {
             switch state.completionPresentation {
             case .noSpeech: return "No speech"
             case .partialIssue: return "Completed with issue"
-            case .copied: return "Copied"
+            case .copied: return state.statusMessage == "Pasted" ? "Pasted" : "Copied"
             default: return "Completed"
             }
         case .failed: return "Error"
@@ -1109,13 +1109,13 @@ struct CompactPanelView: View {
 
     private var resultTitle: String {
         switch state.completionPresentation {
-        case .copied: return "Copied to clipboard"
+        case .copied: return state.statusMessage == "Pasted" ? "Pasted into app" : "Copied to clipboard"
         case .partialIssue: return "Transcript completed with an issue"
         case .noSpeech: return "No speech recognized"
         case .tooShort: return "Recording too short"
         default:
             return state.recordingControlSource == .hotKeyHold
-                ? "Copied to clipboard"
+                ? (state.statusMessage == "Pasted" ? "Pasted into app" : "Copied to clipboard")
                 : "Transcript ready"
         }
     }

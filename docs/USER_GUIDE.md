@@ -116,8 +116,13 @@ is another option. See [Local models](MODELS.md).
 Shortcut recordings and menu recordings have separate completion preferences.
 Choose automatic copy for quick dictation or a result window when you want to
 review the text first. Final transcripts can be edited before copying.
-Copying replaces the current clipboard content. VoicePanel does not type the
-text into another app: paste it where you want it.
+Copying replaces the current clipboard content. Optional Paste and Paste & Restore
+for shortcut recordings send Command-V to the application active at recording
+start, only if it is still foreground and Accessibility permission is granted.
+Otherwise the result is copied. Restore attempts to preserve the previous clipboard
+(including non-text data) without overwriting subsequent clipboard changes. The
+optional Control-Option-Shift-V shortcut pastes the last successful dictation
+from this app session and attempts clipboard restoration. It is off by default.
 
 ## History
 

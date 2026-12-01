@@ -270,6 +270,8 @@ final class AppSettings: ObservableObject {
     enum HotKeyCompletionBehavior: String, CaseIterable, Identifiable {
         case copyAndClose
         case copyAndOpenEditor
+        case paste
+        case pasteAndRestore
 
         var id: String { rawValue }
 
@@ -277,6 +279,8 @@ final class AppSettings: ObservableObject {
             switch self {
             case .copyAndClose: return "Copy and close"
             case .copyAndOpenEditor: return "Copy and open editor"
+            case .paste: return "Paste"
+            case .pasteAndRestore: return "Paste & restore clipboard"
             }
         }
     }
@@ -415,6 +419,7 @@ final class AppSettings: ObservableObject {
         static let appleSpeechLanguageIdentifier = "appleSpeechLanguageIdentifier"
         static let whisperLanguageCode = "whisperLanguageCode"
         static let hotKeyPreset = "hotKeyPreset"
+        static let pasteLastEnabled = "pasteLastEnabledV1"
         static let hotKeyReleaseTailEnabled = "hotKeyReleaseTailEnabledV1"
         static let hotKeyReleaseTailDuration = "hotKeyReleaseTailDurationV1"
         static let includeAudioCapturedWhilePreparing =
@@ -786,6 +791,10 @@ final class AppSettings: ObservableObject {
 
     @Published var whisperLanguageCode: String {
         didSet { defaults.set(whisperLanguageCode, forKey: Key.whisperLanguageCode) }
+    }
+
+    @Published var pasteLastEnabled: Bool {
+        didSet { defaults.set(pasteLastEnabled, forKey: Key.pasteLastEnabled) }
     }
 
     @Published var hotKeyPreset: HotKeyPreset {
@@ -1170,6 +1179,7 @@ final class AppSettings: ObservableObject {
             ?? legacyLanguage?.split(separator: "-").first.map(String.init)
             ?? "auto"
 
+        pasteLastEnabled = defaults.bool(forKey: Key.pasteLastEnabled)
         hotKeyPreset = HotKeyPreset(rawValue: defaults.string(forKey: Key.hotKeyPreset) ?? "") ?? .controlOptionSpace
         hotKeyReleaseTailEnabled =
             defaults.object(forKey: Key.hotKeyReleaseTailEnabled) as? Bool ?? true

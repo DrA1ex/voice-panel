@@ -48,6 +48,11 @@ history. Resetting preferences preserves history and downloaded models.
 ## Clipboard
 
 Automatic completion and Copy place transcript text on the macOS clipboard.
+Optional automatic paste requires Accessibility permission only when used; it
+checks the foreground application identity and sends Command-V, never Return.
+Paste & Restore holds clipboard representations temporarily in memory. The
+optional paste-last shortcut retains the last successful dictation in memory
+for the current app session, independently of encrypted history.
 Once copied, text is outside VoicePanel's encrypted history. Clipboard managers,
 other applications, and system clipboard features may retain it independently.
 
