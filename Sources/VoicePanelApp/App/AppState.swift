@@ -84,6 +84,7 @@ final class AppState: ObservableObject {
     private(set) var transcriptSession = TranscriptSession()
     @Published private(set) var transcriptPresentation = TranscriptPresentation()
     @Published var editableText = ""
+    @Published private(set) var preOutputScriptText: String?
     @Published var statusMessage = "Ready"
     @Published private(set) var preparationProgress: Double?
     @Published private(set) var isWaitingForRecognizer = false
@@ -156,6 +157,7 @@ final class AppState: ObservableObject {
         transcriptPresentation = TranscriptPresentation()
         recordingControlSource = source
         editableText = ""
+        preOutputScriptText = nil
         emittedChunkCount = 0
         transcriptBoundaryMetadata.reset()
         lastError = nil
@@ -223,6 +225,7 @@ final class AppState: ObservableObject {
         dimmedDraftSegmentIDs.removeAll(keepingCapacity: true)
         transcriptPresentation = TranscriptPresentation()
         editableText = ""
+        preOutputScriptText = nil
         shouldDimPartialText = false
         hasLiveDraftText = false
         audioImportProgress = nil
@@ -434,7 +437,8 @@ final class AppState: ObservableObject {
 
     func finalizeResult(
         finalizedSegmentsOnly: Bool = false,
-        processedText: String? = nil
+        processedText: String? = nil,
+        preOutputScriptText: String? = nil
     ) {
         clearPreparation()
         audioImportProgress = nil
@@ -445,6 +449,7 @@ final class AppState: ObservableObject {
                 : transcriptSession.combinedText)
         let text = sourceText.trimmingCharacters(in: .whitespacesAndNewlines)
         editableText = text
+        self.preOutputScriptText = preOutputScriptText
         shouldDimPartialText = false
         phase = .result
         if pendingRecognitionWork.failedChunkCount > 0 {
@@ -454,6 +459,12 @@ final class AppState: ObservableObject {
             completionPresentation = text.isEmpty ? .noSpeech : .success
             statusMessage = text.isEmpty ? "No speech recognized" : "Transcript ready"
         }
+    }
+
+    func restorePreOutputScriptText() {
+        guard phase == .result, let original = preOutputScriptText else { return }
+        editableText = original
+        preOutputScriptText = nil
     }
 
     func fail(_ message: String) {

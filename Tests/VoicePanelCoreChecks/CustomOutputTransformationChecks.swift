@@ -65,6 +65,30 @@ let customOutputTransformationChecks: [CheckCase] = [
     CheckCase(name: "custom script changed path rejected") {
         try checkScript("printf 'Changed Qwen and SwiftUI 12.5 /tmp/new.swift'", outcome: .rejected)
     },
+    CheckCase(name: "custom script leading decimal point cannot disappear") {
+        let config = scriptConfiguration("cat")
+        let result = CustomOutputTransformation.evaluate(original: "Value .5", configuration: config) {
+            .success(Data("Value 5".utf8))
+        }
+        try expectEqual(result.outcome, .rejected)
+        try expectEqual(result.text, "Value .5")
+    },
+    CheckCase(name: "custom script relative path cannot become absolute") {
+        let config = scriptConfiguration("cat")
+        let result = CustomOutputTransformation.evaluate(original: "Use ./file", configuration: config) {
+            .success(Data("Use /file".utf8))
+        }
+        try expectEqual(result.outcome, .rejected)
+        try expectEqual(result.text, "Use ./file")
+    },
+    CheckCase(name: "custom script dotfile cannot lose its leading dot") {
+        let config = scriptConfiguration("cat")
+        let result = CustomOutputTransformation.evaluate(original: "Read .env", configuration: config) {
+            .success(Data("Read env".utf8))
+        }
+        try expectEqual(result.outcome, .rejected)
+        try expectEqual(result.text, "Read .env")
+    },
     CheckCase(name: "custom script invalid UTF-8 rejected") {
         try checkScript("printf '\\377'", outcome: .rejected)
     },

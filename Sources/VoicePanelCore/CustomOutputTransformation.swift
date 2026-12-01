@@ -1,7 +1,7 @@
 import Foundation
 
 public struct CustomOutputTransformation: Sendable {
-    public struct Configuration: Sendable {
+    public struct Configuration: Equatable, Sendable {
         public var enabled = false
         /// Explicit consent to run a trusted executable that may access files or the network.
         public var allowsExecutable = false
@@ -69,11 +69,15 @@ public struct CustomOutputTransformation: Sendable {
 
     private static func protectedTokens(in text: String) -> [String] {
         let punctuation = CharacterSet(charactersIn: ".,!?;:()[]{}\"'«»“”‘’…")
-        return text.split(whereSeparator: \.isWhitespace).map { $0.trimmingCharacters(in: punctuation) }.filter {
-            token in
-            token.contains(where: \.isNumber)
-                || token.contains(where: { "/\\@_+-.:=#".contains($0) })
+        return text.split(whereSeparator: \.isWhitespace).map(String.init).filter { raw in
+            let token = raw.trimmingCharacters(in: punctuation)
+            // Classify using trimmed text but compare the original token. Stripping
+            // punctuation from a protected token would equate .5 with 5 or ./file with /file.
+            return raw.contains(where: \.isNumber)
+                || raw.contains(where: { "/\\@_+-=#".contains($0) })
+                || token.contains(where: { ".:".contains($0) })
                 || token.dropFirst().contains(where: \.isUppercase)
+                || (raw.hasPrefix(".") && token.contains(where: \.isLetter))
         }
     }
 

@@ -2165,6 +2165,7 @@ final class TranscriptionCoordinator {
         }
         let cleanupConfiguration = settings.transcriptPostProcessingConfiguration
         let shouldRunRussianCorrection = settings.usesGigaAMRussianCorrection
+        let scriptConfiguration = settings.outputScriptConfiguration
         state.statusMessage =
             cleanupConfiguration.isEnabled
             ? "Cleaning up transcript…"
@@ -2232,10 +2233,43 @@ final class TranscriptionCoordinator {
                 self.state.phase == .finalizing
             else { return }
 
+            var preOutputScriptText: String?
+            if scriptConfiguration.enabled, !finalText.isEmpty,
+                self.state.pendingRecognitionWork.failedChunkCount == 0,
+                self.settings.outputScriptConfiguration == scriptConfiguration
+            {
+                self.state.statusMessage = "Running output script…"
+                let scriptInput = finalText
+                let worker = Task.detached(priority: .userInitiated) {
+                    LocalOutputScriptRunner.run(original: scriptInput, configuration: scriptConfiguration) {
+                        Task.isCancelled
+                    }
+                }
+                let result = await withTaskCancellationHandler {
+                    await worker.value
+                } onCancel: {
+                    worker.cancel()
+                }
+                guard !Task.isCancelled,
+                    self.operationID == finalizationOperationID,
+                    self.state.phase == .finalizing
+                else { return }
+                if self.settings.outputScriptConfiguration == scriptConfiguration,
+                    result.outcome == .applied, result.text != result.original
+                {
+                    preOutputScriptText = result.original
+                    finalText = result.text
+                }
+                self.diagnostics.info(
+                    "Output script completed",
+                    metadata: ["outcome": String(describing: result.outcome)]
+                )
+            }
             self.transcriptPostProcessingTask = nil
             self.state.finalizeResult(
                 finalizedSegmentsOnly: finalizedSegmentsOnly,
-                processedText: finalText
+                processedText: finalText,
+                preOutputScriptText: preOutputScriptText
             )
             var metadata = [
                 "characters": String(self.currentResultText.count),
@@ -2259,6 +2293,13 @@ final class TranscriptionCoordinator {
         let completionOperation = operationID
         let hasText = !currentResultText.isEmpty
         let hasChunkFailures = state.pendingRecognitionWork.failedChunkCount > 0
+        if state.preOutputScriptText != nil {
+            state.completionPresentation = .interactive
+            state.statusMessage = "Review output script result"
+            onHideCompactPanel?()
+            onShowFullTranscript?()
+            return
+        }
         if importedAudioDuration != nil {
             switch WhisperFileImportPolicy.terminalPresentation(
                 hasText: hasText,

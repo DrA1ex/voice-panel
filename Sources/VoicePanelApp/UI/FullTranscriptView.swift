@@ -197,6 +197,10 @@ struct FullTranscriptView: View {
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.tertiary)
             Spacer()
+            if state.phase == .result, state.preOutputScriptText != nil {
+                Button("Restore Before Script") { state.restorePreOutputScriptText() }
+                    .accessibilityIdentifier("transcript-window.restore-before-script")
+            }
             Button(state.phase == .result ? "Copy & Close" : "Copy", action: onCopy)
                 .buttonStyle(.borderedProminent)
                 .disabled(

@@ -392,6 +392,9 @@ final class AppSettings: ObservableObject {
         static let voicePostRollDuration = "voicePostRollDurationV1"
         static let hallucinationProtectionEnabled = "hallucinationProtectionEnabledV1"
         static let finalTranscriptCleanupEnabled = "finalTranscriptCleanupEnabledV1"
+        static let outputScriptEnabled = "outputScriptEnabledV1"
+        static let outputScriptPath = "outputScriptPathV1"
+        static let outputScriptArguments = "outputScriptArgumentsV1"
         static let gigaAMRussianCorrectionEnabled = "gigaAMRussianCorrectionEnabledV1"
         static let whisperCompatibilityDefaultsMigrated = "whisperCompatibilityDefaultsMigratedV1"
         static let gigaAMPreferredChunkDuration = "gigaAMPreferredChunkDuration"
@@ -708,6 +711,35 @@ final class AppSettings: ObservableObject {
             )
             if oldValue != hallucinationProtectionEnabled { markRecognitionProfileCustom() }
         }
+    }
+
+    @Published var outputScriptEnabled: Bool {
+        didSet { defaults.set(outputScriptEnabled, forKey: Key.outputScriptEnabled) }
+    }
+
+    @Published var outputScriptPath: String {
+        didSet {
+            if oldValue != outputScriptPath { outputScriptEnabled = false }
+            defaults.set(outputScriptPath, forKey: Key.outputScriptPath)
+        }
+    }
+
+    @Published var outputScriptArguments: String {
+        didSet {
+            if oldValue != outputScriptArguments { outputScriptEnabled = false }
+            defaults.set(outputScriptArguments, forKey: Key.outputScriptArguments)
+        }
+    }
+
+    var outputScriptConfiguration: CustomOutputTransformation.Configuration {
+        var configuration = CustomOutputTransformation.Configuration()
+        configuration.enabled = outputScriptEnabled
+        configuration.allowsExecutable = outputScriptEnabled
+        configuration.executablePath = outputScriptPath
+        configuration.arguments =
+            outputScriptArguments.isEmpty ? [] : outputScriptArguments.components(separatedBy: "\n")
+        configuration.protectedTerms = vocabularyTerms
+        return configuration
     }
 
     @Published var finalTranscriptCleanupEnabled: Bool {
@@ -1109,6 +1141,9 @@ final class AppSettings: ObservableObject {
             defaults.object(forKey: Key.voicePostRollDuration) as? Double ?? 0.15
         hallucinationProtectionEnabled =
             defaults.object(forKey: Key.hallucinationProtectionEnabled) as? Bool ?? false
+        outputScriptEnabled = defaults.object(forKey: Key.outputScriptEnabled) as? Bool ?? false
+        outputScriptPath = defaults.string(forKey: Key.outputScriptPath) ?? ""
+        outputScriptArguments = defaults.string(forKey: Key.outputScriptArguments) ?? ""
         finalTranscriptCleanupEnabled =
             defaults.object(forKey: Key.finalTranscriptCleanupEnabled) as? Bool ?? false
         gigaAMRussianCorrectionEnabled =

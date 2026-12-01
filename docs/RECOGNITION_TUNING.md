@@ -170,6 +170,23 @@ Use the two stages in order:
 The latest result stays in the fixed workspace. Same-sample history and **Scoring & Report** are collapsed by default. An exact reference transcript enables WER/CER; notes should capture room, microphone distance, and speaking style. Exported reports include system and target metadata but never audio.
 
 Do not tune Balanced or Quality from one recording or one device. First fix functional regressions, then collect repeatable results across representative Apple Silicon and Intel systems.
+## Optional output script
+
+Advanced → Output Script accepts an absolute executable path and optional
+arguments (one per line, no shell parsing by VoicePanel). Enable only after
+reviewing the explicit trust disclosure. The feature is off by default,
+and editing the path or arguments disables it again.
+
+The executable receives completed text on stdin and returns UTF-8 on stdout.
+The five-second timeout and 64 KiB input/output cap limit ordinary execution;
+errors, invalid output, and changes to protected numbers, technical tokens
+or configured vocabulary leave the input unchanged. The guard is lexical,
+not a semantic proof. The script runs after local final cleanup and before
+output delivery, and is skipped for incomplete transcripts. Changed output
+opens the editor instead of automatically copying; Restore Before Script
+recovers the pre-script text in the current result. Scripts run with the
+user's permissions and may access files or the network.
+
 ## Final transcript cleanup
 
 `finalTranscriptCleanupEnabled` runs the conservative language-independent boundary pass after all chunks finish. Balanced and Quality enable it; Vanilla and Low Latency preserve the previous merger behavior. The pass uses only neighboring segment relationships and does not rewrite general grammar.

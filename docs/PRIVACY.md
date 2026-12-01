@@ -15,6 +15,18 @@ Downloads contact GitHub and Hugging Face to retrieve model packages. Initial
 source builds also download pinned binary frameworks. The downloadable local engines
 do not send audio or transcript text to a hosted transcription service.
 
+## Optional output script
+
+Advanced → Output Script is experimental and disabled by default. Enabling
+a user-selected executable requires explicit trust confirmation. It receives
+completed transcript text on stdin and may access your files or network; it
+is not sandboxed. No hosted provider is built in. Changing the command
+revokes approval. Only enable trusted code, including future changes at the
+configured path. The app supplies no audio and does not log script content.
+Changed output opens the editor for review before clipboard delivery, with
+the pre-script text restorable for the current result. The original is not
+retained as an additional persistent history record.
+
 ## Audio
 
 Normal microphone sessions, imported audio, and benchmark samples are processed
