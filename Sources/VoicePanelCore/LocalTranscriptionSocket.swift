@@ -70,7 +70,10 @@
             return address
         }
 
-        static func withAddress<T>(_ address: inout sockaddr_un, _ body: (UnsafePointer<sockaddr>, socklen_t) -> T) -> T {
+        static func withAddress<T>(
+            _ address: inout sockaddr_un,
+            _ body: (UnsafePointer<sockaddr>, socklen_t) -> T
+        ) -> T {
             withUnsafePointer(to: &address) {
                 $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
                     body($0, socklen_t(MemoryLayout<sockaddr_un>.size))
@@ -163,7 +166,7 @@
         public init(location: LocalTranscriptionSocketLocation = .init(), handler: @escaping Handler) throws {
             try location.validateDirectory(create: true)
 
-            let lockFD = open(location.lock.path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+            let lockFD = open(location.lock.path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, 0o600)
             guard lockFD >= 0 else { throw LocalTranscriptionSocketError.unsafePath }
             var lockInfo = stat()
             guard fstat(lockFD, &lockInfo) == 0,
@@ -201,7 +204,9 @@
                 }
 
                 let token = LocalTranscriptionProtocol.makeCredential()
-                let tokenFD = open(location.credential.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+                let tokenFD = open(
+                    location.credential.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600
+                )
                 guard tokenFD >= 0 else { throw LocalTranscriptionSocketError.unavailable }
                 ownsCredential = true
                 let tokenBytes = Data(token.utf8)
@@ -252,7 +257,9 @@
             do {
                 try LocalSocketIO.configure(fd)
                 try LocalSocketIO.validatePeer(fd)
-                let payload = try LocalSocketIO.readFrame(fd, maximumBytes: LocalTranscriptionProtocol.maximumRequestBytes)
+                let payload = try LocalSocketIO.readFrame(
+                    fd, maximumBytes: LocalTranscriptionProtocol.maximumRequestBytes
+                )
                 let response: LocalTranscriptionResponse
                 do {
                     let request = try LocalTranscriptionProtocol.decodeRequest(payload: payload, credential: credential)
@@ -277,7 +284,7 @@
     public enum LocalTranscriptionSocketClient {
         public static func credential(at location: LocalTranscriptionSocketLocation = .init()) throws -> String {
             try location.validateDirectory(create: false)
-            let fd = open(location.credential.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+            let fd = open(location.credential.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
             guard fd >= 0 else { throw LocalTranscriptionSocketError.unavailable }
             defer { close(fd) }
             var info = stat()

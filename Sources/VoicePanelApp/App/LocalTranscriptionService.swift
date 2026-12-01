@@ -73,9 +73,11 @@ final class LocalTranscriptionService {
         guard response.status == .accepted else { return response }
         guard let path = request.filePath,
             let url = LocalTranscriptionInput.fileURL(path: path),
-            start(id, url, { [weak self] outcome in
-                self?.handler.finish(id: id, outcome: outcome)
-            })
+            start(
+                id, url,
+                { [weak self] outcome in
+                    self?.handler.finish(id: id, outcome: outcome)
+                })
         else {
             handler.finish(id: id, outcome: .failed)
             return LocalTranscriptionResponse(status: .failed, requestID: id)
