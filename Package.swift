@@ -43,6 +43,18 @@ var targets: [Target] = [
     // checksum-fix release unless the binary URLs are changed to matching assets.
     products.append(.executable(name: "VoicePanel", targets: ["VoicePanelApp"]))
     targets.append(
+        .target(
+            name: "VoicePanelVoiceProcessingBridge",
+            path: "Sources/VoicePanelVoiceProcessingBridge",
+            publicHeadersPath: "include",
+            linkerSettings: [
+                .linkedFramework("AVFoundation"),
+                .linkedFramework("AudioToolbox"),
+                .linkedFramework("CoreAudio"),
+            ]
+        )
+    )
+    targets.append(
         .binaryTarget(
             name: "sherpa-onnx",
             url: "https://github.com/willwade/sherpa-onnx-spm/releases/download/1.13.2/sherpa-onnx.xcframework.zip",
@@ -76,6 +88,7 @@ var targets: [Target] = [
             name: "VoicePanelApp",
             dependencies: [
                 "VoicePanelCore",
+                "VoicePanelVoiceProcessingBridge",
                 "WhisperFramework",
                 "sherpa-onnx",
                 "onnxruntime",

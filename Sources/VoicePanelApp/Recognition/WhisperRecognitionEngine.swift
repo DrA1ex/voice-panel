@@ -70,6 +70,7 @@ final class WhisperRecognitionEngine: RecognitionEngine, @unchecked Sendable {
     private let runtime: WhisperRuntime
     private let inferenceConfiguration: WhisperInferenceConfiguration
     private let hallucinationGuardConfiguration: RecognitionHallucinationGuard.Configuration
+    private let admittedWork = DispatchGroup()
     private let lifecycle = WhisperEngineLifecycleExecutor(
         label: "io.github.dra1ex.VoicePanel.whisper-engine-lifecycle",
         initialState: LifecycleState()
@@ -119,10 +120,12 @@ final class WhisperRecognitionEngine: RecognitionEngine, @unchecked Sendable {
             if admitted != nil { state.pendingCount += 1 }
             startProcessingIfNeeded(state: state)
             guard let admitted else { return nil }
+            admittedWork.enter()
             return (admitted, state.generation)
         }
 
         if let (admitted, expectedGeneration) = metric {
+            defer { admittedWork.leave() }
             publishQueueMetrics(
                 chunk: admitted,
                 processingDuration: 0,
@@ -150,11 +153,23 @@ final class WhisperRecognitionEngine: RecognitionEngine, @unchecked Sendable {
             state.processingTask = nil
             let processor = state.processor
             state.processor = nil
+            if processor != nil { admittedWork.enter() }
             return (task, processor)
         }
         cancelled.0?.cancel()
         if let processor = cancelled.1 {
-            Task { await processor.reset() }
+            Task { [admittedWork] in
+                defer { admittedWork.leave() }
+                await cancelled.0?.value
+                await processor.reset()
+            }
+        }
+    }
+
+    func cancelAndDrain() async {
+        cancel()
+        await withCheckedContinuation { continuation in
+            admittedWork.notify(queue: .global()) { continuation.resume() }
         }
     }
 
@@ -178,7 +193,9 @@ final class WhisperRecognitionEngine: RecognitionEngine, @unchecked Sendable {
     private func startProcessingIfNeeded(state: LifecycleState) {
         guard state.processingTask == nil else { return }
         let taskGeneration = state.generation
-        state.processingTask = Task { [weak self] in
+        admittedWork.enter()
+        state.processingTask = Task { [weak self, admittedWork] in
+            defer { admittedWork.leave() }
             await self?.drainPending(generation: taskGeneration)
         }
     }

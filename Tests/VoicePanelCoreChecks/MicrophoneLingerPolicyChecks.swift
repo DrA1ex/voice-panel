@@ -1,6 +1,120 @@
 import VoicePanelCore
 
+private enum CombinedInputFailure: Error {
+    case processed
+}
+
 let microphoneLingerPolicyChecks: [CheckCase] = [
+    CheckCase(name: "Voice processing and its raw fallback cannot reuse or retain a lingering microphone") {
+        for enabled in [false, true] {
+            for requested in [false, true] {
+                for active in [false, true] {
+                    try expectEqual(
+                        MicrophoneLingerPolicy.allowsRawLinger(
+                            enabled: enabled, requestsVoiceProcessing: requested, usesVoiceProcessing: active
+                        ),
+                        enabled && !requested && !active
+                    )
+                }
+            }
+        }
+        var attempts: [String] = []
+        let actual: String = try AudioInputProcessingPolicy.start(
+            preferProcessed: true,
+            processed: {
+                attempts.append("processed")
+                throw CombinedInputFailure.processed
+            },
+            raw: {
+                attempts.append("raw")
+                return "raw"
+            },
+            onFallback: { _ in attempts.append("fallback") }
+        )
+        try expectEqual(actual, "raw")
+        try expectEqual(attempts, ["processed", "fallback", "raw"])
+        try expect(
+            !MicrophoneLingerPolicy.allowsRawLinger(enabled: true, requestsVoiceProcessing: true),
+            "raw fallback must not bypass the next requested processed start"
+        )
+    },
+
+    CheckCase(name: "Processed fallback retains original session identity until a new recording") {
+        var mode = AudioInputProcessingPolicy.SessionMode(requestsVoiceProcessing: true)
+        var attempts: [String] = []
+        let actual: String = try AudioInputProcessingPolicy.start(
+            preferProcessed: mode.prefersProcessed,
+            processed: {
+                attempts.append("processed")
+                throw CombinedInputFailure.processed
+            },
+            raw: {
+                attempts.append("raw")
+                return "raw"
+            },
+            onFallback: { _ in mode.fallBackToRaw() }
+        )
+        try expectEqual(actual, "raw")
+        try expectEqual(mode, .rawFallback)
+        try expect(mode.requestsVoiceProcessing, "fallback must preserve the original request")
+        try expect(!mode.prefersProcessed, "do not retry the failed processed graph")
+        try expect(
+            !MicrophoneLingerPolicy.allowsRawLinger(
+                enabled: true, requestsVoiceProcessing: mode.requestsVoiceProcessing, usesVoiceProcessing: false
+            ),
+            "the capture owner must reject retention even if the current preference changed"
+        )
+        let reconnected: String = try AudioInputProcessingPolicy.start(
+            preferProcessed: mode.prefersProcessed,
+            processed: {
+                attempts.append("processed")
+                return "processed"
+            },
+            raw: {
+                attempts.append("raw")
+                return "raw"
+            },
+            onFallback: { _ in mode.fallBackToRaw() }
+        )
+        try expectEqual(reconnected, "raw")
+        try expectEqual(attempts, ["processed", "raw", "raw"])
+        mode = .init(requestsVoiceProcessing: false)
+        try expect(
+            MicrophoneLingerPolicy.allowsRawLinger(
+                enabled: true, requestsVoiceProcessing: mode.requestsVoiceProcessing),
+            "a genuinely new raw session may retain the microphone"
+        )
+    },
+
+    CheckCase(name: "Only fresh post-release PCM from the new session can finish its adaptive tail") {
+        var ring = MicrophonePrePressBuffer<Int>()
+        ring.append(1, frameCount: 100, captureRange: 9.8..<9.9)
+        ring.append(2, frameCount: 100, captureRange: 9.9..<10.0)
+        let adopted = ring.take(requestedAt: 10, includeBeforeRequest: true)
+        try expectEqual(adopted.map { $0.prePressFrames }, [100, 100])
+        var tail = HotKeyReleaseTailPolicy.Adaptive()
+        tail.begin(at: 11)
+        tail.observe(captureRange: 9.8..<10, isQuiet: true)
+        try expect(!tail.shouldFinish(at: 11.2, captureAvailable: true), "idle audio cannot finish a tail")
+
+        let gate = AudioInputStartupGate<Range<Double>>()
+        gate.deliver(
+            11..<11.2, copy: { $0 },
+            accept: { tail.observe(captureRange: $0, isQuiet: true) }
+        )
+        try expect(!tail.shouldFinish(at: 11.2, captureAvailable: true), "unverified startup cannot finish a tail")
+        gate.discard()
+        try expect(!gate.activate(accept: { tail.observe(captureRange: $0, isQuiet: true) }), "failed input")
+        try expect(!tail.shouldFinish(at: 11.2, captureAvailable: true), "discarded startup is not evidence")
+
+        tail.observe(captureRange: 11.2..<11.34, isQuiet: true)
+        try expect(tail.shouldFinish(at: 11.34, captureAvailable: true), "fresh quiet from raw fallback")
+        tail.invalidateCaptureEvidence()
+        try expect(!tail.shouldFinish(at: 11.35, captureAvailable: true), "device handoff invalidates old quiet")
+        tail.cancel()
+        try expect(!tail.shouldFinish(at: 12, captureAvailable: false), "cancelled session cannot stop the next")
+    },
+
     CheckCase(name: "No idle retention or buffering before explicit linger") {
         let policy = MicrophoneLingerPolicy()
         try expect(!policy.canReuse(at: 10, permissionGranted: true, sameDevice: true), "inactive")

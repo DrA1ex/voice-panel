@@ -141,6 +141,9 @@ final class TranscriptionCoordinator {
             .autoconnect()
             .sink { [weak self] _ in self?.checkAudioCaptureLiveness() }
             .store(in: &cancellables)
+        settings.$voiceProcessingEnabled.dropFirst()
+            .sink { [weak self] _ in self?.audioCapture.closeLingeringMicrophone() }
+            .store(in: &cancellables)
         settings.$microphoneLingerEnabled.dropFirst()
             .sink { [weak self] _ in self?.audioCapture.closeLingeringMicrophone() }
             .store(in: &cancellables)
@@ -193,6 +196,7 @@ final class TranscriptionCoordinator {
         {
             hotKeyReleaseStopTask?.cancel()
             hotKeyReleaseStopTask = nil
+            audioCapture.cancelAdaptiveReleaseTail()
             state.statusMessage =
                 state.phase == .preparing
                 ? "Preparing · hold hot key to record"
@@ -204,9 +208,11 @@ final class TranscriptionCoordinator {
     }
 
     func stopHotKeyRecording() {
+        let adaptive = settings.hotKeyReleaseTailAdaptive
         let delay = HotKeyReleaseTailPolicy.scheduledDuration(
             isEnabled: settings.hotKeyReleaseTailEnabled,
-            configuredDuration: settings.hotKeyReleaseTailDuration,
+            configuredDuration: adaptive
+                ? HotKeyReleaseTailPolicy.Adaptive.baseDuration : settings.hotKeyReleaseTailDuration,
             phase: recordingControlPhase,
             source: recordingInitiator
         )
@@ -216,19 +222,29 @@ final class TranscriptionCoordinator {
         }
 
         hotKeyReleaseStopTask?.cancel()
+        if adaptive {
+            audioCapture.beginAdaptiveReleaseTail()
+        } else {
+            audioCapture.cancelAdaptiveReleaseTail()
+        }
         let expectedOperationID = operationID
         state.statusMessage = "Capturing the end of the phrase…"
         diagnostics.info(
             "Hot-key release tail scheduled",
-            metadata: ["delaySeconds": String(format: "%.3f", delay)]
+            metadata: ["delaySeconds": String(format: "%.3f", delay), "adaptive": String(adaptive)]
         )
         hotKeyReleaseStopTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))
-            guard let self,
-                !Task.isCancelled,
-                self.operationID == expectedOperationID
-            else { return }
+            guard let self else { return }
+            while adaptive, !Task.isCancelled, self.operationID == expectedOperationID,
+                self.recordingControlPhase == .preparing || self.recordingControlPhase == .listening,
+                !self.audioCapture.adaptiveReleaseTailShouldFinish
+            {
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            guard !Task.isCancelled, self.operationID == expectedOperationID else { return }
             self.hotKeyReleaseStopTask = nil
+            self.audioCapture.cancelAdaptiveReleaseTail()
             self.applyRecordingDecision(for: .hotKeyReleased)
         }
     }
@@ -236,6 +252,7 @@ final class TranscriptionCoordinator {
     func latchHotKeyRecording() {
         hotKeyReleaseStopTask?.cancel()
         hotKeyReleaseStopTask = nil
+        audioCapture.cancelAdaptiveReleaseTail()
         if stopAfterPreparation,
             recordingInitiator == .hotKeyHold,
             state.phase == .preparing
@@ -315,6 +332,7 @@ final class TranscriptionCoordinator {
         inputReconnectTask = nil
         hotKeyReleaseStopTask?.cancel()
         hotKeyReleaseStopTask = nil
+        audioCapture.cancelAdaptiveReleaseTail()
         finalizationTimeoutTask?.cancel()
         finalizationTimeoutTask = nil
         finalizationCompletionTask?.cancel()
@@ -374,6 +392,7 @@ final class TranscriptionCoordinator {
                 try self.audioCapture.startPreparationCapture(
                     selectedDeviceID: self.validatedInputSelection(),
                     vadConfiguration: vadConfiguration,
+                    voiceProcessingEnabled: self.settings.voiceProcessingEnabled,
                     reuseLingeringMicrophone: self.settings.microphoneLingerEnabled,
                     requestedAt: requestedAt,
                     includePrePressAudio: initiator == .hotKeyHold && self.settings.microphonePrePressEnabled
@@ -518,6 +537,7 @@ final class TranscriptionCoordinator {
         persistEditedResultIfNeeded()
         hotKeyReleaseStopTask?.cancel()
         hotKeyReleaseStopTask = nil
+        audioCapture.cancelAdaptiveReleaseTail()
         finalizationTimeoutTask?.cancel()
         finalizationTimeoutTask = nil
         finalizationCompletionTask?.cancel()
@@ -1475,6 +1495,7 @@ final class TranscriptionCoordinator {
         inputReconnectTask = nil
         hotKeyReleaseStopTask?.cancel()
         hotKeyReleaseStopTask = nil
+        audioCapture.cancelAdaptiveReleaseTail()
         guard state.phase == .listening, let engine = recognitionEngine else { return }
 
         let capturedDuration = audioCapture.currentCapturedDurationExcludingPrePress
@@ -1494,7 +1515,10 @@ final class TranscriptionCoordinator {
         let stopResult = audioCapture.stop(
             flushFinalChunk: true,
             forceChunkIfDurationAtLeast: minimumAcceptedRecordingDuration,
-            retainMicrophone: settings.microphoneLingerEnabled,
+            retainMicrophone: MicrophoneLingerPolicy.allowsRawLinger(
+                enabled: settings.microphoneLingerEnabled,
+                requestsVoiceProcessing: settings.voiceProcessingEnabled
+            ),
             bufferPrePressAudio: settings.microphonePrePressEnabled
         )
         endDebugAudioRecording()
@@ -1646,6 +1670,7 @@ final class TranscriptionCoordinator {
         stopAfterPreparation = false
         hotKeyReleaseStopTask?.cancel()
         hotKeyReleaseStopTask = nil
+        audioCapture.cancelAdaptiveReleaseTail()
         startTask?.cancel()
         finalizationTimeoutTask?.cancel()
         finalizationTimeoutTask = nil
@@ -1720,7 +1745,8 @@ final class TranscriptionCoordinator {
                     segmenterConfiguration: self.segmenterConfiguration(),
                     detectionMode: self.settings.effectiveVoiceActivityDetectionMode,
                     sileroVAD: sileroVAD,
-                    suppressSilenceInRecognizer: false
+                    suppressSilenceInRecognizer: false,
+                    voiceProcessingEnabled: self.settings.voiceProcessingEnabled
                 )
                 self.state.phase = .monitoring
                 self.state.statusMessage = "Input test"
@@ -1740,6 +1766,7 @@ final class TranscriptionCoordinator {
         operationID = UUID()
         hotKeyReleaseStopTask?.cancel()
         hotKeyReleaseStopTask = nil
+        audioCapture.cancelAdaptiveReleaseTail()
         startTask?.cancel()
         startTask = nil
         _ = audioCapture.stop(flushFinalChunk: false)
@@ -2196,6 +2223,7 @@ final class TranscriptionCoordinator {
         let cleanupConfiguration = settings.transcriptPostProcessingConfiguration
         let pronunciationDictionary = settings.pronunciationDictionary
         let shouldRunRussianCorrection = settings.usesGigaAMRussianCorrection
+        let speechCleanup = settings.conservativeSpeechCleanup
         state.statusMessage =
             cleanupConfiguration.isEnabled
             ? "Cleaning up transcript…"
@@ -2258,6 +2286,7 @@ final class TranscriptionCoordinator {
                 }
             }
 
+            finalText = speechCleanup.process(finalText)
             guard !Task.isCancelled,
                 self.operationID == finalizationOperationID,
                 self.state.phase == .finalizing

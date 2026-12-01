@@ -18,9 +18,34 @@ public final class SFSpeechAudioBufferRecognitionRequest {
 
 public enum SFSpeechRecognitionTaskHint { case dictation }
 
+public enum SFSpeechRecognitionTaskState { case running, canceling, completed }
+
 public final class SFSpeechRecognitionTask {
-    public private(set) var cancelled = false
-    public func cancel() { cancelled = true }
+    private let lock = NSLock()
+    private var currentState = SFSpeechRecognitionTaskState.running
+    private var holdsCompletion = false
+    public var state: SFSpeechRecognitionTaskState {
+        lock.lock()
+        defer { lock.unlock() }
+        return currentState
+    }
+    public func holdCompletion() {
+        lock.lock()
+        holdsCompletion = true
+        lock.unlock()
+    }
+    public func complete() {
+        lock.lock()
+        currentState = .completed
+        lock.unlock()
+    }
+    public func cancel() {
+        lock.lock()
+        if currentState != .completed {
+            currentState = holdsCompletion ? .canceling : .completed
+        }
+        lock.unlock()
+    }
 }
 
 public struct SFTranscription {
@@ -52,15 +77,19 @@ public struct SFSpeechRecognitionResult {
 
 public enum SpeechStub {
     public static var requests: [SFSpeechAudioBufferRecognitionRequest] = []
+    public static var tasks: [SFSpeechRecognitionTask] = []
     public static var callbacks: [(SFSpeechRecognitionResult?, Error?) -> Void] = []
     public static func reset() {
         requests = []
+        tasks = []
         callbacks = []
     }
     public static func emit(_ index: Int, text: String, final: Bool = false, closesUtterance: Bool = false) {
+        if final { tasks[index].complete() }
         callbacks[index](SFSpeechRecognitionResult(text: text, isFinal: final, closesUtterance: closesUtterance), nil)
     }
     public static func fail(_ index: Int) {
+        tasks[index].complete()
         callbacks[index](nil, NSError(domain: "SpeechStub", code: 1))
     }
     public static func emitTimed(
@@ -76,6 +105,7 @@ public enum SpeechStub {
             offset += length + 1
             return segment
         }
+        if final { tasks[index].complete() }
         callbacks[index](
             SFSpeechRecognitionResult(
                 text: text, isFinal: final, segments: segments, closesUtterance: closesUtterance), nil)
@@ -96,6 +126,8 @@ public final class SFSpeechRecognizer {
     ) -> SFSpeechRecognitionTask {
         SpeechStub.requests.append(request)
         SpeechStub.callbacks.append(resultHandler)
-        return SFSpeechRecognitionTask()
+        let task = SFSpeechRecognitionTask()
+        SpeechStub.tasks.append(task)
+        return task
     }
 }

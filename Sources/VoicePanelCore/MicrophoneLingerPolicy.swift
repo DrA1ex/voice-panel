@@ -14,6 +14,16 @@ public struct MicrophoneLingerPolicy: Sendable {
 
     public init() {}
 
+    /// Processed capture and its raw fallback must never retain or adopt a
+    /// warm raw engine while voice processing is requested.
+    public static func allowsRawLinger(
+        enabled: Bool,
+        requestsVoiceProcessing: Bool,
+        usesVoiceProcessing: Bool = false
+    ) -> Bool {
+        enabled && !requestsVoiceProcessing && !usesVoiceProcessing
+    }
+
     public mutating func begin(at time: TimeInterval, bufferPrePressAudio: Bool) {
         startedAt = time
         deadline = time + Self.lingerDuration

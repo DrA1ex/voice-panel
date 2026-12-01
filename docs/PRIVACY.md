@@ -24,7 +24,7 @@ reference text, microphone and Mac information, and notes you entered.
 
 Both **Keep microphone open between dictations** and its optional pre-press
 buffer are off by default. When enabled, the existing microphone can remain
-open for 10 seconds after a normal recording stop (checked by the 250 ms
+open for 10 seconds after a normal raw recording stop when voice processing is not requested (checked by the 250 ms
 liveness timer). Without the second opt-in, idle PCM is discarded immediately.
 With pre-press buffering enabled, a bounded in-memory ring retains recent PCM
 and only up to 200 ms before the next accepted hot-key press is included in
