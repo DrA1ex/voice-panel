@@ -1,6 +1,27 @@
 import Foundation
 
 public enum AudioInputProcessingPolicy {
+    /// Preserve the original session request even when the graph falls
+    /// back to raw. A fallback is not a new raw-only recording session.
+    public enum SessionMode: Equatable, Sendable {
+        case raw
+        case processed
+        case rawFallback
+
+        public init(requestsVoiceProcessing: Bool) {
+            self = requestsVoiceProcessing ? .processed : .raw
+        }
+
+        public var requestsVoiceProcessing: Bool { self != .raw }
+        public var prefersProcessed: Bool { self == .processed }
+
+        public mutating func fallBackToRaw() {
+            if self == .processed {
+                self = .rawFallback
+            }
+        }
+    }
+
     /// Raw input is the default. A failed processed start is discarded before
     /// trying the raw path; a raw failure remains a real capture error.
     public static func start<Result>(

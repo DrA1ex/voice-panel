@@ -39,6 +39,52 @@ let microphoneLingerPolicyChecks: [CheckCase] = [
         )
     },
 
+    CheckCase(name: "Processed fallback retains original session identity until a new recording") {
+        var mode = AudioInputProcessingPolicy.SessionMode(requestsVoiceProcessing: true)
+        var attempts: [String] = []
+        let actual: String = try AudioInputProcessingPolicy.start(
+            preferProcessed: mode.prefersProcessed,
+            processed: {
+                attempts.append("processed")
+                throw CombinedInputFailure.processed
+            },
+            raw: {
+                attempts.append("raw")
+                return "raw"
+            },
+            onFallback: { _ in mode.fallBackToRaw() }
+        )
+        try expectEqual(actual, "raw")
+        try expectEqual(mode, .rawFallback)
+        try expect(mode.requestsVoiceProcessing, "fallback must preserve the original request")
+        try expect(!mode.prefersProcessed, "do not retry the failed processed graph")
+        try expect(
+            !MicrophoneLingerPolicy.allowsRawLinger(
+                enabled: true, requestsVoiceProcessing: mode.requestsVoiceProcessing, usesVoiceProcessing: false
+            ),
+            "the capture owner must reject retention even if the current preference changed"
+        )
+        let reconnected: String = try AudioInputProcessingPolicy.start(
+            preferProcessed: mode.prefersProcessed,
+            processed: {
+                attempts.append("processed")
+                return "processed"
+            },
+            raw: {
+                attempts.append("raw")
+                return "raw"
+            },
+            onFallback: { _ in mode.fallBackToRaw() }
+        )
+        try expectEqual(reconnected, "raw")
+        try expectEqual(attempts, ["processed", "raw", "raw"])
+        mode = .init(requestsVoiceProcessing: false)
+        try expect(
+            MicrophoneLingerPolicy.allowsRawLinger(enabled: true, requestsVoiceProcessing: mode.requestsVoiceProcessing),
+            "a genuinely new raw session may retain the microphone"
+        )
+    },
+
     CheckCase(name: "Only fresh post-release PCM from the new session can finish its adaptive tail") {
         var ring = MicrophonePrePressBuffer<Int>()
         ring.append(1, frameCount: 100, captureRange: 9.8..<9.9)

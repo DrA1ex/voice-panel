@@ -121,7 +121,7 @@ final class AudioCaptureService: @unchecked Sendable {
     private var preparationVADConfiguration = VoiceActivityDetector.Configuration.balanced
     private let maximumPreparationBufferDuration: TimeInterval = 30
     private var running = false
-    private var sessionPrefersVoiceProcessing = false
+    private var sessionInputMode = AudioInputProcessingPolicy.SessionMode.raw
     private var usingVoiceProcessing = false
     private var lingerPolicy = MicrophoneLingerPolicy()
     private var prePressBuffer = MicrophonePrePressBuffer<AVAudioPCMBuffer>()
@@ -262,7 +262,7 @@ final class AudioCaptureService: @unchecked Sendable {
 
         processingLock.performLocked {
             receivedSessionAudio = false
-            sessionPrefersVoiceProcessing = voiceProcessingEnabled
+            sessionInputMode = .init(requestsVoiceProcessing: voiceProcessingEnabled)
             configureActivePipelineLocked(
                 vadConfiguration: vadConfiguration,
                 segmenterConfiguration: segmenterConfiguration,
@@ -316,7 +316,7 @@ final class AudioCaptureService: @unchecked Sendable {
 
         processingLock.performLocked {
             receivedSessionAudio = false
-            sessionPrefersVoiceProcessing = voiceProcessingEnabled
+            sessionInputMode = .init(requestsVoiceProcessing: voiceProcessingEnabled)
             resetCaptureBuffersLocked()
             resetPreparationBuffersLocked()
             preparationVADConfiguration = vadConfiguration
@@ -552,7 +552,7 @@ final class AudioCaptureService: @unchecked Sendable {
             if usingVoiceProcessing,
                 liveness.status(at: ProcessInfo.processInfo.systemUptime) == .stalled
             {
-                sessionPrefersVoiceProcessing = false
+                sessionInputMode.fallBackToRaw()
                 DiagnosticLogger.shared.warning("Processed input stalled; using raw input for this session")
             }
             return (mode: captureMode, wasProcessed: usingVoiceProcessing)
@@ -588,7 +588,7 @@ final class AudioCaptureService: @unchecked Sendable {
                 running && sessionActive && captureMode == .active
                     && MicrophoneLingerPolicy.allowsRawLinger(
                         enabled: retainMicrophone,
-                        requestsVoiceProcessing: sessionPrefersVoiceProcessing,
+                        requestsVoiceProcessing: sessionInputMode.requestsVoiceProcessing,
                         usesVoiceProcessing: usingVoiceProcessing
                     )
             }
@@ -609,7 +609,7 @@ final class AudioCaptureService: @unchecked Sendable {
             sileroVAD?.reset()
             sileroVAD = nil
             adaptiveReleaseTail.cancel()
-            sessionPrefersVoiceProcessing = false
+            sessionInputMode = .raw
             sessionActive = false
             lingerPolicy.clear()
             prePressBuffer.clear()
@@ -683,7 +683,7 @@ final class AudioCaptureService: @unchecked Sendable {
         let resolvedDeviceID = try AudioInputDeviceManager.resolveInputDeviceID(selectedDeviceID)
         processingLock.performLocked { reusedCaptureRequestedAt = nil }
         return try AudioInputProcessingPolicy.start(
-            preferProcessed: processingLock.performLocked { sessionPrefersVoiceProcessing },
+            preferProcessed: processingLock.performLocked { sessionInputMode.prefersProcessed },
             processed: {
                 try startProcessedAudioEngine(selectedDeviceID: selectedDeviceID, resolvedDeviceID: resolvedDeviceID)
             },
@@ -691,7 +691,7 @@ final class AudioCaptureService: @unchecked Sendable {
                 try startRawAudioEngine(selectedDeviceID: selectedDeviceID, resolvedDeviceID: resolvedDeviceID)
             },
             onFallback: { error in
-                processingLock.performLocked { sessionPrefersVoiceProcessing = false }
+                processingLock.performLocked { sessionInputMode.fallBackToRaw() }
                 DiagnosticLogger.shared.warning(
                     "Voice processing unavailable; using raw input",
                     metadata: ["error": error.localizedDescription]
