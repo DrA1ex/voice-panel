@@ -38,6 +38,130 @@ For the combined release validation:
 checks. On non-macOS hosts, app-only checks cannot run and the core encryption
 compatibility target needs system OpenSSL/libcrypto.
 
+## Reproducible ASR regression fixtures
+
+The optional fixture tools require Python 3 and eSpeak (or eSpeak NG) only
+to generate test audio; the application does not depend on either speech
+synthesizer.
+
+```bash
+python3 scripts/internal/test-asr-fixtures.py
+python3 scripts/internal/test-asr-resources.py
+python3 scripts/generate-asr-fixtures.py /tmp/voicepanel-asr
+```
+
+The generated manifest contains short and long English, Russian and mixed
+utterances, plus silence, with literal reference transcripts, technical terms,
+audio durations and SHA-256 checksums. Retain the same generated WAV files for
+every variant; regenerating on a different eSpeak build or dictionary may
+produce different audio. Synthetic voices are useful for repeatable smoke
+tests and boundary checks, not representative of human dictation accuracy.
+Add consented human recordings, different speakers, noise and pauses before
+using results to change a default.
+
+For each fixture:
+
+1. Import the WAV in Performance Testing. Copy the manifest's reference
+   transcript into Scoring & Report, including an empty reference for silence.
+2. Run Model Benchmark and Pipeline Validation for the baseline and candidate
+   with the same model, compute path, language, profile and audio. Change only
+   the setting under investigation. Export JSON and record the commit, model
+   version/checksum, Mac model, memory, OS, power state and fixture SHA-256.
+3. Repeat with a freshly launched app and with an already resident model.
+   Record the actual runtime residency; a fast preparation is not proof of
+   a warm start. Run one timed benchmark at a time on an idle host.
+4. Score technical terms and silence independently of WER/CER:
+
+```bash
+python3 scripts/score-asr-fixture.py /tmp/voicepanel-asr/manifest.json mixed-short report.json
+```
+
+Term recall counts case-insensitive, punctuation-normalized whole words or
+phrases, capped at the reference occurrence count. Observed counts expose
+duplicates; the explicit silence fixture instead reports words emitted over silence.
+The script requires the manifest checksum, the actual local audio checksum,
+and the report's sourceAudioSHA256 to agree, as well as the reference text.
+The fixture generator normalizes once to mono 16 kHz PCM16 WAV with a
+versioned integer interpolation; the manifest records the original rate.
+Benchmark import verifies only canonical mono 16 kHz PCM16 RIFF/WAV of at
+most 32 MiB. It hashes and parses the same in-memory bytes, without creating
+a disk copy. Other formats and files outside the verification limit keep
+the existing import path, with no verified hash. Older reports and microphone
+recordings remain readable but cannot be scored as matched-file fixtures.
+
+The optional report `benchmarkTiming` separates audio analysis, model
+preparation (which can include cache lookup), and individual offline passes.
+Pass processing includes the inference path and applicable finalization;
+`firstAcceptedChunkDuration` measures the first accepted recognition result
+after pass start, not a user-visible live draft. Missing events are null or
+omitted; do not treat them as zero. The existing aggregate duration retains
+its original definition for compatibility. Whisper boundary-matrix runs
+without this instrumentation retain the old format.
+
+Pipeline Validation snapshots the isolated performance setup's explicit pronunciation
+replacements and applies them after built-in cleanup and optional SAGE correction.
+Model Benchmark and the boundary comparison remain independent of dictionary
+replacements. No benchmark executes arbitrary output scripts. Report metadata
+records whether filler removal, spoken formatting and replacements were enabled,
+disabled, or excluded. Restore Setup restores known option flags; raw-mode and
+legacy absent fields leave those local settings unchanged. Private mapping entries
+are not exported or restored. Retain the same local dictionary and verify it
+before reproducing a run with replacements enabled. Script consent and commands
+are never restored by benchmark results.
+
+Cancelling a benchmark invalidates its result generation immediately but keeps
+its runner busy until the asynchronous operation returns. This includes native
+work that cannot stop immediately. Shared coordinator admission additionally
+requires the agreed coordinator lease and runtime drain integration; runner
+completion alone is not proof that ordinary dictation has drained.
+
+The optional `readyBeforePreparation` flag records the runtime manager's
+readiness check just before preparation. True is evidence of a ready model;
+false can also mean prewarming is in flight, not necessarily a cold process.
+For process-cold runs disable preload, restart the app and confirm no earlier
+model load. For warm runs reuse the same process, model and compute settings.
+
+For live latency, launch the assembled app executable with opt-in diagnostics:
+
+```bash
+VOICEPANEL_ASR_BENCHMARK=1 /Applications/VoicePanel.app/Contents/MacOS/VoicePanel
+```
+
+Use the normal hotkey and inspect the completed recording's numeric metadata:
+
+```bash
+grep 'ASR live benchmark completed' "$HOME/Library/Logs/VoicePanel/voicepanel.log"
+```
+
+The events use monotonic process uptime. Capture start is the first positive
+capture-duration metrics callback (not the hardware sample timestamp);
+first text is the first nonempty applied presentation state, not a compositor
+render measurement. Release is the hotkey release before any tail, cleared
+when a new press resumes recording or the recording is latched. Final
+completion is after transcript post-processing and before output delivery.
+Readiness includes engine preparation, authorization/start, VAD and prepared
+capture activation. Missing events are omitted. Only completed recordings
+produce this line; count cancellations, errors and discarded recordings
+separately. No audio or text is added to the diagnostic log by this feature.
+
+For resources, find the app PID and sample it during the benchmark and during
+a separate 30-second idle window with the same model resident:
+
+```bash
+python3 scripts/measure-asr-resources.py PID --mode benchmark --duration 60 --interval 0.25
+python3 scripts/measure-asr-resources.py PID --mode idle --duration 30 --interval 0.25
+```
+
+Replace PID and benchmark duration with the actual process ID and a window
+covering the entire run. The script samples process RSS (not GPU/system
+memory or a true instantaneous peak), calculates mean CPU percent from
+cumulative process CPU time, and rejects a process identity change.
+100 percent is one fully used CPU core. Record the sampling window and
+interval, ensure the process is idle for idle tests, and do not run
+competing timed benchmarks. Do not mix live latency with offline timings.
+Real-device ASR measurements are still outstanding; no baseline quality or
+latency claim is established by the synthetic fixture and tool checks.
+
 ## UI regression suite
 
 Full Xcode is required. Select its developer directory if Command Line Tools

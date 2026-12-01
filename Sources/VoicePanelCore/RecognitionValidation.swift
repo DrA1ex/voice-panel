@@ -28,6 +28,83 @@ public struct RecognitionValidationTarget: Codable, Equatable, Sendable {
     }
 }
 
+/// Snapshot of the deterministic final text stage for a single benchmark run.
+/// Raw model measurements never execute presentation replacements or scripts.
+public struct RecognitionBenchmarkFinalization: Sendable {
+    /// Nonsecret recorded options. Excluded and legacy absent fields do not
+    /// override local settings when restoring a setup.
+    public struct RecordedOptions: Sendable {
+        public let replacementsEnabled: Bool?
+        public let removesFillers: Bool?
+        public let formatsSpokenCommands: Bool?
+
+        public init(target: RecognitionValidationTarget) {
+            func enabled(_ key: String) -> Bool? {
+                switch target.configuration?[key] {
+                case "enabled": return true
+                case "disabled": return false
+                default: return nil
+                }
+            }
+            replacementsEnabled = enabled("pronunciationReplacements")
+            removesFillers = enabled("removeSpeechFillers")
+            formatsSpokenCommands = enabled("spokenFormatting")
+        }
+
+        public func matches(
+            replacementsEnabled: Bool,
+            speechCleanup: ConservativeSpeechCleanup
+        ) -> Bool {
+            (self.replacementsEnabled ?? replacementsEnabled) == replacementsEnabled
+                && (removesFillers ?? speechCleanup.removesFillers) == speechCleanup.removesFillers
+                && (formatsSpokenCommands ?? speechCleanup.formatsSpokenCommands) == speechCleanup.formatsSpokenCommands
+        }
+    }
+
+    private let dictionary: PronunciationDictionary?
+    private let speechCleanup: ConservativeSpeechCleanup?
+    private let replacementScope: String
+
+    public init(
+        pipelineValidation: Bool,
+        mappings: String,
+        replacementsEnabled: Bool,
+        speechCleanup: ConservativeSpeechCleanup = .init()
+    ) {
+        self.speechCleanup = pipelineValidation ? speechCleanup : nil
+        let enabled = pipelineValidation && replacementsEnabled
+        dictionary = enabled ? PronunciationDictionary(mappings, enabled: true) : nil
+        replacementScope = pipelineValidation ? (enabled ? "enabled" : "disabled") : "excluded"
+    }
+
+    public func finalize(_ text: String) -> String {
+        let cleaned = speechCleanup?.process(text) ?? text
+        return dictionary?.replacing(in: cleaned) ?? cleaned
+    }
+
+    public func annotate(_ target: RecognitionValidationTarget) -> RecognitionValidationTarget {
+        var configuration = target.configuration ?? [:]
+        configuration["pronunciationReplacements"] = replacementScope
+        configuration["removeSpeechFillers"] =
+            speechCleanup.map { $0.removesFillers ? "enabled" : "disabled" } ?? "excluded"
+        configuration["spokenFormatting"] =
+            speechCleanup.map { $0.formatsSpokenCommands ? "enabled" : "disabled" } ?? "excluded"
+        configuration["outputScripts"] = "excluded"
+        if replacementScope == "enabled" {
+            configuration["pronunciationMappings"] = "not exported; retain matching local configuration"
+        }
+        return RecognitionValidationTarget(
+            engine: target.engine,
+            model: target.model,
+            modelSize: target.modelSize,
+            compute: target.compute,
+            profile: target.profile,
+            language: target.language,
+            configuration: configuration
+        )
+    }
+}
+
 public struct RecognitionValidationEnvironment: Codable, Equatable, Sendable {
     public let hardware: String
     public let operatingSystem: String
@@ -47,6 +124,39 @@ public struct RecognitionValidationEnvironment: Codable, Equatable, Sendable {
     }
 }
 
+/// Timings for offline Performance Testing, not live capture/release latency.
+public struct RecognitionBenchmarkTiming: Codable, Equatable, Sendable {
+    public struct Pass: Codable, Equatable, Sendable {
+        public let processingDuration: TimeInterval
+        public let firstAcceptedChunkDuration: TimeInterval?
+
+        public init(
+            processingDuration: TimeInterval,
+            firstAcceptedChunkDuration: TimeInterval? = nil
+        ) {
+            self.processingDuration = processingDuration
+            self.firstAcceptedChunkDuration = firstAcceptedChunkDuration
+        }
+    }
+
+    public let audioAnalysisDuration: TimeInterval
+    public let modelPreparationDuration: TimeInterval?
+    public let readyBeforePreparation: Bool?
+    public let passes: [Pass]
+
+    public init(
+        audioAnalysisDuration: TimeInterval,
+        modelPreparationDuration: TimeInterval? = nil,
+        readyBeforePreparation: Bool? = nil,
+        passes: [Pass] = []
+    ) {
+        self.audioAnalysisDuration = audioAnalysisDuration
+        self.modelPreparationDuration = modelPreparationDuration
+        self.readyBeforePreparation = readyBeforePreparation
+        self.passes = passes
+    }
+}
+
 public struct RecognitionValidationRun: Codable, Equatable, Identifiable, Sendable {
     public let id: UUID
     public let testedAt: Date
@@ -56,6 +166,7 @@ public struct RecognitionValidationRun: Codable, Equatable, Identifiable, Sendab
     public let transcript: String
     public let pipelineSummary: RecognitionPipelineValidationSummary?
     public let boundaryDiagnostics: [WhisperBoundaryRepairDiagnostics]
+    public let benchmarkTiming: RecognitionBenchmarkTiming?
 
     public init(
         id: UUID = UUID(),
@@ -65,7 +176,8 @@ public struct RecognitionValidationRun: Codable, Equatable, Identifiable, Sendab
         processingDurations: [TimeInterval],
         transcript: String,
         pipelineSummary: RecognitionPipelineValidationSummary? = nil,
-        boundaryDiagnostics: [WhisperBoundaryRepairDiagnostics] = []
+        boundaryDiagnostics: [WhisperBoundaryRepairDiagnostics] = [],
+        benchmarkTiming: RecognitionBenchmarkTiming? = nil
     ) {
         self.id = id
         self.testedAt = testedAt
@@ -75,6 +187,7 @@ public struct RecognitionValidationRun: Codable, Equatable, Identifiable, Sendab
         self.transcript = transcript
         self.pipelineSummary = pipelineSummary
         self.boundaryDiagnostics = boundaryDiagnostics
+        self.benchmarkTiming = benchmarkTiming
     }
 
     public var processingDuration: TimeInterval {
@@ -117,6 +230,7 @@ public struct RecognitionValidationRun: Codable, Equatable, Identifiable, Sendab
         case transcript
         case pipelineSummary
         case boundaryDiagnostics
+        case benchmarkTiming
     }
 
     public init(from decoder: Decoder) throws {
@@ -139,6 +253,10 @@ public struct RecognitionValidationRun: Codable, Equatable, Identifiable, Sendab
                 [WhisperBoundaryRepairDiagnostics].self,
                 forKey: .boundaryDiagnostics
             ) ?? []
+        benchmarkTiming = try container.decodeIfPresent(
+            RecognitionBenchmarkTiming.self,
+            forKey: .benchmarkTiming
+        )
     }
 }
 
@@ -696,6 +814,7 @@ public struct RecognitionValidationReport: Codable, Equatable, Sendable {
     public let environment: RecognitionValidationEnvironment
     public let referenceTranscript: String
     public let notes: String
+    public let sourceAudioSHA256: String?
     public let runs: [RecognitionValidationReportRun]
 
     public init(
@@ -703,13 +822,15 @@ public struct RecognitionValidationReport: Codable, Equatable, Sendable {
         environment: RecognitionValidationEnvironment,
         referenceTranscript: String,
         notes: String,
-        runs: [RecognitionValidationRun]
+        runs: [RecognitionValidationRun],
+        sourceAudioSHA256: String? = nil
     ) {
         schemaVersion = 2
         self.generatedAt = generatedAt
         self.environment = environment
         self.referenceTranscript = referenceTranscript
         self.notes = notes
+        self.sourceAudioSHA256 = sourceAudioSHA256
         self.runs = runs.map { run in
             let wordEditBreakdown = RecognitionTranscriptScorer.wordEditBreakdown(
                 reference: referenceTranscript,

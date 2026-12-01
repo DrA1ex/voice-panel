@@ -1,6 +1,7 @@
 import AVFoundation
 import AudioToolbox
 import CoreMedia
+import CryptoKit
 import Foundation
 
 struct DecodedAudioFile: Sendable {
@@ -41,6 +42,38 @@ enum AudioFileDecoderError: LocalizedError {
 
 enum AudioFileDecoder {
     static let outputSampleRate: Double = 16_000
+
+    /// Verify canonical fixture bytes without writing any private audio to disk.
+    /// Other formats retain the normal decoder, but do not claim file provenance.
+    static func decodeBenchmarkSample(
+        url: URL,
+        progress: @escaping @Sendable (Double) -> Void
+    ) async throws -> (audio: DecodedAudioFile, sourceAudioSHA256: String?) {
+        try Task.checkCancellation()
+        if url.pathExtension.lowercased() == "wav" {
+            let task = Task.detached(priority: .userInitiated) {
+                () throws -> (DecodedAudioFile, String)? in
+                guard let bytes = try BenchmarkPCMFile.read(url: url) else { return nil }
+                progress(0)
+                guard let samples = try BenchmarkPCMFile.decode(bytes) else { return nil }
+                try Task.checkCancellation()
+                let hash = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+                try Task.checkCancellation()
+                progress(1)
+                return (DecodedAudioFile(samples: samples, sampleRate: outputSampleRate), hash)
+            }
+            let verified = try await withTaskCancellationHandler {
+                try await task.value
+            } onCancel: {
+                task.cancel()
+            }
+            try Task.checkCancellation()
+            if let verified { return verified }
+        }
+        let audio = try await decode(url: url, progress: progress)
+        try Task.checkCancellation()
+        return (audio, nil)
+    }
 
     static func decode(
         url: URL,

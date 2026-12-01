@@ -256,6 +256,44 @@ private func checkContinuousFallbackAndExecutedDurations() async throws {
     )
 }
 
+private func checkShortWholeUtteranceCandidate() async throws {
+    let source = Array(repeating: Float(0.5), count: 64_000)
+    let shortRecorder = BenchmarkInferenceRecorder([.success(benchmarkResult("whole utterance"))])
+    let short = try await makeExecutor(recorder: shortRecorder).execute(
+        entry: segmentedEntry(variant: .shortWholeUtterance),
+        samples: source
+    )
+    let shortRequests = await shortRecorder.requests
+    try require(shortRequests.count == 1, "short candidate used duplicate inference")
+    try require(shortRequests.first?.sampleCount == source.count, "short candidate lost source PCM")
+    try require(short.inferenceCount == 1, "short candidate did not report one inference")
+    try require(short.pipelineSummary?.chunks.count == 1, "short summary did not match inference")
+
+    let longSource = Array(repeating: Float(0.5), count: 176_000)
+    let results = Array(
+        repeating: Result<WhisperTranscriptionResult, Error>.success(
+            benchmarkResult("long phrase")
+        ), count: 10)
+    let baselineRecorder = BenchmarkInferenceRecorder(results)
+    let longRecorder = BenchmarkInferenceRecorder(results)
+    let baseline = try await makeExecutor(recorder: baselineRecorder).execute(
+        entry: segmentedEntry(variant: .standard),
+        samples: longSource
+    )
+    let long = try await makeExecutor(recorder: longRecorder).execute(
+        entry: segmentedEntry(variant: .shortWholeUtterance),
+        samples: longSource
+    )
+    let baselineRequests = await baselineRecorder.requests
+    let longRequests = await longRecorder.requests
+    try require(baselineRequests.count > 1, "long control did not segment")
+    try require(
+        longRequests.map(\.sampleCount) == baselineRequests.map(\.sampleCount),
+        "long candidate changed segmentation"
+    )
+    try require(long.transcript == baseline.transcript, "long candidate changed the transcript")
+}
+
 @main
 private struct WhisperBoundaryBenchmarkExecutorChecksMain {
     static func main() async {
@@ -274,6 +312,11 @@ private struct WhisperBoundaryBenchmarkExecutorChecksMain {
                 try await checkContinuousFallbackAndExecutedDurations()
             } catch {
                 throw BenchmarkCheckFailure.failed("fallback/duration: \(error)")
+            }
+            do {
+                try await checkShortWholeUtteranceCandidate()
+            } catch {
+                throw BenchmarkCheckFailure.failed("short whole utterance: \(error)")
             }
             print("Whisper boundary benchmark executor behavioral checks passed.")
         } catch {

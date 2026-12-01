@@ -328,7 +328,14 @@ struct WhisperBoundaryBenchmarkExecutor {
             in: segmented,
             segmenterConfiguration: adjustedSegmenterConfiguration
         )
-        return (result.chunks, result.summary, result.summary.capturedDuration)
+        let selected =
+            entry.variant == .shortWholeUtterance
+            ? RecognitionShortUtteranceExperiment.candidate(
+                samples: samples,
+                sampleRate: 16_000,
+                baseline: result
+            ) : result
+        return (selected.chunks, selected.summary, selected.summary.capturedDuration)
     }
 
     private func summary(
@@ -347,7 +354,7 @@ struct WhisperBoundaryBenchmarkExecutor {
         let strategy: WhisperBoundaryStrategy
         let promptMode: WhisperContextPromptMode
         switch variant {
-        case .standard, .legacyContext, .continuousFullAudio:
+        case .standard, .legacyContext, .continuousFullAudio, .shortWholeUtterance:
             strategy = .standard
             promptMode = inferenceConfiguration.contextPromptMode
         case .contextualRetry(let mode):
