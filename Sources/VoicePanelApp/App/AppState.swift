@@ -80,6 +80,7 @@ final class AppState: ObservableObject {
     }
 
     @Published var phase: Phase = .idle
+    @Published private(set) var exclusiveRecognitionAdmission: UUID?
     @Published var completionPresentation: CompletionPresentation = .none
     private(set) var transcriptSession = TranscriptSession()
     @Published private(set) var transcriptPresentation = TranscriptPresentation()
@@ -142,12 +143,30 @@ final class AppState: ObservableObject {
     }
 
     var canStartRecording: Bool {
+        guard exclusiveRecognitionAdmission == nil else { return false }
         switch phase {
         case .idle, .result, .failed, .cancelled:
             return true
         default:
             return false
         }
+    }
+
+    /// Only the coordinator admits noninteractive recognition or benchmarking.
+    /// Keep the lease independent of presentation phases: cancellation and UI
+    /// dismissal cannot release a still-running operation.
+    func reserveRecognitionAdmission() -> UUID? {
+        guard canStartRecording else { return nil }
+        let id = UUID()
+        exclusiveRecognitionAdmission = id
+        return id
+    }
+
+    @discardableResult
+    func releaseRecognitionAdmission(_ id: UUID) -> Bool {
+        guard exclusiveRecognitionAdmission == id else { return false }
+        exclusiveRecognitionAdmission = nil
+        return true
     }
 
     func resetForNewSession(source: RecordingControlSource? = nil) {

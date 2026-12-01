@@ -102,6 +102,7 @@ private struct TranscriptPresentationChecks {
     static func main() async throws {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.prohibited)
+        try checkExclusiveRecognitionAdmission()
         try checkDraftAndFinalLifetime()
         try checkCallbackOrderingAndReset()
         try checkContinuousFinalAcknowledgement()
@@ -112,7 +113,34 @@ private struct TranscriptPresentationChecks {
         try checkNativeWrappedRendering()
         try checkAnimationCatchup()
         try checkLongTranscriptUpdates()
-        print("All 10 native transcript presentation checks passed.")
+        print("All 11 native transcript presentation checks passed.")
+    }
+
+    @MainActor
+    private static func checkExclusiveRecognitionAdmission() throws {
+        let state = AppState()
+        state.phase = .listening
+        try require(state.reserveRecognitionAdmission() == nil, "admitted during dictation")
+        state.phase = .monitoring
+        try require(state.reserveRecognitionAdmission() == nil, "admitted during microphone test")
+        state.phase = .idle
+        guard let first = state.reserveRecognitionAdmission() else {
+            throw PresentationCheckFailure.failed("idle owner could not reserve recognition")
+        }
+        try require(!state.canStartRecording, "recording enabled while another owner held admission")
+        try require(state.reserveRecognitionAdmission() == nil, "admitted a concurrent operation")
+        state.phase = .cancelled
+        state.resetForNewSession()
+        state.phase = .idle
+        try require(!state.canStartRecording, "UI reset released live admission")
+        try require(!state.releaseRecognitionAdmission(UUID()), "unrelated ID released recognition")
+        try require(state.releaseRecognitionAdmission(first), "matching owner could not release")
+        guard let second = state.reserveRecognitionAdmission() else {
+            throw PresentationCheckFailure.failed("drained owner did not permit next operation")
+        }
+        try require(!state.releaseRecognitionAdmission(first), "stale completion released new owner")
+        try require(state.releaseRecognitionAdmission(second), "second owner could not release")
+        try require(state.canStartRecording, "recording was not restored after release")
     }
 
     @MainActor

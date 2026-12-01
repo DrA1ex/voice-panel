@@ -92,8 +92,20 @@ final class TranscriptionCoordinator {
     private let minimumFinalizationFeedbackDuration: TimeInterval = 0.35
 
     var canToggleRecordingFromMenu: Bool {
-        recordingInitiator?.requiresManualStop == true
+        state.exclusiveRecognitionAdmission == nil
+            && recordingInitiator?.requiresManualStop == true
             && (state.phase == .preparing || state.phase == .listening)
+    }
+
+    /// C's benchmark runner holds this lease through actual native cleanup.
+    /// Its own running flag and UI phase are not termination acknowledgements.
+    func beginBenchmarkAdmission() -> UUID? {
+        guard !audioCapture.hasActiveSession else { return nil }
+        return state.reserveRecognitionAdmission()
+    }
+
+    func endBenchmarkAdmission(_ id: UUID) {
+        state.releaseRecognitionAdmission(id)
     }
 
     init(
@@ -145,6 +157,7 @@ final class TranscriptionCoordinator {
     }
 
     func startHotKeyRecording() {
+        guard state.exclusiveRecognitionAdmission == nil else { return }
         if state.phase == .monitoring { stopMonitoring() }
         if stopAfterPreparation,
             recordingInitiator == .hotKeyHold,
@@ -186,6 +199,7 @@ final class TranscriptionCoordinator {
     }
 
     func stopHotKeyRecording() {
+        guard state.exclusiveRecognitionAdmission == nil else { return }
         let delay = HotKeyReleaseTailPolicy.scheduledDuration(
             isEnabled: settings.hotKeyReleaseTailEnabled,
             configuredDuration: settings.hotKeyReleaseTailDuration,
@@ -216,6 +230,7 @@ final class TranscriptionCoordinator {
     }
 
     func latchHotKeyRecording() {
+        guard state.exclusiveRecognitionAdmission == nil else { return }
         hotKeyReleaseStopTask?.cancel()
         hotKeyReleaseStopTask = nil
         if stopAfterPreparation,
@@ -243,6 +258,7 @@ final class TranscriptionCoordinator {
     }
 
     func toggleMenuRecording() {
+        guard state.exclusiveRecognitionAdmission == nil else { return }
         if state.phase == .monitoring { stopMonitoring() }
         applyRecordingDecision(for: .menuToggle)
     }
@@ -1448,6 +1464,7 @@ final class TranscriptionCoordinator {
     }
 
     func stopRecording() {
+        guard state.exclusiveRecognitionAdmission == nil else { return }
         inputReconnectTask?.cancel()
         inputReconnectTask = nil
         hotKeyReleaseStopTask?.cancel()
@@ -1614,6 +1631,7 @@ final class TranscriptionCoordinator {
     }
 
     func cancelCurrentSession(showFeedback: Bool = true) {
+        guard state.exclusiveRecognitionAdmission == nil else { return }
         inputReconnectTask?.cancel()
         inputReconnectTask = nil
         operationID = UUID()
@@ -1663,6 +1681,7 @@ final class TranscriptionCoordinator {
     }
 
     func startMonitoring() {
+        guard state.exclusiveRecognitionAdmission == nil else { return }
         guard state.phase == .idle || state.phase == .result || state.phase == .failed else { return }
         persistEditedResultIfNeeded()
         operationID = UUID()
@@ -1707,6 +1726,7 @@ final class TranscriptionCoordinator {
     }
 
     func stopMonitoring() {
+        guard state.exclusiveRecognitionAdmission == nil else { return }
         guard state.phase == .monitoring || state.phase == .preparing else { return }
         inputReconnectTask?.cancel()
         inputReconnectTask = nil
