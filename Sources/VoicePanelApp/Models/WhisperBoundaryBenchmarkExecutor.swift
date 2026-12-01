@@ -328,7 +328,8 @@ struct WhisperBoundaryBenchmarkExecutor {
             in: segmented,
             segmenterConfiguration: adjustedSegmenterConfiguration
         )
-        let selected = entry.variant == .shortWholeUtterance
+        let selected =
+            entry.variant == .shortWholeUtterance
             ? RecognitionShortUtteranceExperiment.candidate(
                 samples: samples,
                 sampleRate: 16_000,

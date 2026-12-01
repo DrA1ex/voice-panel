@@ -270,9 +270,10 @@ private func checkShortWholeUtteranceCandidate() async throws {
     try require(short.pipelineSummary?.chunks.count == 1, "short summary did not match inference")
 
     let longSource = Array(repeating: Float(0.5), count: 176_000)
-    let results = Array(repeating: Result<WhisperTranscriptionResult, Error>.success(
-        benchmarkResult("long phrase")
-    ), count: 10)
+    let results = Array(
+        repeating: Result<WhisperTranscriptionResult, Error>.success(
+            benchmarkResult("long phrase")
+        ), count: 10)
     let baselineRecorder = BenchmarkInferenceRecorder(results)
     let longRecorder = BenchmarkInferenceRecorder(results)
     let baseline = try await makeExecutor(recorder: baselineRecorder).execute(

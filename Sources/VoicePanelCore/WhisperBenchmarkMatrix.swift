@@ -182,7 +182,8 @@ public enum WhisperBenchmarkMatrix {
         maximumChunkDurationOffset: TimeInterval,
         includeShortUtteranceCandidate: Bool = false
     ) -> [WhisperBenchmarkMatrixEntry] {
-        let variants = includeShortUtteranceCandidate
+        let variants =
+            includeShortUtteranceCandidate
             ? defaultVariants + [.shortWholeUtterance] : defaultVariants
         return variants.flatMap { variant in
             guard variant.usesExternalBoundaries else {
