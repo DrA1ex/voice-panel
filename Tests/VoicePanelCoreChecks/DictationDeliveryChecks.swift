@@ -74,6 +74,28 @@ let dictationDeliveryChecks: [CheckCase] = [
         }
         try expect(!ChromiumPasteCompatibility.requiresCopyFallback(applicationBundle: app), "affected version removed")
     },
+    CheckCase(name: "queued deliveries preserve order and cancellation preserves a submitted paste's settle window") {
+        var queue = PasteDeliveryQueue<String>()
+        queue.enqueue("first")
+        try expectEqual(queue.takeReady(at: 10), "first")
+        queue.recordPaste(at: 10)
+        queue.enqueue("second")
+        queue.enqueue("third")
+        try expectEqual(queue.takeReady(at: 10.02), nil)
+        try expectApproximatelyEqual(queue.remaining(at: 10.02), 0.08, accuracy: 0.000001)
+        try expectEqual(queue.takeReady(at: 10.11), "second")
+        queue.recordPaste(at: 10.11)
+        try expectEqual(queue.takeReady(at: 10.15), nil)
+        try expectEqual(queue.takeReady(at: 10.22), "third")
+
+        queue.recordPaste(at: 11)
+        queue.enqueue("cancelled")
+        queue.cancelPending()
+        try expectEqual(queue.remaining(at: 11.01), 0)
+        queue.enqueue("next session")
+        try expectEqual(queue.takeReady(at: 11.02), nil)
+        try expectEqual(queue.takeReady(at: 11.11), "next session")
+    },
     CheckCase(name: "clipboard ownership and target are checked before submitting paste") {
         var submissions = 0
         let lost = DictationDeliveryOutcome.afterWrite(ownsClipboard: false, targetMatches: true) {

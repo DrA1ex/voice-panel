@@ -12,7 +12,21 @@ final class DictationDeliveryService {
 
     private typealias ClipboardSnapshot = [[ClipboardRepresentation]]
     private var requestedAccessibility = false
-    private var settleGate = PasteSettleGate()
+    enum Mode {
+        case copy
+        case paste(target: DictationTarget?, restore: Bool)
+    }
+
+    private struct PendingDelivery {
+        let text: String
+        let mode: Mode
+        let isCurrent: @MainActor () -> Bool
+        let completion: @MainActor (DictationDeliveryOutcome) -> Void
+    }
+
+    private var deliveryQueue = PasteDeliveryQueue<PendingDelivery>()
+    private var drainTask: Task<Void, Never>?
+    private var isDraining = false
     private var restoration = ClipboardRestoreState<ClipboardSnapshot>()
     private var restorationTask: Task<Void, Never>?
 
@@ -25,25 +39,76 @@ final class DictationDeliveryService {
         )
     }
 
-    @discardableResult
-    func copy(_ text: String) -> Bool {
-        waitForPreviousPaste()
+    /// Deliver immediately when possible. A later write waits asynchronously
+    /// for the previous paste's settle window, preserving request order.
+    func submit(
+        _ text: String,
+        mode: Mode,
+        isCurrent: @escaping @MainActor () -> Bool,
+        completion: @escaping @MainActor (DictationDeliveryOutcome) -> Void = { _ in }
+    ) {
+        deliveryQueue.enqueue(
+            PendingDelivery(text: text, mode: mode, isCurrent: isCurrent, completion: completion)
+        )
+        drain()
+    }
+
+    func cancelPending() {
+        drainTask?.cancel()
+        drainTask = nil
+        deliveryQueue.cancelPending()
+    }
+
+    private func drain() {
+        guard !isDraining, drainTask == nil else { return }
+        isDraining = true
+        defer { isDraining = false }
+
+        while let request = deliveryQueue.takeReady(at: ProcessInfo.processInfo.systemUptime) {
+            guard request.isCurrent() else { continue }
+            let outcome: DictationDeliveryOutcome
+            switch request.mode {
+            case .copy:
+                outcome = DictationDeliveryOutcome(copied: copyNow(request.text))
+            case .paste(let target, let restore):
+                outcome = pasteNow(request.text, to: target, restore: restore)
+            }
+            if outcome == .pasteSubmitted {
+                deliveryQueue.recordPaste(at: ProcessInfo.processInfo.systemUptime)
+            }
+            request.completion(outcome)
+        }
+
+        let remaining = deliveryQueue.remaining(at: ProcessInfo.processInfo.systemUptime)
+        guard remaining > 0 else { return }
+        drainTask = Task { [weak self] in
+            do {
+                try await Task.sleep(for: .seconds(remaining))
+            } catch {
+                return
+            }
+            guard !Task.isCancelled, let self else { return }
+            self.drainTask = nil
+            self.drain()
+        }
+    }
+
+    private func copyNow(_ text: String) -> Bool {
         restorationTask?.cancel()
         restoration.invalidate()
         return writeText(text) != nil
     }
 
     /// Copy remains the fallback for an unavailable target or denied permission.
-    func paste(_ text: String, to target: DictationTarget?, restore: Bool) -> DictationDeliveryOutcome {
+    private func pasteNow(_ text: String, to target: DictationTarget?, restore: Bool) -> DictationDeliveryOutcome {
         guard !text.isEmpty else { return .failed }
-        waitForPreviousPaste()
         guard let target, target == Self.foregroundTarget() else {
-            return DictationDeliveryOutcome(copied: copy(text))
+            return DictationDeliveryOutcome(copied: copyNow(text))
         }
         if let bundle = NSWorkspace.shared.frontmostApplication?.bundleURL,
             ChromiumPasteCompatibility.requiresCopyFallback(applicationBundle: bundle)
         {
-            return DictationDeliveryOutcome(copied: copy(text))
+            return DictationDeliveryOutcome(copied: copyNow(text))
         }
         let trusted = AXIsProcessTrusted()
         if !trusted, !requestedAccessibility {
@@ -55,7 +120,7 @@ final class DictationDeliveryService {
             let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true),
             let up = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false)
         else {
-            return DictationDeliveryOutcome(copied: copy(text))
+            return DictationDeliveryOutcome(copied: copyNow(text))
         }
 
         let board = NSPasteboard.general
@@ -88,7 +153,6 @@ final class DictationDeliveryService {
             up.postToPid(target.processID)
         }
         guard outcome == .pasteSubmitted else { return outcome }
-        settleGate.record(at: ProcessInfo.processInfo.systemUptime)
 
         if let snapshot {
             let generation = restoration.record(snapshot: snapshot, changeCount: writtenChangeCount)
@@ -103,11 +167,6 @@ final class DictationDeliveryService {
             }
         }
         return outcome
-    }
-
-    private func waitForPreviousPaste() {
-        let remaining = settleGate.remaining(at: ProcessInfo.processInfo.systemUptime)
-        if remaining > 0 { Thread.sleep(forTimeInterval: remaining) }
     }
 
     private func writeText(

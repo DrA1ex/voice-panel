@@ -92,6 +92,36 @@ public struct PasteSettleGate {
     }
 }
 
+/// FIFO requests share the same settle gate. Removing pending work does not
+/// reset the gate: the target of an already posted paste still needs its window.
+public struct PasteDeliveryQueue<Work> {
+    private var gate = PasteSettleGate()
+    private var pending: [Work] = []
+
+    public init() {}
+
+    public mutating func enqueue(_ work: Work) {
+        pending.append(work)
+    }
+
+    public mutating func cancelPending() {
+        pending.removeAll()
+    }
+
+    public func remaining(at uptime: TimeInterval) -> TimeInterval {
+        pending.isEmpty ? 0 : gate.remaining(at: uptime)
+    }
+
+    public mutating func takeReady(at uptime: TimeInterval) -> Work? {
+        guard !pending.isEmpty, gate.remaining(at: uptime) == 0 else { return nil }
+        return pending.removeFirst()
+    }
+
+    public mutating func recordPaste(at uptime: TimeInterval) {
+        gate.record(at: uptime)
+    }
+}
+
 /// Chromium 155–156 can discard Cmd-V when racing its own pasteboard
 /// notification. Until a native workaround is verified, use Copy instead.
 public enum ChromiumPasteCompatibility {
