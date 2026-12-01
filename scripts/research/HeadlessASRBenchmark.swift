@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import VoicePanelCore
 
@@ -26,7 +27,7 @@ private struct BenchmarkMetadata: Encodable {
 
 @main
 @MainActor
-enum VoicePanelMain {
+enum HeadlessASRBenchmark {
     static func main() async throws {
         let args = CommandLine.arguments
         guard args.count == 4 else {
@@ -107,7 +108,15 @@ enum VoicePanelMain {
         // order effects. These are offline timings, not paced live latency.
         for fixture in manifest.fixtures {
             let audio = manifestURL.deletingLastPathComponent().appendingPathComponent(fixture.audio)
-            let decoded = try await AudioFileDecoder.decode(url: audio) { _ in }
+            let sourceBytes = try Data(contentsOf: audio)
+            let actualHash = SHA256.hash(data: sourceBytes).map { String(format: "%02x", $0) }.joined()
+            guard actualHash == fixture.sha256 else {
+                throw NSError(domain: "Fixture SHA-256 mismatch: \(fixture.id)", code: 2)
+            }
+            let snapshot = output.appendingPathComponent(UUID().uuidString).appendingPathExtension("wav")
+            try sourceBytes.write(to: snapshot, options: .atomic)
+            defer { try? FileManager.default.removeItem(at: snapshot) }
+            let decoded = try await AudioFileDecoder.decode(url: snapshot) { _ in }
             var runs: [RecognitionValidationRun] = []
             for pass in 0..<2 {
                 let variants: [WhisperBenchmarkVariant] = pass == 0
@@ -132,7 +141,7 @@ enum VoicePanelMain {
                             "vadThresholdDB": "-40",
                             "maxChunkSeconds": "5",
                             "hallucinationGuard": "true",
-                            "fixtureSHA256": fixture.sha256,
+                            "fixtureSHA256": actualHash,
                             "inferenceCount": String(execution.inferenceCount),
                         ]
                     )
@@ -160,7 +169,15 @@ enum VoicePanelMain {
                 notes: "Synthetic fixture SHA-256: \(fixture.sha256); offline CPU benchmark only.",
                 runs: runs
             )
-            try encoder.encode(report).write(to: output.appendingPathComponent(fixture.id + ".json"))
+            // The independently reviewed #18 report adds this optional field.
+            // Keep the research branch independent until #18 is integrated.
+            let encoded = try encoder.encode(report)
+            guard var object = try JSONSerialization.jsonObject(with: encoded) as? [String: Any] else {
+                throw NSError(domain: "Expected report JSON object", code: 3)
+            }
+            object["sourceAudioSHA256"] = actualHash
+            try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
+                .write(to: output.appendingPathComponent(fixture.id + ".json"))
         }
     }
 }
