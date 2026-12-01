@@ -14,6 +14,13 @@ the macOS application; and type-checks runtime bridges. The project uses the
 `VoicePanelCoreChecks` executable for core regression checks rather than relying
 on `swift test` alone.
 
+The shared **VoicePanel validation** GitHub Actions workflow runs the same
+command on macOS 15 for pull requests targeting `main` (including drafts),
+pushes to `main`, and manual runs. Existing PRs can trigger it by updating
+their branches after the workflow is merged. A passing run does not replace
+manual microphone, Accessibility, model accuracy, or UI checks on supported
+hardware.
+
 When preparing changed Swift sources, format first:
 
 ```bash
