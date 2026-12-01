@@ -2087,8 +2087,12 @@ final class TranscriptionCoordinator {
     }
 
     func pasteLastDictation() {
-        guard !state.phase.isRecordingRelated, !lastDictation.isEmpty else { return }
-        dictationDelivery.paste(lastDictation, to: DictationDeliveryService.foregroundTarget(), restore: true)
+        guard settings.pasteLastEnabled, !state.phase.isRecordingRelated, !lastDictation.isEmpty else { return }
+        _ = dictationDelivery.paste(lastDictation, to: DictationDeliveryService.foregroundTarget(), restore: true)
+    }
+
+    func clearLastDictationIfDisabled() {
+        if !settings.pasteLastEnabled { lastDictation = "" }
     }
 
     func copyFromTranscriptWindow() {
@@ -2306,7 +2310,9 @@ final class TranscriptionCoordinator {
                 // already contain this result when the green state appears.
                 switch behavior {
                 case .paste, .pasteAndRestore:
-                    if dictationDelivery.paste(currentResultText, to: dictationTarget, restore: behavior == .pasteAndRestore) {
+                    if dictationDelivery.paste(
+                        currentResultText, to: dictationTarget, restore: behavior == .pasteAndRestore
+                    ) {
                         deliveryStatus = "Pasted"
                     }
                     state.statusMessage = deliveryStatus

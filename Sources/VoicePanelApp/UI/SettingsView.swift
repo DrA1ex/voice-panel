@@ -3444,7 +3444,8 @@ struct SettingsView: View {
                 }
             }
             Text(
-                "Paste requires Accessibility permission and only targets the app active when recording began. If unavailable, the text is copied. Menu recordings retain their existing review options."
+                "Paste requires Accessibility permission and only targets the app active when recording began. "
+                    + "If unavailable, the text is copied. Menu recordings retain their existing review options."
             )
             .font(.caption)
             .foregroundStyle(.secondary)

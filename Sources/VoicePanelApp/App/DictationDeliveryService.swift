@@ -5,7 +5,13 @@ import VoicePanelCore
 
 @MainActor
 final class DictationDeliveryService {
-    private typealias ClipboardSnapshot = [[NSPasteboard.PasteboardType: Data]]
+    private struct ClipboardRepresentation {
+        let type: NSPasteboard.PasteboardType
+        let data: Data
+    }
+
+    private typealias ClipboardSnapshot = [[ClipboardRepresentation]]
+    private var requestedAccessibility = false
     private var restoration = ClipboardRestoreState<ClipboardSnapshot>()
     private var restorationTask: Task<Void, Never>?
 
@@ -32,7 +38,8 @@ final class DictationDeliveryService {
             return false
         }
         let trusted = AXIsProcessTrusted()
-        if !trusted {
+        if !trusted, !requestedAccessibility {
+            requestedAccessibility = true
             let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
             _ = AXIsProcessTrustedWithOptions(options)
         }
@@ -75,13 +82,19 @@ final class DictationDeliveryService {
                 guard !Task.isCancelled, let self else { return }
                 guard let original = self.restoration.take(generation: generation, changeCount: board.changeCount)
                 else { return }
-                let items = original.map { representations in
+                var items: [NSPasteboardItem] = []
+                for representations in original {
                     let item = NSPasteboardItem()
-                    for (type, data) in representations { item.setData(data, forType: type) }
-                    return item
+                    for representation in representations {
+                        guard item.setData(representation.data, forType: representation.type) else { return }
+                    }
+                    items.append(item)
                 }
+                guard board.changeCount == writtenChangeCount else { return }
                 board.clearContents()
-                if !items.isEmpty { board.writeObjects(items) }
+                if !items.isEmpty, !board.writeObjects(items) {
+                    _ = self.writeText(text)
+                }
             }
         }
         return true
@@ -95,12 +108,15 @@ final class DictationDeliveryService {
 
     private static func capture(_ board: NSPasteboard) -> ClipboardSnapshot? {
         let changeCount = board.changeCount
+        guard let items = board.pasteboardItems else {
+            return (board.types ?? []).isEmpty && board.changeCount == changeCount ? [] : nil
+        }
         var snapshot: ClipboardSnapshot = []
-        for item in board.pasteboardItems ?? [] {
-            var representations: [NSPasteboard.PasteboardType: Data] = [:]
+        for item in items {
+            var representations: [ClipboardRepresentation] = []
             for type in item.types {
                 guard let data = item.data(forType: type) else { return nil }
-                representations[type] = data
+                representations.append(ClipboardRepresentation(type: type, data: data))
             }
             snapshot.append(representations)
         }

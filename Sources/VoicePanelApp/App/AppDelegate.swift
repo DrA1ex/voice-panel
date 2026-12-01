@@ -501,6 +501,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func registerHotKey() {
+        coordinator?.clearLastDictationIfDisabled()
         hotKey.register(
             preset: settings.hotKeyPreset,
             onPressed: { [weak self] in self?.handleHotKeyPressed() },
