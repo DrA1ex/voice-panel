@@ -145,6 +145,7 @@ struct SettingsView: View {
     }
 
     @State private var selectedPage: SettingsPage = .general
+    @State private var newApplicationBundleIdentifier = ""
     @State private var devices: [AudioInputDevice] = []
     @State private var appleSpeechLanguages: [RecognitionLanguageOption] = []
     @State private var whisperLanguages: [RecognitionLanguageOption] = []
@@ -152,7 +153,7 @@ struct SettingsView: View {
     @State private var speechAuthorizationStatus = SFSpeechRecognizer.authorizationStatus()
     @State private var showsInstalledModels = false
     @State private var asksToDisableHistory = false
-    @State private var asksToEnableOutputScript = false
+    @State private var reviewedOutputScript: CustomOutputTransformation.Configuration?
     @State private var showsContextEditor = false
     @State private var showsVocabularyEditor = false
     @State private var showsSaveRecognitionPreset = false
@@ -293,15 +294,21 @@ struct SettingsView: View {
         }
         .confirmationDialog(
             "Trust this output script?",
-            isPresented: $asksToEnableOutputScript
-        ) {
+            isPresented: Binding(
+                get: { reviewedOutputScript != nil },
+                set: { if !$0 { reviewedOutputScript = nil } }
+            ),
+            presenting: reviewedOutputScript
+        ) { reviewed in
             Button("Trust and Enable", role: .destructive) {
-                settings.outputScriptEnabled = true
+                settings.authorizeOutputScript(reviewed)
             }
             Button("Cancel", role: .cancel) {}
-        } message: {
+        } message: { reviewed in
             Text(
-                "This executable receives your completed transcript, can access your files and network, and is not sandboxed. Enable only code you trust, including future changes to the executable at this path."
+                verbatim:
+                    "This executable receives your completed transcript, can access your files and network, and is not sandboxed. Enable only code you trust, including future changes to the executable at this path."
+                    + "\n\nExecutable: \(String(reflecting: reviewed.executablePath))\nArguments: \(reviewed.arguments)"
             )
         }
         .confirmationDialog(
@@ -347,6 +354,7 @@ struct SettingsView: View {
                     case .workflow:
                         recordingSection
                         completionSection
+                        applicationProfilesSection
                         compactPanelSection
                     case .history:
                         historySection
@@ -2306,14 +2314,14 @@ struct SettingsView: View {
                     get: { settings.outputScriptEnabled },
                     set: { enabled in
                         if enabled {
-                            asksToEnableOutputScript = true
+                            reviewedOutputScript = settings.outputScriptConfiguration
                         } else {
                             settings.outputScriptEnabled = false
                         }
                     }
                 )
             )
-            .disabled(!settings.outputScriptPath.hasPrefix("/"))
+            .disabled(!settings.outputScriptEnabled && !settings.outputScriptConfiguration.hasValidExecutableCommand)
             Text(
                 "Receives completed dictations and imports on stdin, returns text on stdout. May access files or network. Timeout: 5 seconds. Changed output requires review; errors keep the original. Editing the command revokes approval and cancels a running script."
             )
@@ -3506,16 +3514,105 @@ struct SettingsView: View {
                     Text(behavior.title).tag(behavior)
                 }
             }
+            Toggle("Paste last dictation (⌃⌥⇧V)", isOn: $settings.pasteLastEnabled)
+                .onChange(of: settings.pasteLastEnabled) { _, _ in onHotKeyChanged() }
             Picker("Menu recording", selection: $settings.menuCompletionBehavior) {
                 ForEach(AppSettings.MenuCompletionBehavior.allCases) { behavior in
                     Text(behavior.title).tag(behavior)
                 }
             }
             Text(
-                "Hot-key results are copied automatically after all queued chunks finish. Menu recordings can remain in the compact result or open directly in the editor."
+                "Paste requires Accessibility permission and only targets the app active when recording began. "
+                    + "If unavailable, the text is copied. Menu recordings retain their existing review options."
             )
             .font(.caption)
             .foregroundStyle(.secondary)
+        }
+    }
+
+    private var applicationProfilesSection: some View {
+        Section("Application profiles") {
+            HStack {
+                TextField("Bundle ID (e.g. com.apple.TextEdit)", text: $newApplicationBundleIdentifier)
+                Button("Add") {
+                    let identifier = newApplicationBundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !identifier.isEmpty, settings.applicationDictationProfiles[identifier] == nil else { return }
+                    settings.applicationDictationProfiles[identifier] = ApplicationDictationProfile()
+                    newApplicationBundleIdentifier = ""
+                }
+                .disabled(newApplicationBundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            ForEach(settings.applicationDictationProfiles.keys.sorted(), id: \.self) { identifier in
+                applicationProfileRow(identifier)
+            }
+            Text(
+                "Profiles are selected once at recording start. Unmapped apps use global settings. "
+                    + "Backend and model selection remain global."
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+    }
+
+    private func applicationProfileRow(_ identifier: String) -> some View {
+        let profile = Binding<ApplicationDictationProfile>(
+            get: { settings.applicationDictationProfiles[identifier] ?? ApplicationDictationProfile() },
+            set: {
+                guard settings.applicationDictationProfiles[identifier] != nil else { return }
+                settings.applicationDictationProfiles[identifier] = $0
+            }
+        )
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(identifier).font(.headline)
+                Spacer()
+                Button("Remove", role: .destructive) {
+                    settings.applicationDictationProfiles.removeValue(forKey: identifier)
+                }
+            }
+            Picker("Recognition profile", selection: profile.recognitionProfileKey) {
+                Text("Global").tag(String?.none)
+                ForEach(RecognitionProfileID.allCases.filter(\.isBuiltIn)) { item in
+                    Text(item.title).tag(Optional(item.rawValue))
+                }
+                ForEach(settings.savedRecognitionPresets) { preset in
+                    Text(preset.name).tag(Optional(preset.id.uuidString))
+                }
+                if let key = profile.wrappedValue.recognitionProfileKey,
+                    !RecognitionProfileID.allCases.contains(where: { $0.isBuiltIn && $0.rawValue == key }),
+                    !settings.savedRecognitionPresets.contains(where: { $0.id.uuidString == key })
+                {
+                    Text("Unavailable (uses global)").tag(Optional(key))
+                }
+            }
+            Picker("Hot-key completion", selection: profile.hotKeyCompletion) {
+                Text("Global").tag(String?.none)
+                ForEach(AppSettings.HotKeyCompletionBehavior.allCases) { item in
+                    Text(item.title).tag(Optional(item.rawValue))
+                }
+            }
+            Picker("Menu completion", selection: profile.menuCompletion) {
+                Text("Global").tag(String?.none)
+                ForEach(AppSettings.MenuCompletionBehavior.allCases) { item in
+                    Text(item.title).tag(Optional(item.rawValue))
+                }
+            }
+            Toggle(
+                "Override vocabulary",
+                isOn: Binding(
+                    get: { profile.wrappedValue.vocabulary != nil },
+                    set: { profile.wrappedValue.vocabulary = $0 ? settings.recognitionVocabulary : nil }
+                )
+            )
+            if profile.wrappedValue.vocabulary != nil {
+                TextField(
+                    "Vocabulary (comma-separated)",
+                    text: Binding(
+                        get: { profile.wrappedValue.vocabulary ?? "" },
+                        set: { profile.wrappedValue.vocabulary = $0 }
+                    )
+                )
+            }
         }
     }
 

@@ -18,7 +18,8 @@ do not send audio or transcript text to a hosted transcription service.
 ## Optional output script
 
 Advanced → Output Script is experimental and disabled by default. Enabling
-a user-selected executable requires explicit trust confirmation. It receives
+a user-selected executable requires explicit trust confirmation for the displayed
+path and arguments. Approval is rejected if the command has changed. It receives
 completed transcript text on stdin and may access your files or network; it
 is not sandboxed. No hosted provider is built in. Changing the command
 revokes approval and cancels an active script. Only enable trusted code, including future changes at the
@@ -96,9 +97,21 @@ or deleted with history. During recovery, audio is re-encrypted with the new his
 ciphertext is deleted. Interrupted recovery can be retried without losing the
 recovered audio.
 
+## Application profiles
+
+Optional application profiles use only the foreground application's bundle ID
+at recording start. Configured mappings and vocabulary are stored as ordinary
+local preferences; no window content, website URL, or document text is read.
+Global preferences are not modified when a profile is selected.
+
 ## Clipboard
 
 Automatic completion and Copy place transcript text on the macOS clipboard.
+Optional automatic paste requires Accessibility permission only when used; it
+checks the foreground application identity and sends Command-V, never Return.
+Paste & Restore holds clipboard representations temporarily in memory. The
+optional paste-last shortcut retains the last successful dictation in memory
+for the current app session, independently of encrypted history.
 Once copied, text is outside VoicePanel's encrypted history. Clipboard managers,
 other applications, and system clipboard features may retain it independently.
 

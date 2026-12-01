@@ -38,6 +38,12 @@ For the combined release validation:
 checks. On non-macOS hosts, app-only checks cannot run and the core encryption
 compatibility target needs system OpenSSL/libcrypto.
 
+The native dictation clipboard checks use an isolated named NSPasteboard to
+exercise real multi-item text/RTF/file/binary restoration, external change
+protection, and empty clipboard restoration. They are part of the standard
+suite; run them independently with `./scripts/internal/check-dictation-clipboard.sh`.
+They do not post keyboard events or modify the user's general clipboard.
+
 ## UI regression suite
 
 Full Xcode is required. Select its developer directory if Command Line Tools
