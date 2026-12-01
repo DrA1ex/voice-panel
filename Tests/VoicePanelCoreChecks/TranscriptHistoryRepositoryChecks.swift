@@ -349,7 +349,7 @@ let transcriptHistoryRepositoryChecks: [CheckCase] = [
         try expectEqual(encoded.count, 56)
         let decoded = HistoryAudioPCM.decode(encoded)
         guard let decoded else { throw CheckFailure(description: "invalid WAV") }
-        try expectEqual(decoded, [-1, -0.5, 0, 0.5, 32767.0 / 32768.0, 0])
+        try expectEqual(decoded, [-1, -0.5, 0, 0.5, Float(32_767) / 32_768, 0])
         try expectEqual(HistoryAudioPCM.encode(samples: input, maximumBytes: 55), nil)
         var malformed = encoded
         malformed[22] = 2
