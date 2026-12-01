@@ -78,6 +78,7 @@ private enum WhisperFileImportExecutorChecks {
             try await checkPreparationFailureFallsBackOnce()
             try await checkRuntimeFailureFallsBackOnce()
             try await checkFallbackWaitsForEngineDrain()
+            try await checkCancellationDuringFallbackDrain()
             try await checkCancellationNeverFallsBack()
             try await checkSecondPreparationFailureSurfaces()
             try await checkSegmentedFallbackFailureSurfaces()
@@ -213,6 +214,39 @@ private enum WhisperFileImportExecutorChecks {
         else { throw CheckFailure("missing drain or fallback event") }
         try require(drainIndex < fallbackIndex, "fallback started before the first engine drained")
         try require(recorder.prepareCount == 2, "fallback prepared an unexpected number of engines")
+    }
+
+    @MainActor
+    private static func checkCancellationDuringFallbackDrain() async throws {
+        let recorder = Recorder()
+        let task = Task {
+            try await WhisperFileImportExecutor.execute(
+                route: .continuousFullAudio,
+                prepareEngine: { _ in
+                    recorder.prepareCount += 1
+                    return recorder.prepareCount
+                },
+                decode: { [Float](repeating: 0.25, count: 4) },
+                transcribeContinuous: { _, _ in .failed },
+                transcribeSegmented: { _, _, _ in recorder.segmentedCount += 1 },
+                cancelEngine: { _ in
+                    recorder.events.append("cancel-engine")
+                    withUnsafeCurrentTask { $0?.cancel() }
+                    await Task.yield()
+                    recorder.events.append("engine-drained")
+                },
+                beginFallback: { _ in recorder.fallbackCount += 1 }
+            )
+        }
+        do {
+            _ = try await task.value
+            throw CheckFailure("cancellation during drain was swallowed")
+        } catch is CancellationError {
+        }
+        try require(recorder.events == ["cancel-engine", "engine-drained"], "cleanup did not finish")
+        try require(recorder.prepareCount == 1, "cancelled import prepared another engine")
+        try require(recorder.fallbackCount == 0, "cancelled import entered fallback")
+        try require(recorder.segmentedCount == 0, "cancelled import segmented audio")
     }
 
     @MainActor
