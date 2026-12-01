@@ -71,9 +71,11 @@ final class DictationDeliveryService {
             restoration.invalidate()
             snapshot = nil
         }
-        guard let writtenChangeCount = writeText(
-            text, previous: snapshot, expectedChangeCount: previousChangeCount
-        ) else { return .failed }
+        guard
+            let writtenChangeCount = writeText(
+                text, previous: snapshot, expectedChangeCount: previousChangeCount
+            )
+        else { return .failed }
 
         down.flags = .maskCommand
         up.flags = .maskCommand
