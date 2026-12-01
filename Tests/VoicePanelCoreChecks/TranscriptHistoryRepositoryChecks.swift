@@ -390,4 +390,63 @@ let transcriptHistoryRepositoryChecks: [CheckCase] = [
         let expectedAudio = HistoryAudioPCM.encode(samples: expected, maximumBytes: 1024)
         try expectEqual(HistoryAudioPCM.decode(audio), expectedAudio.flatMap(HistoryAudioPCM.decode))
     },
+
+    CheckCase(name: "History audio key rotation preserves archived audio and shares one storage cap") {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let audioDirectory = directory.appendingPathComponent("audio", isDirectory: true)
+        let oldHistory = TranscriptHistoryRepository(
+            fileURL: directory.appendingPathComponent("old.enc"),
+            encryptionKey: Data(repeating: 1, count: 32)
+        )
+        let newHistory = TranscriptHistoryRepository(
+            fileURL: directory.appendingPathComponent("new.enc"),
+            encryptionKey: Data(repeating: 2, count: 32)
+        )
+        let oldAudio = try oldHistory.makeAudioRepository(
+            directory: audioDirectory, namespace: "old",
+            maximumRecordingBytes: 32, maximumStorageBytes: 200
+        )
+        let newAudio = try newHistory.makeAudioRepository(
+            directory: audioDirectory, namespace: "new",
+            maximumRecordingBytes: 32, maximumStorageBytes: 200
+        )
+        let audio = Data(repeating: 7, count: 32)
+        let id = UUID()
+        let stored = try oldAudio.store(audio, for: id)
+        try expectEqual(stored, .stored)
+        try newAudio.prune(keeping: [])
+        let archived = try oldAudio.load(for: id)
+        try expectEqual(archived, audio)
+        let newIDs = try newAudio.availableRecordIDs()
+        try expectEqual(newIDs, [])
+        let copied = try newAudio.store(audio, for: id)
+        try expectEqual(copied, .stored)
+        let rejected = try newAudio.store(audio, for: UUID())
+        try expectEqual(rejected, .capacityExceeded)
+        try newAudio.pruneObsoleteNamespaces(keeping: ["new", "old"])
+        let retainedArchive = try oldAudio.availableRecordIDs()
+        try expectEqual(retainedArchive, [id])
+        try newAudio.pruneObsoleteNamespaces(keeping: ["new"])
+        let removedArchive = try oldAudio.availableRecordIDs()
+        try expectEqual(removedArchive, [])
+        let recovered = try newAudio.load(for: id)
+        try expectEqual(recovered, audio)
+    },
+    CheckCase(name: "Plaintext legacy history cannot create an audio encryption store") {
+        let repository = TranscriptHistoryRepository(
+            fileURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        )
+        var rejected = false
+        do {
+            _ = try repository.makeAudioRepository(
+                directory: FileManager.default.temporaryDirectory, namespace: "legacy",
+                maximumRecordingBytes: 32, maximumStorageBytes: 200
+            )
+        } catch {
+            rejected = true
+        }
+        try expect(rejected, "audio retention must require encrypted history")
+    },
 ]

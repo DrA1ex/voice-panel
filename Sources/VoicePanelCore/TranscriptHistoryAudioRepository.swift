@@ -11,12 +11,14 @@ public final class TranscriptHistoryAudioRepository: @unchecked Sendable {
 
     public enum StorageError: Error {
         case invalidKey
+        case invalidNamespace
         case invalidPayload
     }
 
     private static let magic = Data("VPA1".utf8)
     private static let overhead = 4 + 28 + 36
     private let directory: URL
+    private let namespace: String
     private let key: Data
     private let maximumRecordingBytes: Int
     private let maximumStorageBytes: Int
@@ -24,16 +26,19 @@ public final class TranscriptHistoryAudioRepository: @unchecked Sendable {
 
     public init(
         directory: URL,
+        namespace: String = "",
         key: Data,
         maximumRecordingBytes: Int,
         maximumStorageBytes: Int
     ) throws {
         guard key.count == 32 else { throw StorageError.invalidKey }
+        guard Self.validNamespace(namespace) else { throw StorageError.invalidNamespace }
         guard maximumRecordingBytes > 0,
             maximumRecordingBytes <= Int(Int32.max) - Self.overhead,
             maximumStorageBytes >= 0
         else { throw StorageError.invalidPayload }
         self.directory = directory
+        self.namespace = namespace
         self.key = key
         self.maximumRecordingBytes = maximumRecordingBytes
         self.maximumStorageBytes = maximumStorageBytes
@@ -45,14 +50,17 @@ public final class TranscriptHistoryAudioRepository: @unchecked Sendable {
         defer { lock.unlock() }
 
         let url = fileURL(for: id)
-        if FileManager.default.fileExists(atPath: url.path) { return .alreadyStored }
+        if FileManager.default.fileExists(atPath: url.path) {
+            _ = try fileSize(url)
+            return .alreadyStored
+        }
         guard !audio.isEmpty, audio.count <= maximumRecordingBytes else {
             return .capacityExceeded
         }
 
         let required = audio.count + Self.overhead
         var available = maximumStorageBytes
-        for (_, existingURL) in try files() {
+        for existingURL in try files() {
             let size = try fileSize(existingURL)
             guard size <= available else { return .capacityExceeded }
             available -= size
@@ -102,26 +110,67 @@ public final class TranscriptHistoryAudioRepository: @unchecked Sendable {
     public func prune(keeping ids: Set<UUID>) throws {
         lock.lock()
         defer { lock.unlock() }
-        for (id, url) in try files() where !ids.contains(id) {
+        for url in try files() {
+            guard let identity = Self.identity(for: url), identity.namespace == namespace,
+                !ids.contains(identity.id)
+            else { continue }
+            try FileManager.default.removeItem(at: url)
+        }
+    }
+
+    public func availableRecordIDs() throws -> Set<UUID> {
+        lock.lock()
+        defer { lock.unlock() }
+
+        var ids = Set<UUID>()
+        for url in try files() {
+            guard let identity = Self.identity(for: url), identity.namespace == namespace else { continue }
+            _ = try fileSize(url)
+            ids.insert(identity.id)
+        }
+        return ids
+    }
+
+    /// The caller must retain every key namespace that still has a recovery
+    /// archive. Storage accounting always includes all namespaces in the directory.
+    public func pruneObsoleteNamespaces(keeping namespaces: Set<String>) throws {
+        lock.lock()
+        defer { lock.unlock() }
+
+        for url in try files() {
+            guard let identity = Self.identity(for: url), !namespaces.contains(identity.namespace)
+            else { continue }
             try FileManager.default.removeItem(at: url)
         }
     }
 
     private func fileURL(for id: UUID) -> URL {
-        directory.appendingPathComponent(id.uuidString.lowercased() + ".vpa")
+        let prefix = namespace.isEmpty ? "" : namespace + "--"
+        return directory.appendingPathComponent(prefix + id.uuidString.lowercased() + ".vpa")
     }
 
-    private func files() throws -> [(UUID, URL)] {
+    private func files() throws -> [URL] {
         guard FileManager.default.fileExists(atPath: directory.path) else { return [] }
         return try FileManager.default.contentsOfDirectory(
             at: directory,
             includingPropertiesForKeys: nil
-        ).compactMap { url in
-            guard url.pathExtension == "vpa",
-                let id = UUID(uuidString: url.deletingPathExtension().lastPathComponent)
-            else { return nil }
-            return (id, url)
-        }
+        ).filter { $0.pathExtension == "vpa" }
+    }
+
+    private static func validNamespace(_ namespace: String) -> Bool {
+        namespace.utf8.count <= 64 && !namespace.contains("--")
+            && namespace.utf8.allSatisfy {
+                (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45
+            }
+    }
+
+    private static func identity(for url: URL) -> (namespace: String, id: UUID)? {
+        let parts = url.deletingPathExtension().lastPathComponent.components(separatedBy: "--")
+        if parts.count == 1, let id = UUID(uuidString: parts[0]) { return ("", id) }
+        guard parts.count == 2, validNamespace(parts[0]), !parts[0].isEmpty,
+            let id = UUID(uuidString: parts[1])
+        else { return nil }
+        return (parts[0], id)
     }
 
     private func fileSize(_ url: URL) throws -> Int {

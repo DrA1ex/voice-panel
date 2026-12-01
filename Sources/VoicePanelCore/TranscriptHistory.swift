@@ -71,6 +71,22 @@ public final class TranscriptHistoryRepository: @unchecked Sendable {
         decoder.dateDecodingStrategy = .iso8601
     }
 
+    public func makeAudioRepository(
+        directory: URL,
+        namespace: String,
+        maximumRecordingBytes: Int,
+        maximumStorageBytes: Int
+    ) throws -> TranscriptHistoryAudioRepository {
+        guard let encryptionKey else { throw TranscriptHistoryRepositoryError.missingEncryptionKey }
+        return try TranscriptHistoryAudioRepository(
+            directory: directory,
+            namespace: namespace,
+            key: encryptionKey,
+            maximumRecordingBytes: maximumRecordingBytes,
+            maximumStorageBytes: maximumStorageBytes
+        )
+    }
+
     public func load() throws -> [TranscriptHistoryRecord] {
         lock.lock()
         defer { lock.unlock() }
