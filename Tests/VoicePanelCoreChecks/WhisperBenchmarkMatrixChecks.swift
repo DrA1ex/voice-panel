@@ -16,6 +16,90 @@ let whisperBenchmarkMatrixChecks: [CheckCase] = [
             ]
         )
     },
+    CheckCase(name: "short whole-utterance benchmark is opt-in and round trips") {
+        let baseline = WhisperBenchmarkMatrix.make(
+            edgePaddings: [0],
+            maximumChunkDurationOffset: 0
+        )
+        let experiment = WhisperBenchmarkMatrix.make(
+            edgePaddings: [0],
+            maximumChunkDurationOffset: 0,
+            includeShortUtteranceCandidate: true
+        )
+        try expectEqual(Array(experiment.dropLast()), baseline)
+        let candidate = try requireShortUtteranceEntry(experiment.last)
+        try expectEqual(candidate.variant, .shortWholeUtterance)
+        let encoded = try JSONEncoder().encode(candidate)
+        try expectEqual(
+            JSONDecoder().decode(WhisperBenchmarkMatrixEntry.self, from: encoded),
+            candidate
+        )
+    },
+    CheckCase(name: "short whole utterance preserves contiguous PCM across pauses") {
+        let samples: [Float] = [0, 1, 2, 0, 0, 3, 4, 0, 0, 0]
+        let chunks = [
+            AudioChunk(
+                samples: [1, 2],
+                sampleRate: 1,
+                boundaryReason: .silence,
+                speechRange: 0..<2,
+                speechEvidenceAnalyzed: true,
+                captureTimeRange: 1..<3
+            ),
+            AudioChunk(
+                samples: [3, 4],
+                sampleRate: 1,
+                boundaryReason: .stopped,
+                speechRange: 0..<2,
+                speechEvidenceAnalyzed: true,
+                captureTimeRange: 5..<7
+            ),
+        ]
+        let baseline = shortUtteranceBaseline(chunks: chunks, duration: 10)
+        let result = RecognitionShortUtteranceExperiment.candidate(
+            samples: samples,
+            sampleRate: 1,
+            baseline: baseline
+        )
+        try expectEqual(result.chunks.count, 1)
+        try expectEqual(result.chunks.first?.samples, samples)
+        try expectEqual(result.chunks.first?.speechRange, 1..<7)
+        try expectEqual(result.chunks.first?.boundaryReason, .stopped)
+        try expectEqual(result.summary.chunks.count, 1)
+        try expectEqual(result.summary.capturedDuration, 10)
+    },
+    CheckCase(name: "whole utterance leaves long recordings and uncertain evidence unchanged") {
+        let known = AudioChunk(
+            samples: [1, 2],
+            sampleRate: 1,
+            boundaryReason: .silence,
+            speechRange: 0..<2,
+            speechEvidenceAnalyzed: true,
+            captureTimeRange: 0..<2
+        )
+        let unknown = AudioChunk(samples: [1], sampleRate: 1, boundaryReason: .stopped)
+        let silence = AudioChunk(
+            samples: [0],
+            sampleRate: 1,
+            boundaryReason: .stopped,
+            speechEvidenceAnalyzed: true,
+            captureTimeRange: 0..<1
+        )
+        for (samples, baseline) in [
+            (Array(repeating: Float(1), count: 11), shortUtteranceBaseline(chunks: [known], duration: 11)),
+            ([Float(1), 2], shortUtteranceBaseline(chunks: [unknown], duration: 2)),
+            ([Float(0)], shortUtteranceBaseline(chunks: [silence], duration: 1)),
+            ([Float(0)], shortUtteranceBaseline(chunks: [], duration: 1)),
+        ] {
+            let result = RecognitionShortUtteranceExperiment.candidate(
+                samples: samples,
+                sampleRate: 1,
+                baseline: baseline
+            )
+            try expectEqual(result.chunks, baseline.chunks)
+            try expectEqual(result.summary, baseline.summary)
+        }
+    },
     CheckCase(name: "Whisper benchmark edge padding expands only segmented variants") {
         let matrix = WhisperBenchmarkMatrix.make(
             edgePaddings: [0, 0.4, 1.0],
@@ -170,3 +254,31 @@ let whisperBenchmarkMatrixChecks: [CheckCase] = [
         )
     },
 ]
+
+private func requireShortUtteranceEntry(
+    _ entry: WhisperBenchmarkMatrixEntry?
+) throws -> WhisperBenchmarkMatrixEntry {
+    guard let entry else { throw CheckFailure(description: "missing experimental matrix entry") }
+    return entry
+}
+
+private func shortUtteranceBaseline(
+    chunks: [AudioChunk],
+    duration: TimeInterval
+) -> RecognitionPipelineValidator.Result {
+    RecognitionPipelineValidator.Result(
+        chunks: chunks,
+        summary: RecognitionPipelineValidationSummary(
+            capturedDuration: duration,
+            minimumAcceptedDuration: 0,
+            acceptedByRecordingPolicy: true,
+            chunks: chunks.map {
+                RecognitionPipelineValidationChunk(
+                    boundaryReason: $0.boundaryReason,
+                    duration: $0.duration,
+                    speechDuration: Double($0.speechRange?.count ?? 0) / $0.sampleRate
+                )
+            }
+        )
+    )
+}
