@@ -1,0 +1,43 @@
+# Temporary branch-specific validation. Remove before merging.
+name: Epic D issue 13 macOS validation
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+concurrency:
+  group: epic-d-issue-13-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  checks:
+    if: github.head_ref == 'agent-d/issue-13-application-profiles'
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain information
+        run: |
+          uname -m
+          sw_vers
+          xcodebuild -version
+          xcrun swift --version
+      - name: Full project validation (includes native release compilation)
+        id: suite
+        run: ./scripts/test.sh
+      - name: Native release compilation if full suite failed
+        id: native
+        if: ${{ !cancelled() && steps.suite.outcome == 'failure' }}
+        run: ./scripts/internal/macos-app-check.sh
+      - name: Existing macOS UI regression suite
+        if: ${{ !cancelled() && (steps.suite.outcome == 'success' || steps.native.outcome == 'success') }}
+        run: ./scripts/test-ui.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: epic-d-issue-13-ui-results
+          path: |
+            .build/ui-tests/*.log
+            .build/ui-tests/*.xcresult
+          if-no-files-found: ignore
+          retention-days: 7
