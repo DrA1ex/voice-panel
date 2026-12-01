@@ -19,10 +19,19 @@ public struct CustomOutputTransformation: Sendable {
 
         /// Approval covers the exact executable path and argv, not canonically equivalent strings.
         public func canAuthorizeExecutable(matching reviewed: Configuration) -> Bool {
-            hasValidExecutableCommand
-                && executablePath.utf8.elementsEqual(reviewed.executablePath.utf8)
-                && arguments.count == reviewed.arguments.count
-                && zip(arguments, reviewed.arguments).allSatisfy { $0.0.utf8.elementsEqual($0.1.utf8) }
+            hasValidExecutableCommand && matchesCommand(reviewed)
+        }
+
+        public static func == (lhs: Configuration, rhs: Configuration) -> Bool {
+            lhs.enabled == rhs.enabled && lhs.allowsExecutable == rhs.allowsExecutable
+                && lhs.matchesCommand(rhs) && lhs.timeoutMilliseconds == rhs.timeoutMilliseconds
+                && lhs.protectedTerms == rhs.protectedTerms
+        }
+
+        private func matchesCommand(_ other: Configuration) -> Bool {
+            executablePath.utf8.elementsEqual(other.executablePath.utf8)
+                && arguments.count == other.arguments.count
+                && zip(arguments, other.arguments).allSatisfy { $0.0.utf8.elementsEqual($0.1.utf8) }
         }
     }
 

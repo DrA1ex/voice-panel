@@ -58,9 +58,11 @@ let customOutputTransformationChecks: [CheckCase] = [
         var current = reviewed
         current.executablePath = "/tmp/" + decomposed
         try expect(!current.canAuthorizeExecutable(matching: reviewed), "different path bytes approved")
+        try expect(current != reviewed, "snapshot equality ignored path bytes")
         current = reviewed
         current.arguments = [decomposed]
         try expect(!current.canAuthorizeExecutable(matching: reviewed), "different argument bytes approved")
+        try expect(current != reviewed, "snapshot equality ignored argument bytes")
     },
     CheckCase(name: "invalid executable cannot receive trust approval") {
         var command = scriptConfiguration("cat")

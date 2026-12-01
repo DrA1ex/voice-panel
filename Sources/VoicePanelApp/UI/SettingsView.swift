@@ -305,9 +305,10 @@ struct SettingsView: View {
             Button("Cancel", role: .cancel) {}
         } message: { reviewed in
             Text(
-                "This executable receives your completed transcript, can access your files and network, and is not sandboxed. Enable only code you trust, including future changes to the executable at this path."
+                verbatim:
+                    "This executable receives your completed transcript, can access your files and network, and is not sandboxed. Enable only code you trust, including future changes to the executable at this path."
+                    + "\n\nExecutable: \(String(reflecting: reviewed.executablePath))\nArguments: \(reviewed.arguments)"
             )
-            Text(verbatim: "Executable: \(String(reflecting: reviewed.executablePath))\nArguments: \(reviewed.arguments)")
         }
         .confirmationDialog(
             "Disable and delete transcript history?",
