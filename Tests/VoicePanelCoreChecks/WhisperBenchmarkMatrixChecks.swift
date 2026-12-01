@@ -88,6 +88,8 @@ let whisperBenchmarkMatrixChecks: [CheckCase] = [
             ([Float(1), 2], shortUtteranceBaseline(chunks: [unknown], duration: 2)),
             ([Float(0)], shortUtteranceBaseline(chunks: [silence], duration: 1)),
             ([Float(0)], shortUtteranceBaseline(chunks: [], duration: 1)),
+            ([Float(9), 2], shortUtteranceBaseline(chunks: [known], duration: 2)),
+            ([Float(1), 2], shortUtteranceBaseline(chunks: [known], duration: 2, accepted: false)),
         ] {
             let result = RecognitionShortUtteranceExperiment.candidate(
                 samples: samples,
@@ -262,14 +264,15 @@ private func requireShortUtteranceEntry(
 
 private func shortUtteranceBaseline(
     chunks: [AudioChunk],
-    duration: TimeInterval
+    duration: TimeInterval,
+    accepted: Bool = true
 ) -> RecognitionPipelineValidator.Result {
     RecognitionPipelineValidator.Result(
         chunks: chunks,
         summary: RecognitionPipelineValidationSummary(
             capturedDuration: duration,
             minimumAcceptedDuration: 0,
-            acceptedByRecordingPolicy: true,
+            acceptedByRecordingPolicy: accepted,
             chunks: chunks.map {
                 RecognitionPipelineValidationChunk(
                     boundaryReason: $0.boundaryReason,
