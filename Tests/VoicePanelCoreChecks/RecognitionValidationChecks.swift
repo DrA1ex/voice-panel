@@ -57,10 +57,16 @@ let recognitionValidationChecks: [CheckCase] = [
             ["captureToFinalSeconds": 2]
         )
     },
+    CheckCase(name: "offline timing without readiness decodes as unknown") {
+        let data = Data(#"{"audioAnalysisDuration":0.5,"passes":[]}"#.utf8)
+        let timing = try JSONDecoder().decode(RecognitionBenchmarkTiming.self, from: data)
+        try expectEqual(timing.readyBeforePreparation, nil)
+    },
     CheckCase(name: "offline benchmark timing survives report export") {
         let timing = RecognitionBenchmarkTiming(
             audioAnalysisDuration: 0.25,
             modelPreparationDuration: 2,
+            readyBeforePreparation: false,
             passes: [
                 .init(processingDuration: 1, firstAcceptedChunkDuration: 0.5),
                 .init(processingDuration: 0.75),
