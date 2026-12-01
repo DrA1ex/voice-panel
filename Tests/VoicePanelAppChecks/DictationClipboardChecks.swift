@@ -89,5 +89,28 @@ struct DictationClipboardChecks {
         try require(DictationDeliveryService.capture(board) == nil, "promise must not be captured")
         try require(board.changeCount == beforePromise, "promise rejection changed clipboard")
         print("PASS native clipboard rejects file promises without writing")
+
+        let composed = "/tmp/\u{e9}.txt"
+        let decomposed = "/tmp/e\u{301}.txt"
+        try require(composed == decomposed, "fixture must be canonically equivalent")
+        try require(!composed.utf8.elementsEqual(decomposed.utf8), "fixture must differ in bytes")
+        board.clearContents()
+        try require(board.setString(composed, forType: .string), "could not prepare exact text")
+        let exactCount = board.changeCount
+        try require(
+            DictationDeliveryService.ownsText(composed, on: board, changeCount: exactCount),
+            "exact readback should succeed"
+        )
+        try require(
+            !DictationDeliveryService.ownsText(decomposed, on: board, changeCount: exactCount),
+            "canonically equivalent but byte-distinct readback must fail"
+        )
+        board.clearContents()
+        try require(board.setString(composed, forType: .string), "could not replace exact text")
+        try require(
+            !DictationDeliveryService.ownsText(composed, on: board, changeCount: exactCount),
+            "stale pasteboard generation must fail even with identical bytes"
+        )
+        print("PASS native clipboard readback requires exact UTF-8 and current change count")
     }
 }
