@@ -88,18 +88,18 @@ public struct CustomOutputTransformation: Sendable {
         case failed, timedOut, cancelled
     }
 
-    private static func protectedTokens(in text: String) -> [String] {
+    private static func protectedTokens(in text: String) -> [Data] {
         let punctuation = CharacterSet(charactersIn: ".,!?;:()[]{}\"'«»“”‘’…")
         return text.split(whereSeparator: \.isWhitespace).map(String.init).filter { raw in
             let token = raw.trimmingCharacters(in: punctuation)
-            // Classify using trimmed text but compare the original token. Stripping
+            // Classify using trimmed text but compare the original token bytes. Stripping
             // punctuation from a protected token would equate .5 with 5 or ./file with /file.
             return raw.contains(where: \.isNumber)
                 || raw.contains(where: { "/\\@_+-=#".contains($0) })
                 || token.contains(where: { ".:".contains($0) })
                 || token.dropFirst().contains(where: \.isUppercase)
                 || (raw.hasPrefix(".") && token.contains(where: \.isLetter))
-        }
+        }.map { Data($0.utf8) }
     }
 
     private static func count(_ term: String, in text: String) -> Int {
