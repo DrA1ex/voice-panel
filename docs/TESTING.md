@@ -81,9 +81,13 @@ phrases, capped at the reference occurrence count. Observed counts expose
 duplicates; the explicit silence fixture instead reports words emitted over silence.
 The script requires the manifest checksum, the actual local audio checksum,
 and the report's sourceAudioSHA256 to agree, as well as the reference text.
-Benchmark import hashes the same private file snapshot it decodes. Older
-reports and microphone recordings without a verified file identity remain
-readable but cannot be scored as matched-file fixtures.
+The fixture generator normalizes once to mono 16 kHz PCM16 WAV with a
+versioned integer interpolation; the manifest records the original rate.
+Benchmark import verifies only canonical mono 16 kHz PCM16 RIFF/WAV of at
+most 32 MiB. It hashes and parses the same in-memory bytes, without creating
+a disk copy. Other formats and files outside the verification limit keep
+the existing import path, with no verified hash. Older reports and microphone
+recordings remain readable but cannot be scored as matched-file fixtures.
 
 The optional report `benchmarkTiming` separates audio analysis, model
 preparation (which can include cache lookup), and individual offline passes.
