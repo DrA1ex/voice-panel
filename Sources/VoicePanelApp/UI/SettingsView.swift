@@ -3478,7 +3478,10 @@ struct SettingsView: View {
     private func applicationProfileRow(_ identifier: String) -> some View {
         let profile = Binding<ApplicationDictationProfile>(
             get: { settings.applicationDictationProfiles[identifier] ?? ApplicationDictationProfile() },
-            set: { settings.applicationDictationProfiles[identifier] = $0 }
+            set: {
+                guard settings.applicationDictationProfiles[identifier] != nil else { return }
+                settings.applicationDictationProfiles[identifier] = $0
+            }
         )
         return VStack(alignment: .leading, spacing: 8) {
             HStack {

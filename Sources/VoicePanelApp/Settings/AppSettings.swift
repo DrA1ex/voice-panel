@@ -2037,26 +2037,27 @@ final class AppSettings: ObservableObject {
     func makeDictationSessionConfiguration(
         for profile: ApplicationDictationProfile
     ) -> DictationSessionConfiguration {
-        let builtIn = profile.recognitionProfileKey.flatMap(RecognitionProfileID.init(rawValue:))
-        let saved = savedRecognitionPresets.first { $0.id.uuidString == profile.recognitionProfileKey }
-        let effective: EffectiveRecognitionConfiguration
-        if let builtIn, builtIn.isBuiltIn {
-            effective = RecognitionConfigurationResolver.resolve(
-                recognitionProfile: builtIn,
-                microphoneEnvironmentProfile: microphoneEnvironmentProfile,
-                customRecognitionTuning: customRecognitionTuning,
-                customMicrophoneConfiguration: customMicrophoneConfiguration
-            )
-        } else if let saved {
-            effective = RecognitionConfigurationResolver.resolve(
-                recognitionProfile: .custom,
-                microphoneEnvironmentProfile: microphoneEnvironmentProfile,
-                customRecognitionTuning: saved.tuning,
-                customMicrophoneConfiguration: customMicrophoneConfiguration
-            )
-        } else {
-            effective = effectiveRecognitionConfiguration
-        }
+        let effective = profile.resolveRecognition(
+            global: effectiveRecognitionConfiguration,
+            builtIn: { key in
+                guard let builtIn = RecognitionProfileID(rawValue: key), builtIn.isBuiltIn else { return nil }
+                return RecognitionConfigurationResolver.resolve(
+                    recognitionProfile: builtIn,
+                    microphoneEnvironmentProfile: microphoneEnvironmentProfile,
+                    customRecognitionTuning: customRecognitionTuning,
+                    customMicrophoneConfiguration: customMicrophoneConfiguration
+                )
+            },
+            saved: { id in
+                guard let saved = savedRecognitionPresets.first(where: { $0.id == id }) else { return nil }
+                return RecognitionConfigurationResolver.resolve(
+                    recognitionProfile: .custom,
+                    microphoneEnvironmentProfile: microphoneEnvironmentProfile,
+                    customRecognitionTuning: saved.tuning,
+                    customMicrophoneConfiguration: customMicrophoneConfiguration
+                )
+            }
+        )
         let draftEnabled = liveDraftEnabled(for: effective.recognitionProfile)
         let whisperDraft: WhisperDraftSource =
             draftEnabled ? (whisperDraftSource == .none ? .appleSpeech : whisperDraftSource) : .none

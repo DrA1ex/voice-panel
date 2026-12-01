@@ -49,6 +49,11 @@ final class TranscriptionCoordinator {
         applicationSession.configuration
     }
 
+    private func endApplicationSession() {
+        applicationSession.end()
+        state.sessionUsesAppleSpeechDraft = nil
+    }
+
     private var currentVADConfiguration: VoiceActivityDetector.Configuration {
         applicationConfiguration?.effective.voiceActivityConfiguration ?? settings.makeVADConfiguration()
     }
@@ -511,6 +516,7 @@ final class TranscriptionCoordinator {
                     "Recording preparation failed",
                     metadata: ["error": error.localizedDescription]
                 )
+                self.endApplicationSession()
                 self.onShowCompactPanel?()
                 self.state.fail(error.localizedDescription)
             }
@@ -533,7 +539,7 @@ final class TranscriptionCoordinator {
         operationID = UUID()
         finalizedOperationID = nil
         recordingInitiator = .menu
-        applicationSession.end()
+        endApplicationSession()
         recordingStartedAt = Date()
         currentHistoryRecordID = nil
         importedAudioDuration = nil
@@ -1517,6 +1523,7 @@ final class TranscriptionCoordinator {
                     "engine": engine.displayName,
                 ]
             )
+            endApplicationSession()
             state.fail("Recorded audio could not be queued for recognition. Please try again.")
             return
         }
@@ -1580,6 +1587,7 @@ final class TranscriptionCoordinator {
                 metadata: ["pendingChunks": String(self.state.pendingRecognitionWork.chunkCount)]
             )
             self.persistCurrentTranscriptCheckpoint(reason: "recognition timeout", force: true)
+            self.endApplicationSession()
             self.state.fail(
                 "Recognition did not finish all queued audio in time. The partial transcript was preserved.")
         }
@@ -1600,6 +1608,7 @@ final class TranscriptionCoordinator {
                 metadata: ["heldSeconds": String(format: "%.3f", heldDuration)]
             )
             onShowCompactPanel?()
+            endApplicationSession()
             state.fail(AudioCaptureError.noAudioReceived.localizedDescription)
             return
         }
@@ -1620,7 +1629,7 @@ final class TranscriptionCoordinator {
         engine?.cancel()
         recognitionEngine = nil
         engineDidFinish = false
-        applicationSession.end()
+        endApplicationSession()
         state.resetForNewSession()
         state.phase = .result
         state.completionPresentation = .tooShort
@@ -1665,7 +1674,7 @@ final class TranscriptionCoordinator {
         recognitionEngine = nil
         engineDidFinish = false
         recordingInitiator = nil
-        applicationSession.end()
+        endApplicationSession()
         recordingStartedAt = nil
         currentHistoryRecordID = nil
         importedAudioDuration = nil
@@ -1699,8 +1708,7 @@ final class TranscriptionCoordinator {
         operationID = UUID()
         let currentOperationID = operationID
         state.phase = .preparing
-        applicationSession.end()
-        state.sessionUsesAppleSpeechDraft = nil
+        endApplicationSession()
         state.statusMessage = "Opening microphone…"
 
         startTask?.cancel()
@@ -2144,7 +2152,7 @@ final class TranscriptionCoordinator {
         onHideCompactPanel?()
         onHideFullTranscript?()
         recordingInitiator = nil
-        applicationSession.end()
+        endApplicationSession()
         state.clearRecordingContext()
         recognitionEngine = nil
         engineDidFinish = false
@@ -2292,6 +2300,7 @@ final class TranscriptionCoordinator {
     }
 
     private func presentCompletedResult() {
+        defer { endApplicationSession() }
         let completionOperation = operationID
         let hasText = !currentResultText.isEmpty
         let hasChunkFailures = state.pendingRecognitionWork.failedChunkCount > 0
@@ -2325,6 +2334,7 @@ final class TranscriptionCoordinator {
 
         switch recordingInitiator {
         case .hotKeyHold:
+            let profileCompletion = applicationConfiguration?.hotKeyCompletion
             if hasText {
                 // The success presentation means the transcript is ready for use.
                 // Keep the following delays purely visual; the pasteboard must
@@ -2345,7 +2355,7 @@ final class TranscriptionCoordinator {
                 }
 
                 guard self.operationID == completionOperation, self.state.phase == .result else { return }
-                switch self.applicationConfiguration?.hotKeyCompletion ?? self.settings.hotKeyCompletionBehavior {
+                switch profileCompletion ?? self.settings.hotKeyCompletionBehavior {
                 case .copyAndClose:
                     self.onHideCompactPanel?()
                     self.onHideFullTranscript?()
@@ -2353,7 +2363,6 @@ final class TranscriptionCoordinator {
                     self.state.completionPresentation = .none
                     self.state.statusMessage = "Ready"
                     self.recordingInitiator = nil
-                    self.applicationSession.end()
                     self.state.clearRecordingContext()
                     self.recognitionEngine = nil
                     self.currentHistoryRecordID = nil
@@ -2569,6 +2578,7 @@ final class TranscriptionCoordinator {
                 } else {
                     _ = self.audioCapture.stop(flushFinalChunk: false)
                     engine.cancel()
+                    self.endApplicationSession()
                     self.state.fail(error.localizedDescription)
                 }
             }

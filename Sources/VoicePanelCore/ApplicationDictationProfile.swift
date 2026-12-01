@@ -18,6 +18,19 @@ public struct ApplicationDictationProfile: Equatable, Codable, Sendable {
         self.hotKeyCompletion = hotKeyCompletion
         self.menuCompletion = menuCompletion
     }
+
+    /// Missing, invalid and deleted preset references all inherit the global
+    /// configuration. Resolving a valid override never changes that configuration.
+    public func resolveRecognition<Configuration>(
+        global: @autoclosure () -> Configuration,
+        builtIn: (String) -> Configuration?,
+        saved: (UUID) -> Configuration?
+    ) -> Configuration {
+        guard let key = recognitionProfileKey else { return global() }
+        if let configured = builtIn(key) { return configured }
+        if let id = UUID(uuidString: key), let configured = saved(id) { return configured }
+        return global()
+    }
 }
 
 /// Captures a value configuration once, before asynchronous model preparation.
