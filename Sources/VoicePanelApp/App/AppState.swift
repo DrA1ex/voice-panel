@@ -486,6 +486,17 @@ final class AppState: ObservableObject {
         let phase: Phase
         let editableText: String
         let preOutputScriptText: String?
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            if lhs.phase != rhs.phase || !lhs.editableText.utf8.elementsEqual(rhs.editableText.utf8) {
+                return false
+            }
+            switch (lhs.preOutputScriptText, rhs.preOutputScriptText) {
+            case (nil, nil): return true
+            case let (left?, right?): return left.utf8.elementsEqual(right.utf8)
+            default: return false
+            }
+        }
     }
 
     var resultDeliverySnapshot: ResultDeliverySnapshot {

@@ -2155,12 +2155,12 @@ final class TranscriptionCoordinator {
             isCurrent: { [weak self] in
                 guard let self else { return false }
                 return self.isCurrentResultDelivery(operation: expectedOperation, snapshot: snapshot)
-                    && self.currentResultText == text
+                    && self.currentResultText.utf8.elementsEqual(text.utf8)
             },
             completion: { [weak self] outcome in
                 guard let self,
                     self.isCurrentResultDelivery(operation: expectedOperation, snapshot: snapshot),
-                    self.currentResultText == text
+                    self.currentResultText.utf8.elementsEqual(text.utf8)
                 else { return }
                 if outcome == .copied {
                     if snapshot.preOutputScriptText != nil {

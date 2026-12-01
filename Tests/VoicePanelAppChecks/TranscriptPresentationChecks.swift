@@ -135,6 +135,26 @@ private struct TranscriptPresentationChecks {
         try require(delayed != state.resultDeliverySnapshot, "Later edit matched old copy request")
         try require(state.resultTextForHistory == "original", "Queued edit reached history before approval")
 
+        let composed = "Read /tmp/\u{e9}"
+        let decomposed = "Read /tmp/e\u{301}"
+        try require(composed == decomposed, "Fixture must be canonically equivalent")
+        state.editableText = composed
+        queue.recordPaste(at: 20)
+        queue.enqueue(state.resultDeliverySnapshot)
+        state.editableText = decomposed
+        guard let unicodeDelayed = queue.takeReady(at: 20.11) else {
+            throw PresentationCheckFailure.failed("Queued Unicode copy was lost")
+        }
+        try require(unicodeDelayed != state.resultDeliverySnapshot, "Byte-distinct edit matched queued copy")
+        try require(state.resultTextForHistory == "original", "Stale Unicode copy accepted script result")
+        let originalComposed = AppState.ResultDeliverySnapshot(
+            phase: .result, editableText: "rewritten", preOutputScriptText: composed
+        )
+        let originalDecomposed = AppState.ResultDeliverySnapshot(
+            phase: .result, editableText: "rewritten", preOutputScriptText: decomposed
+        )
+        try require(originalComposed != originalDecomposed, "Byte-distinct original matched review snapshot")
+
         let edited = state.resultDeliverySnapshot
         state.restorePreOutputScriptText()
         try require(edited != state.resultDeliverySnapshot, "Restored text matched stale review request")
