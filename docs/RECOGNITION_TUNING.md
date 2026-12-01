@@ -183,6 +183,39 @@ Use the two stages in order:
 The latest result stays in the fixed workspace. Same-sample history and **Scoring & Report** are collapsed by default. An exact reference transcript enables WER/CER; notes should capture room, microphone distance, and speaking style. Exported reports include system and target metadata but never audio.
 
 Do not tune Balanced or Quality from one recording or one device. First fix functional regressions, then collect repeatable results across representative Apple Silicon and Intel systems.
+## Optional output script
+
+Advanced → Output Script accepts an absolute executable path and optional
+arguments (one per line, no shell parsing by VoicePanel). Enable only after
+reviewing the explicit trust disclosure. The feature is off by default,
+and editing the path or arguments disables it again and cancels active execution.
+
+The executable receives completed text on stdin and returns UTF-8 on stdout.
+The five-second timeout and 64 KiB input/output cap limit ordinary execution;
+errors, invalid output, and changes to protected numbers, technical tokens
+or configured vocabulary leave the input unchanged. The guard is lexical,
+not a semantic proof. The script runs after local final cleanup and before
+output delivery, and is skipped for incomplete transcripts. Changed output
+opens the editor instead of automatically copying; Restore Before Script
+recovers the pre-script text in the current result. History retains that text
+until a successful explicit copy; closing an unapproved review keeps the
+original. Scripts run with the
+user's permissions and may access files or the network.
+
+### Review vocabulary corrections
+
+Enable **Review vocabulary corrections in the editor** under Advanced →
+Vocabulary Replacements, then edit a completed transcript and choose
+**Review Correction**. If one small technical substitution is detected,
+review the exact alias and canonical term before selecting Save Mapping.
+Existing aliases are not overwritten. Learning is independent of the
+replacement switch: approving a pair does not enable automatic replacement.
+The baseline is the presented result, not raw ASR; no focused-field observation
+or external data transfer occurs. Changed script results are excluded for
+the entire result, including after restoration or acceptance, so automated
+rewrites and restoration cannot be learned. Disable the review option to
+discard its transient state. Delete approved pairs in the existing mapping editor.
+
 ## Final transcript cleanup
 
 Advanced → Speech Cleanup offers two independently opt-in local passes, both
