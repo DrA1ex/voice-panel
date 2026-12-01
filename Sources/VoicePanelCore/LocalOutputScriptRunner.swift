@@ -32,10 +32,14 @@ public enum LocalOutputScriptRunner {
             let socketType = Int32(SOCK_STREAM.rawValue)
         #endif
         guard socketpair(AF_UNIX, socketType, 0, &input) == 0 else { return .failed }
-        defer { input.filter { $0 >= 0 }.forEach { _ = close($0) } }
+        defer {
+            for fd in input where fd >= 0 { _ = close(fd) }
+        }
         var output = [Int32](repeating: -1, count: 2)
         guard pipe(&output) == 0 else { return .failed }
-        defer { output.filter { $0 >= 0 }.forEach { _ = close($0) } }
+        defer {
+            for fd in output where fd >= 0 { _ = close(fd) }
+        }
         let null = open("/dev/null", O_WRONLY)
         guard null >= 0 else { return .failed }
         defer { _ = close(null) }
@@ -77,7 +81,9 @@ public enum LocalOutputScriptRunner {
         let argvStrings = [configuration.executablePath] + configuration.arguments
         var argv = argvStrings.map { strdup($0) }
         var env = [strdup("PATH=/usr/bin:/bin"), strdup("LANG=C.UTF-8")]
-        defer { (argv + env).forEach { free($0) } }
+        defer {
+            for value in argv + env { free(value) }
+        }
         guard argv.allSatisfy({ $0 != nil }), env.allSatisfy({ $0 != nil }) else { return .failed }
         argv.append(nil)
         env.append(nil)
