@@ -152,7 +152,7 @@ final class DictationDeliveryService {
 
         down.flags = .maskCommand
         up.flags = .maskCommand
-        let ownsClipboard = board.string(forType: .string) == text && board.changeCount == writtenChangeCount
+        let ownsClipboard = Self.ownsText(text, on: board, changeCount: writtenChangeCount)
         // Check the foreground after reading the pasteboard, immediately before
         // submitting events. A changed target or revoked permission keeps Copy.
         let canPaste = target.permitsPaste(to: Self.foregroundTarget(), trusted: AXIsProcessTrusted())
@@ -193,8 +193,15 @@ final class DictationDeliveryService {
             return nil
         }
         let writtenChangeCount = board.changeCount
-        guard board.string(forType: .string) == text, board.changeCount == writtenChangeCount else { return nil }
+        guard Self.ownsText(text, on: board, changeCount: writtenChangeCount) else { return nil }
         return writtenChangeCount
+    }
+
+    // Copy approval and paste ownership require the actual UTF-8 payload,
+    // not Swift String's canonical-equivalence comparison.
+    static func ownsText(_ text: String, on board: NSPasteboard, changeCount: Int) -> Bool {
+        guard let actual = board.string(forType: .string) else { return false }
+        return actual.utf8.elementsEqual(text.utf8) && board.changeCount == changeCount
     }
 
     static func restoreSnapshot(
