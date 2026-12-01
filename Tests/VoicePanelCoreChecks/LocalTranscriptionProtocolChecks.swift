@@ -177,6 +177,67 @@ let localTranscriptionProtocolChecks: [CheckCase] = [
         }
     }
 
+    private func sendRawLocalFrame(_ frame: Data, to location: LocalTranscriptionSocketLocation) throws -> Data {
+        let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+        try expect(fd >= 0, "could not open test socket")
+        defer { close(fd) }
+        var noSignal: Int32 = 1
+        let configured = setsockopt(
+            fd, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size)
+        )
+        try expect(configured == 0, "could not configure test socket")
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
+        let path = Array(location.socket.path.utf8CString)
+        try expect(path.count <= MemoryLayout.size(ofValue: address.sun_path), "test socket path is too long")
+        withUnsafeMutableBytes(of: &address.sun_path) { bytes in
+            for index in path.indices { bytes[index] = UInt8(bitPattern: path[index]) }
+        }
+        let connected = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        try expect(connected == 0, "could not connect test socket")
+        let written = frame.withUnsafeBytes { bytes in
+            Darwin.write(fd, bytes.baseAddress!, bytes.count)
+        }
+        try expectEqual(written, frame.count)
+        _ = shutdown(fd, SHUT_WR)
+
+        var response = Data()
+        let deadline = Date().addingTimeInterval(4)
+        while Date() < deadline {
+            var descriptor = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            let ready = poll(&descriptor, 1, 100)
+            if ready == 0 { continue }
+            try expect(ready > 0, "test socket poll failed")
+            var bytes = [UInt8](repeating: 0, count: 1024)
+            let count = bytes.withUnsafeMutableBytes { raw in
+                Darwin.read(fd, raw.baseAddress!, raw.count)
+            }
+            if count == 0 || (count < 0 && errno == ECONNRESET) { return response }
+            try expect(count > 0, "test socket read failed")
+            response.append(contentsOf: bytes.prefix(count))
+            try expect(response.count <= 16 * 1024, "unexpectedly large test response")
+        }
+        throw CheckFailure(description: "server did not close the malformed request")
+    }
+
+    private func waitForSocketCleanup(_ location: LocalTranscriptionSocketLocation) throws {
+        let deadline = Date().addingTimeInterval(4)
+        while Date() < deadline {
+            if !FileManager.default.fileExists(atPath: location.socket.path),
+                !FileManager.default.fileExists(atPath: location.credential.path)
+            {
+                return
+            }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        throw CheckFailure(description: "listener did not remove its socket and credential")
+    }
+
     let localTranscriptionSocketChecks: [CheckCase] = [
         CheckCase(name: "Local transcription Unix socket requires a credential and an exclusive private listener") {
             let directory = URL(fileURLWithPath: "/tmp/vp-api-\(UUID().uuidString.prefix(12))", isDirectory: true)
@@ -231,6 +292,46 @@ let localTranscriptionProtocolChecks: [CheckCase] = [
             }
             try expect(unsafeCredentialRejected, "non-private credential was accepted")
             _ = chmod(location.credential.path, 0o600)
+        },
+        CheckCase(name: "Malformed and oversized Unix socket frames never reach the request handler") {
+            let directory = URL(fileURLWithPath: "/tmp/vp-api-\(UUID().uuidString.prefix(12))", isDirectory: true)
+            let location = LocalTranscriptionSocketLocation(directory: directory)
+            let counter = SocketHandlerCounter()
+            let server = try LocalTranscriptionSocketServer(location: location) { request in
+                counter.increment()
+                return LocalTranscriptionResponse(status: .accepted, requestID: request.requestID)
+            }
+            defer {
+                server.stop()
+                try? waitForSocketCleanup(location)
+                try? FileManager.default.removeItem(at: directory)
+            }
+            let oversized = try sendRawLocalFrame(Data([0, 0, 64, 1]), to: location)
+            try expect(oversized.isEmpty, "oversized request must be closed before reading the payload")
+            let truncated = try sendRawLocalFrame(Data([0, 0, 0, 20, 123]), to: location)
+            try expect(truncated.isEmpty, "truncated request must be closed")
+            let malformed = try sendRawLocalFrame(Data([0, 0, 0, 1, 123]), to: location)
+            try expect(malformed.count > 4, "malformed JSON should receive an invalid request response")
+            let response = try JSONDecoder().decode(
+                LocalTranscriptionResponse.self, from: Data(malformed.dropFirst(4))
+            )
+            try expectEqual(response.status, .invalidRequest)
+            try expectEqual(counter.count, 0)
+
+            let token = try LocalTranscriptionSocketClient.credential(at: location)
+            let request = LocalTranscriptionRequest(credential: token, command: .status, requestID: UUID())
+            let accepted = try LocalTranscriptionSocketClient.exchange(request, at: location)
+            try expectEqual(accepted.status, .accepted)
+            try expectEqual(counter.count, 1)
+            server.stop()
+            try waitForSocketCleanup(location)
+            var rejected = false
+            do {
+                _ = try LocalTranscriptionSocketClient.exchange(request, at: location)
+            } catch {
+                rejected = true
+            }
+            try expect(rejected, "stopped listener must reject requests")
         },
         CheckCase(name: "Local transcription refuses an unsafe runtime directory") {
             let directory = URL(fileURLWithPath: "/tmp/vp-api-\(UUID().uuidString.prefix(12))", isDirectory: true)
