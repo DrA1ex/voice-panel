@@ -536,8 +536,11 @@ private func checkBoundaryBridgeUsesBoundedStaticTimestampInference() async thro
         requests.map(\.prompt) == Array(repeating: "Static Context\nVocabulary", count: 3),
         "Boundary Bridge injected previous transcript text into a prompt"
     )
+    let expectedPreviousSamples: [Float] = (6..<20).map { Float($0) }
+    let expectedCurrentSamples: [Float] = (101..<115).map { Float($0) }
+    let expectedBridgeSamples = expectedPreviousSamples + expectedCurrentSamples
     try require(
-        requests[2].samples == (6..<20).map(Float.init) + (101..<115).map(Float.init),
+        requests[2].samples == expectedBridgeSamples,
         "Boundary Bridge did not request exactly 3.5 seconds per side without overlap"
     )
     try require(output.baseline == current, "Boundary Bridge replaced the independent baseline")
