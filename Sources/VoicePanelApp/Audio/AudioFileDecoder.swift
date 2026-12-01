@@ -43,37 +43,35 @@ enum AudioFileDecoderError: LocalizedError {
 enum AudioFileDecoder {
     static let outputSampleRate: Double = 16_000
 
-    /// Hash and decode the same private snapshot, not two reads of a mutable source URL.
+    /// Verify canonical fixture bytes without writing any private audio to disk.
+    /// Other formats retain the normal decoder, but do not claim file provenance.
     static func decodeBenchmarkSample(
         url: URL,
         progress: @escaping @Sendable (Double) -> Void
-    ) async throws -> (audio: DecodedAudioFile, sourceAudioSHA256: String) {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(
-            at: directory,
-            withIntermediateDirectories: false,
-            attributes: [.posixPermissions: 0o700]
-        )
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let snapshot = directory.appendingPathComponent(url.lastPathComponent)
-        let hash = try await Task.detached(priority: .userInitiated) {
-            let input = try FileHandle(forReadingFrom: url)
-            defer { try? input.close() }
-            guard FileManager.default.createFile(atPath: snapshot.path, contents: nil) else {
-                throw CocoaError(.fileWriteUnknown)
+    ) async throws -> (audio: DecodedAudioFile, sourceAudioSHA256: String?) {
+        if url.pathExtension.lowercased() == "wav" {
+            let task = Task.detached(priority: .userInitiated) {
+                () throws -> (DecodedAudioFile, String)? in
+                guard let bytes = try BenchmarkPCMFile.read(url: url) else { return nil }
+                progress(0)
+                guard let samples = try BenchmarkPCMFile.decode(bytes) else { return nil }
+                try Task.checkCancellation()
+                let hash = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+                try Task.checkCancellation()
+                progress(1)
+                return (DecodedAudioFile(samples: samples, sampleRate: outputSampleRate), hash)
             }
-            let output = try FileHandle(forWritingTo: snapshot)
-            defer { try? output.close() }
-            var digest = SHA256()
-            while let data = try input.read(upToCount: 1_048_576), !data.isEmpty {
-                try output.write(contentsOf: data)
-                digest.update(data: data)
+            let verified = try await withTaskCancellationHandler {
+                try await task.value
+            } onCancel: {
+                task.cancel()
             }
-            return digest.finalize().map { String(format: "%02x", $0) }.joined()
-        }.value
+            try Task.checkCancellation()
+            if let verified { return verified }
+        }
+        let audio = try await decode(url: url, progress: progress)
         try Task.checkCancellation()
-        let decoded = try await decode(url: snapshot, progress: progress)
-        return (decoded, hash)
+        return (audio, nil)
     }
 
     static func decode(
