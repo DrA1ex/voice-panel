@@ -64,15 +64,18 @@ public struct RecognitionBenchmarkTiming: Codable, Equatable, Sendable {
 
     public let audioAnalysisDuration: TimeInterval
     public let modelPreparationDuration: TimeInterval?
+    public let readyBeforePreparation: Bool?
     public let passes: [Pass]
 
     public init(
         audioAnalysisDuration: TimeInterval,
         modelPreparationDuration: TimeInterval? = nil,
+        readyBeforePreparation: Bool? = nil,
         passes: [Pass] = []
     ) {
         self.audioAnalysisDuration = audioAnalysisDuration
         self.modelPreparationDuration = modelPreparationDuration
+        self.readyBeforePreparation = readyBeforePreparation
         self.passes = passes
     }
 }
