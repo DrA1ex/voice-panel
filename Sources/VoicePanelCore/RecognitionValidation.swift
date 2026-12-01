@@ -28,6 +28,41 @@ public struct RecognitionValidationTarget: Codable, Equatable, Sendable {
     }
 }
 
+/// Snapshot of the deterministic final text stage for a single benchmark run.
+/// Raw model measurements never execute presentation replacements or scripts.
+public struct RecognitionBenchmarkFinalization: Sendable {
+    private let dictionary: PronunciationDictionary?
+    private let replacementScope: String
+
+    public init(pipelineValidation: Bool, mappings: String, replacementsEnabled: Bool) {
+        let enabled = pipelineValidation && replacementsEnabled
+        dictionary = enabled ? PronunciationDictionary(mappings, enabled: true) : nil
+        replacementScope = pipelineValidation ? (enabled ? "enabled" : "disabled") : "excluded"
+    }
+
+    public func finalize(_ text: String) -> String {
+        dictionary?.replacing(in: text) ?? text
+    }
+
+    public func annotate(_ target: RecognitionValidationTarget) -> RecognitionValidationTarget {
+        var configuration = target.configuration ?? [:]
+        configuration["pronunciationReplacements"] = replacementScope
+        configuration["outputScripts"] = "excluded"
+        if replacementScope == "enabled" {
+            configuration["pronunciationMappings"] = "not exported; retain matching local configuration"
+        }
+        return RecognitionValidationTarget(
+            engine: target.engine,
+            model: target.model,
+            modelSize: target.modelSize,
+            compute: target.compute,
+            profile: target.profile,
+            language: target.language,
+            configuration: configuration
+        )
+    }
+}
+
 public struct RecognitionValidationEnvironment: Codable, Equatable, Sendable {
     public let hardware: String
     public let operatingSystem: String
