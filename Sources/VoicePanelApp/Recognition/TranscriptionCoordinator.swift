@@ -497,6 +497,9 @@ final class TranscriptionCoordinator {
                 }
             } catch is CancellationError {
                 self.endDebugAudioRecording(sessionID: currentOperationID)
+                if self.operationID == currentOperationID {
+                    self.cancelCurrentSession(showFeedback: false)
+                }
                 return
             } catch {
                 guard self.operationID == currentOperationID else { return }
@@ -734,8 +737,8 @@ final class TranscriptionCoordinator {
                 )
                 guard outcome == .completed else { throw CancellationError() }
             } catch is CancellationError {
-                if self.operationID == currentOperationID, self.localFileRequest != nil {
-                    self.finishLocalFileRequest(.cancelled)
+                if self.operationID == currentOperationID {
+                    self.cancelCurrentSession(showFeedback: false)
                 }
                 return
             } catch {
@@ -1869,6 +1872,9 @@ final class TranscriptionCoordinator {
                 self.state.phase = .monitoring
                 self.state.statusMessage = "Input test"
             } catch is CancellationError {
+                if self.operationID == currentOperationID {
+                    self.stopMonitoring()
+                }
                 return
             } catch {
                 guard self.operationID == currentOperationID else { return }
@@ -1882,6 +1888,7 @@ final class TranscriptionCoordinator {
     func stopMonitoring() {
         guard state.exclusiveRecognitionAdmission == nil else { return }
         guard state.phase == .monitoring || state.phase == .preparing else { return }
+        let wasPreparing = state.phase == .preparing
         let tasks = [startTask, inputReconnectTask]
         inputReconnectTask?.cancel()
         inputReconnectTask = nil
@@ -1891,7 +1898,10 @@ final class TranscriptionCoordinator {
         startTask?.cancel()
         startTask = nil
         _ = audioCapture.stop(flushFinalChunk: false)
-        retireOrdinaryRecognition(nil, waitingFor: tasks)
+        // Once monitoring is active, preparation has finished and synchronous
+        // capture stop drains its callbacks. Preserve immediate recording
+        // handoff; cancelled preparation still needs an admission lease.
+        if wasPreparing { retireOrdinaryRecognition(nil, waitingFor: tasks) }
         state.phase = .idle
         state.statusMessage = "Ready"
     }
@@ -2339,7 +2349,10 @@ final class TranscriptionCoordinator {
         finalizedOperationID = operationID
 
         let finalizationOperationID = operationID
-        let finalizedSegmentsOnly = recognitionEngine?.finalTextPolicy == .finalizedSegmentsOnly
+        let preparation = startTask
+        let recovery = inputReconnectTask
+        let finalEngine = recognitionEngine
+        let finalizedSegmentsOnly = finalEngine?.finalTextPolicy == .finalizedSegmentsOnly
         let segments = recognitionState.transcriptSession.segments.compactMap {
             segment -> TranscriptPostProcessingSegment? in
             let text: String?
@@ -2437,9 +2450,9 @@ final class TranscriptionCoordinator {
                 self.finishLocalFileRequest(outcome)
                 return
             }
-            await self.startTask?.value
-            await self.inputReconnectTask?.value
-            if let engine = self.recognitionEngine { await engine.cancelAndDrain() }
+            await preparation?.value
+            await recovery?.value
+            await finalEngine?.cancelAndDrain()
             guard !Task.isCancelled, self.operationID == finalizationOperationID else { return }
             var preOutputScriptText: String?
             if scriptConfiguration.enabled, !finalText.isEmpty,
