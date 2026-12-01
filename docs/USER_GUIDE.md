@@ -46,6 +46,8 @@ The environment controls speech detection; the profile controls how phrases
 are prepared for recognition. Start with a built-in profile before adjusting
 [advanced recognition tuning](RECOGNITION_TUNING.md).
 
+Optional microphone linger (10 seconds) and pre-press capture (up to 200 ms before the next hot-key press) are separate, disabled-by-default General settings. Linger may reduce startup delay for repeated dictations, but keeps the microphone active and may affect battery or Bluetooth routing. Pre-press audio is buffered only while that microphone is already open; see [Privacy](PRIVACY.md#audio) for storage details.
+
 ## Record and review
 
 ## Quick start

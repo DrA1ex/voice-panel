@@ -141,7 +141,25 @@ final class TranscriptionCoordinator {
             .autoconnect()
             .sink { [weak self] _ in self?.checkAudioCaptureLiveness() }
             .store(in: &cancellables)
+        settings.$microphoneLingerEnabled.dropFirst()
+            .sink { [weak self] _ in self?.audioCapture.closeLingeringMicrophone() }
+            .store(in: &cancellables)
+        settings.$microphonePrePressEnabled.dropFirst()
+            .sink { [weak self] _ in self?.audioCapture.closeLingeringMicrophone() }
+            .store(in: &cancellables)
+        settings.$selectedInputDeviceID.dropFirst()
+            .sink { [weak self] _ in self?.audioCapture.closeLingeringMicrophone() }
+            .store(in: &cancellables)
+        let workspaceNotifications = NSWorkspace.shared.notificationCenter
+        workspaceNotifications.publisher(for: NSWorkspace.willSleepNotification)
+            .merge(with: workspaceNotifications.publisher(for: NSWorkspace.didWakeNotification))
+            .sink { [weak self] _ in self?.audioCapture.closeLingeringMicrophone() }
+            .store(in: &cancellables)
         observeRuntimePreparation()
+    }
+
+    func closeLingeringMicrophone() {
+        audioCapture.closeLingeringMicrophone()
     }
 
     func startHotKeyRecording() {
@@ -290,6 +308,7 @@ final class TranscriptionCoordinator {
 
     func startRecording(initiator: RecordingControlSource = .menu) {
         guard state.canStartRecording else { return }
+        let requestedAt = AudioCaptureService.captureClockNow
 
         persistEditedResultIfNeeded()
         inputReconnectTask?.cancel()
@@ -354,7 +373,10 @@ final class TranscriptionCoordinator {
                 self.state.voiceActivityState = .silence
                 try self.audioCapture.startPreparationCapture(
                     selectedDeviceID: self.validatedInputSelection(),
-                    vadConfiguration: vadConfiguration
+                    vadConfiguration: vadConfiguration,
+                    reuseLingeringMicrophone: self.settings.microphoneLingerEnabled,
+                    requestedAt: requestedAt,
+                    includePrePressAudio: initiator == .hotKeyHold && self.settings.microphonePrePressEnabled
                 )
                 self.recordingStartedAt = Date()
                 self.onShowCompactPanel?()
@@ -491,6 +513,7 @@ final class TranscriptionCoordinator {
 
     func transcribeAudioFile(at url: URL) {
         guard state.canStartRecording else { return }
+        audioCapture.closeLingeringMicrophone()
 
         persistEditedResultIfNeeded()
         hotKeyReleaseStopTask?.cancel()
@@ -1454,7 +1477,7 @@ final class TranscriptionCoordinator {
         hotKeyReleaseStopTask = nil
         guard state.phase == .listening, let engine = recognitionEngine else { return }
 
-        let capturedDuration = audioCapture.currentCapturedDuration
+        let capturedDuration = audioCapture.currentCapturedDurationExcludingPrePress
         guard
             RecordingStopPolicy.action(
                 for: capturedDuration,
@@ -1470,7 +1493,9 @@ final class TranscriptionCoordinator {
         state.finishAudioCapture()
         let stopResult = audioCapture.stop(
             flushFinalChunk: true,
-            forceChunkIfDurationAtLeast: minimumAcceptedRecordingDuration
+            forceChunkIfDurationAtLeast: minimumAcceptedRecordingDuration,
+            retainMicrophone: settings.microphoneLingerEnabled,
+            bufferPrePressAudio: settings.microphonePrePressEnabled
         )
         endDebugAudioRecording()
         logAudioCaptureStopped(stopResult)
@@ -1479,6 +1504,7 @@ final class TranscriptionCoordinator {
             || engine.audioInputMode == .continuousBuffersAndVADChunks
 
         if acceptsFinalChunks, stopResult.emittedChunkCount == 0 {
+            audioCapture.closeLingeringMicrophone()
             engine.cancel()
             recognitionEngine = nil
             diagnostics.error(
@@ -1664,6 +1690,7 @@ final class TranscriptionCoordinator {
 
     func startMonitoring() {
         guard state.phase == .idle || state.phase == .result || state.phase == .failed else { return }
+        audioCapture.closeLingeringMicrophone()
         persistEditedResultIfNeeded()
         operationID = UUID()
         let currentOperationID = operationID
@@ -1736,6 +1763,7 @@ final class TranscriptionCoordinator {
     }
 
     func selectedInputDeviceDidChange() {
+        audioCapture.closeLingeringMicrophone()
         let selectedDeviceID = AudioDeviceID(settings.selectedInputDeviceID)
         if selectedDeviceID != 0, AudioInputDeviceManager.isInputDeviceAvailable(selectedDeviceID) {
             state.inputDeviceWarning = nil
@@ -1749,6 +1777,7 @@ final class TranscriptionCoordinator {
     }
 
     private func audioInputDeviceDidChange(_ event: AudioInputDeviceChangeEvent) {
+        audioCapture.closeLingeringMicrophone()
         switch event {
         case .defaultInputChanged(let defaultDeviceID):
             scheduleInputRecovery(
@@ -1782,6 +1811,7 @@ final class TranscriptionCoordinator {
     }
 
     private func checkAudioCaptureLiveness() {
+        audioCapture.expireLingeringMicrophoneIfNeeded()
         guard audioCapture.hasActiveSession,
             !stopAfterPreparation,
             inputReconnectTask == nil,

@@ -410,6 +410,25 @@ struct SettingsView: View {
             .font(.caption)
             .foregroundStyle(.tertiary)
 
+            Toggle("Keep microphone open between dictations", isOn: $settings.microphoneLingerEnabled)
+                .accessibilityIdentifier("general.microphone-linger")
+                .disabled(stateActivity.phase.isRecordingRelated || modelBenchmark.isRunning)
+            if settings.microphoneLingerEnabled {
+                Text(
+                    "The microphone stays active for up to 10 seconds after a completed recording. This can reduce the next recording's startup delay and may use more battery."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                Toggle("Include up to 200 ms before the next hot-key press", isOn: $settings.microphonePrePressEnabled)
+                    .accessibilityIdentifier("general.microphone-prepress")
+                    .disabled(stateActivity.phase.isRecordingRelated || modelBenchmark.isRunning)
+                Text(
+                    "A small in-memory audio buffer is kept only while the microphone is already open. Idle audio is not saved or recognized unless included by your next hot-key press."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+
             if stateActivity.phase == .monitoring && presentationContext.isVisible {
                 SettingsLiveInputMonitoringView(
                     state: state,

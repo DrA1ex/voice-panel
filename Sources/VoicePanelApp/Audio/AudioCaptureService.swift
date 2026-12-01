@@ -1,5 +1,6 @@
 import AVFoundation
 import AudioToolbox
+import Darwin
 import Foundation
 import VoicePanelCore
 
@@ -100,6 +101,7 @@ final class AudioCaptureService: @unchecked Sendable {
     private let recognitionPreRollDuration: TimeInterval = 0.30
     private enum CaptureMode: Equatable {
         case inactive
+        case lingering
         case preparation
         case activating
         case active
@@ -114,6 +116,9 @@ final class AudioCaptureService: @unchecked Sendable {
     private var preparationVADConfiguration = VoiceActivityDetector.Configuration.balanced
     private let maximumPreparationBufferDuration: TimeInterval = 30
     private var running = false
+    private var lingerPolicy = MicrophoneLingerPolicy()
+    private var prePressBuffer = MicrophonePrePressBuffer<AVAudioPCMBuffer>()
+    private var includedPrePressDuration: TimeInterval = 0
     private var liveness = AudioCaptureLiveness()
     private var receivedSessionAudio = false
     private var sessionActive = false
@@ -125,18 +130,51 @@ final class AudioCaptureService: @unchecked Sendable {
     private var acceptsAudioCallbacks = false
     private var activeAudioCallbacks = 0
 
+    private var currentCapturedDurationLocked: TimeInterval {
+        switch captureMode {
+        case .inactive, .lingering:
+            return 0
+        case .preparation:
+            return preparationCapturedDuration
+        case .activating:
+            return chunkPipeline.capturedDuration + preparationBufferedDuration
+        case .active:
+            return chunkPipeline.capturedDuration
+        }
+    }
+
     var currentCapturedDuration: TimeInterval {
+        processingLock.performLocked { currentCapturedDurationLocked }
+    }
+
+    var currentCapturedDurationExcludingPrePress: TimeInterval {
         processingLock.performLocked {
-            switch captureMode {
-            case .inactive:
-                return 0
-            case .preparation:
-                return preparationCapturedDuration
-            case .activating:
-                return chunkPipeline.capturedDuration + preparationBufferedDuration
-            case .active:
-                return chunkPipeline.capturedDuration
-            }
+            max(0, currentCapturedDurationLocked - includedPrePressDuration)
+        }
+    }
+
+    static var captureClockNow: TimeInterval {
+        AVAudioTime.seconds(forHostTime: mach_absolute_time())
+    }
+
+    func closeLingeringMicrophone() {
+        guard processingLock.performLocked({ captureMode == .lingering }) else { return }
+        _ = stop(flushFinalChunk: false)
+    }
+
+    func expireLingeringMicrophoneIfNeeded() {
+        guard processingLock.performLocked({ captureMode == .lingering }) else { return }
+        let permissionGranted = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        let isRunning = engine?.isRunning == true
+        let shouldClose = processingLock.performLocked {
+            lingerPolicy.shouldClose(
+                at: Self.captureClockNow,
+                permissionGranted: permissionGranted,
+                inputAvailable: isRunning && liveness.status(at: ProcessInfo.processInfo.systemUptime) != .stalled
+            )
+        }
+        if shouldClose {
+            closeLingeringMicrophone()
         }
     }
 
@@ -145,7 +183,7 @@ final class AudioCaptureService: @unchecked Sendable {
     }
 
     var isCapturingAudio: Bool {
-        processingLock.performLocked { running }
+        processingLock.performLocked { running && captureMode != .lingering }
     }
 
     // Retained through stop so callers can distinguish a broken microphone
@@ -226,8 +264,22 @@ final class AudioCaptureService: @unchecked Sendable {
     /// service until activatePreparedCapture() installs the final pipeline.
     func startPreparationCapture(
         selectedDeviceID: AudioDeviceID,
-        vadConfiguration: VoiceActivityDetector.Configuration
+        vadConfiguration: VoiceActivityDetector.Configuration,
+        reuseLingeringMicrophone: Bool = false,
+        requestedAt: TimeInterval? = nil,
+        includePrePressAudio: Bool = false
     ) throws {
+        if reuseLingeringMicrophone,
+            let requestedAt,
+            adoptLingeringMicrophone(
+                selectedDeviceID: selectedDeviceID,
+                vadConfiguration: vadConfiguration,
+                requestedAt: requestedAt,
+                includePrePressAudio: includePrePressAudio
+            )
+        {
+            return
+        }
         _ = stop(flushFinalChunk: false)
 
         processingLock.performLocked {
@@ -251,6 +303,77 @@ final class AudioCaptureService: @unchecked Sendable {
             }
             throw error
         }
+    }
+
+    /// Transfer the existing engine to a new preparation session only if its
+    /// permission, route and deadline still match. Idle samples never go
+    /// through onCapturedSamples (debug/history audio) or the old recognizer.
+    private func adoptLingeringMicrophone(
+        selectedDeviceID: AudioDeviceID,
+        vadConfiguration: VoiceActivityDetector.Configuration,
+        requestedAt: TimeInterval,
+        includePrePressAudio: Bool
+    ) -> Bool {
+        guard processingLock.performLocked({ captureMode == .lingering }),
+            let resolvedDeviceID = try? AudioInputDeviceManager.resolveInputDeviceID(selectedDeviceID),
+            engine?.isRunning == true
+        else { return false }
+
+        let permissionGranted = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        let canReuse = processingLock.performLocked {
+            lingerPolicy.canReuse(
+                at: Self.captureClockNow,
+                permissionGranted: permissionGranted,
+                sameDevice: activeRequestedDeviceSelection == selectedDeviceID
+                    && activeResolvedDeviceSelection == resolvedDeviceID
+            ) && liveness.status(at: ProcessInfo.processInfo.systemUptime) == .receiving
+        }
+        guard canReuse else { return false }
+
+        pauseAudioCallbacksAndDrain()
+        let adopted = processingLock.performLocked {
+            guard captureMode == .lingering,
+                lingerPolicy.canReuse(
+                    at: Self.captureClockNow,
+                    permissionGranted: AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
+                    sameDevice: true
+                )
+            else { return false }
+
+            let slices = prePressBuffer.take(
+                requestedAt: requestedAt,
+                includeBeforeRequest: includePrePressAudio
+            )
+            lingerPolicy.clear()
+            resetCaptureBuffersLocked()
+            resetPreparationBuffersLocked()
+            receivedSessionAudio = false
+            preparationVADConfiguration = vadConfiguration
+            for slice in slices {
+                let source = slice.buffer
+                let buffer =
+                    slice.frames == 0..<Int(source.frameLength)
+                    ? source : copyBuffer(source, frames: slice.frames)
+                guard let buffer else { continue }
+                let duration = Double(buffer.frameLength) / buffer.format.sampleRate
+                preparationBuffers.append((buffer, duration))
+                preparationBufferedDuration += duration
+                preparationCapturedDuration += duration
+                includedPrePressDuration += Double(slice.prePressFrames) / buffer.format.sampleRate
+                if slice.prePressFrames < Int(buffer.frameLength) {
+                    receivedSessionAudio = true
+                }
+            }
+
+            captureMode = .preparation
+            sessionActive = true
+            return true
+        }
+        if adopted {
+            callbackCondition.performLocked { acceptsAudioCallbacks = true }
+            DiagnosticLogger.shared.info("Reused lingering microphone")
+        }
+        return adopted
     }
 
     /// Installs the real VAD/chunking pipeline without restarting AVAudioEngine,
@@ -296,7 +419,7 @@ final class AudioCaptureService: @unchecked Sendable {
             let capturedDuration = preparationCapturedDuration
             let includePreparationAudio =
                 RecordingPreparationAudioPolicy.decision(
-                    capturedDuration: capturedDuration,
+                    capturedDuration: max(0, capturedDuration - includedPrePressDuration),
                     includeWhenPreparationIsLong: includeExtendedPreparationAudio
                 ) == .include
             let bufferedDuration = preparationBufferedDuration
@@ -305,6 +428,7 @@ final class AudioCaptureService: @unchecked Sendable {
                 ? Array(preparationBuffers[preparationBufferHead...])
                 : []
             let includedDuration = includePreparationAudio ? bufferedDuration : 0
+            if !includePreparationAudio { includedPrePressDuration = 0 }
             let discardedDuration = max(0, capturedDuration - includedDuration)
             let wasTruncated = preparationBufferWasTruncated
 
@@ -411,9 +535,23 @@ final class AudioCaptureService: @unchecked Sendable {
     @discardableResult
     func stop(
         flushFinalChunk: Bool = true,
-        forceChunkIfDurationAtLeast minimumDuration: TimeInterval? = nil
+        forceChunkIfDurationAtLeast minimumDuration: TimeInterval? = nil,
+        retainMicrophone: Bool = false,
+        bufferPrePressAudio: Bool = false
     ) -> AudioCaptureStopResult {
-        suspendAudioEnginePreservingPipeline()
+        // Only a normal, active recording stop can enter the idle linger.
+        // Cancellation, monitoring, deferred preparation and errors close.
+        let keepEngine =
+            retainMicrophone && flushFinalChunk && engine?.isRunning == true
+            && processingLock.performLocked {
+                running && sessionActive && captureMode == .active
+            }
+            && AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        if keepEngine {
+            pauseAudioCallbacksAndDrain()
+        } else {
+            suspendAudioEnginePreservingPipeline()
+        }
 
         let stopped = processingLock.performLocked {
             let result = chunkPipeline.stop(
@@ -424,13 +562,23 @@ final class AudioCaptureService: @unchecked Sendable {
             resetPreparationBuffersLocked()
             sileroVAD?.reset()
             sileroVAD = nil
-            captureMode = .inactive
             sessionActive = false
-            activeRequestedDeviceSelection = nil
-            activeResolvedDeviceSelection = nil
+            lingerPolicy.clear()
+            prePressBuffer.clear()
+            if keepEngine {
+                captureMode = .lingering
+                lingerPolicy.begin(at: Self.captureClockNow, bufferPrePressAudio: bufferPrePressAudio)
+            } else {
+                captureMode = .inactive
+                activeRequestedDeviceSelection = nil
+                activeResolvedDeviceSelection = nil
+            }
             return result
         }
 
+        if keepEngine {
+            callbackCondition.performLocked { acceptsAudioCallbacks = true }
+        }
         return stopped
     }
 
@@ -461,6 +609,19 @@ final class AudioCaptureService: @unchecked Sendable {
         callbackCondition.unlock()
     }
 
+    private func pauseAudioCallbacksAndDrain() {
+        callbackCondition.performLocked { acceptsAudioCallbacks = false }
+        waitForAudioCallbacksToDrain()
+    }
+
+    private func waitForAudioCallbacksToDrain() {
+        callbackCondition.lock()
+        while activeAudioCallbacks > 0 {
+            callbackCondition.wait()
+        }
+        callbackCondition.unlock()
+    }
+
     private func beginPipelineDrain() {
         callbackCondition.performLocked {
             activeAudioCallbacks += 1
@@ -475,10 +636,10 @@ final class AudioCaptureService: @unchecked Sendable {
         try selectInputDevice(resolvedDeviceID, on: inputNode)
 
         let format = try selectedInputFormat(on: inputNode)
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, time in
             guard let self, self.beginAudioCallback() else { return }
             defer { self.endAudioCallback() }
-            self.consume(buffer)
+            self.consume(buffer, at: time)
         }
 
         engine.prepare()
@@ -519,11 +680,7 @@ final class AudioCaptureService: @unchecked Sendable {
         // Do not set `running` to false before this drain. A callback that
         // already passed beginAudioCallback() owns accepted audio and must be
         // allowed to finish consume() before a device handoff or engine.finish().
-        callbackCondition.lock()
-        while activeAudioCallbacks > 0 {
-            callbackCondition.wait()
-        }
-        callbackCondition.unlock()
+        waitForAudioCallbacksToDrain()
 
         processingLock.performLocked {
             running = false
@@ -531,10 +688,36 @@ final class AudioCaptureService: @unchecked Sendable {
         }
     }
 
-    private func consume(_ buffer: AVAudioPCMBuffer) {
+    private func consume(_ buffer: AVAudioPCMBuffer, at time: AVAudioTime) {
         guard let channels = buffer.floatChannelData else { return }
         let frameCount = Int(buffer.frameLength)
         guard frameCount > 0, buffer.format.sampleRate > 0 else { return }
+
+        // Idle input is quarantined before *any* session counters, callbacks,
+        // VAD, debug recording or recognition. Retain nothing without opt-in.
+        let wasLingering = processingLock.performLocked {
+            guard captureMode == .lingering else { return false }
+            liveness.receivedBuffer(at: ProcessInfo.processInfo.systemUptime)
+            guard lingerPolicy.mayBuffer(at: Self.captureClockNow) else {
+                prePressBuffer.clear()
+                return true
+            }
+            if time.isHostTimeValid {
+                let start = AVAudioTime.seconds(forHostTime: time.hostTime)
+                let end = start + Double(frameCount) / buffer.format.sampleRate
+                if start.isFinite, end.isFinite, end > start,
+                    end - start <= MicrophoneLingerPolicy.retentionDuration,
+                    let retained = copyBuffer(buffer)
+                {
+                    prePressBuffer.append(retained, frameCount: frameCount, captureRange: start..<end)
+                }
+            } else {
+                prePressBuffer.clear()
+            }
+            return true
+        }
+        if wasLingering { return }
+
         processingLock.performLocked {
             receivedSessionAudio = true
             liveness.receivedBuffer(at: ProcessInfo.processInfo.systemUptime)
@@ -714,6 +897,7 @@ final class AudioCaptureService: @unchecked Sendable {
         preparationBufferedDuration = 0
         preparationCapturedDuration = 0
         preparationBufferWasTruncated = false
+        includedPrePressDuration = 0
     }
 
     private func trimPreparationBuffersLocked() {
@@ -722,6 +906,7 @@ final class AudioCaptureService: @unchecked Sendable {
         {
             let removed = preparationBuffers[preparationBufferHead]
             preparationBufferHead += 1
+            includedPrePressDuration = max(0, includedPrePressDuration - removed.duration)
             preparationBufferedDuration = max(
                 0,
                 preparationBufferedDuration - removed.duration
@@ -809,6 +994,22 @@ final class AudioCaptureService: @unchecked Sendable {
 
     private func callbacksSnapshot() -> Callbacks {
         callbacksLock.performLocked { callbacks }
+    }
+
+    private func copyBuffer(_ source: AVAudioPCMBuffer, frames: Range<Int>) -> AVAudioPCMBuffer? {
+        guard !frames.isEmpty, frames.lowerBound >= 0, frames.upperBound <= Int(source.frameLength),
+            !source.format.isInterleaved, let channels = source.floatChannelData,
+            let copy = AVAudioPCMBuffer(
+                pcmFormat: source.format,
+                frameCapacity: AVAudioFrameCount(frames.count)
+            ), let destination = copy.floatChannelData
+        else { return nil }
+
+        copy.frameLength = AVAudioFrameCount(frames.count)
+        for channel in 0..<Int(source.format.channelCount) {
+            destination[channel].update(from: channels[channel].advanced(by: frames.lowerBound), count: frames.count)
+        }
+        return copy
     }
 
     private func copyBuffer(_ source: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {

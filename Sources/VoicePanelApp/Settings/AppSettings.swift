@@ -438,6 +438,8 @@ final class AppSettings: ObservableObject {
         static let manualThresholdDB = "manualThresholdDB"
         static let suppressDetectedSilence = "suppressDetectedSilence"
         static let selectedInputDeviceID = "selectedInputDeviceID"
+        static let microphoneLingerEnabled = "microphoneLingerEnabledV1"
+        static let microphonePrePressEnabled = "microphonePrePressEnabledV1"
         static let showPendingWordShimmer = "showPendingWordShimmerV2"
         static let pendingFeedbackStyle = "pendingFeedbackStyleV1"
     }
@@ -892,6 +894,14 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(suppressDetectedSilence, forKey: Key.suppressDetectedSilence) }
     }
 
+    @Published var microphoneLingerEnabled: Bool {
+        didSet { defaults.set(microphoneLingerEnabled, forKey: Key.microphoneLingerEnabled) }
+    }
+
+    @Published var microphonePrePressEnabled: Bool {
+        didSet { defaults.set(microphonePrePressEnabled, forKey: Key.microphonePrePressEnabled) }
+    }
+
     /// Zero means "follow the current system input device".
     @Published var selectedInputDeviceID: UInt32 {
         didSet { defaults.set(Int(selectedInputDeviceID), forKey: Key.selectedInputDeviceID) }
@@ -1225,6 +1235,8 @@ final class AppSettings: ObservableObject {
         manualThresholdDB = defaults.object(forKey: Key.manualThresholdDB) as? Double ?? -42
         suppressDetectedSilence = defaults.object(forKey: Key.suppressDetectedSilence) as? Bool ?? false
         selectedInputDeviceID = UInt32(max(0, defaults.integer(forKey: Key.selectedInputDeviceID)))
+        microphoneLingerEnabled = defaults.bool(forKey: Key.microphoneLingerEnabled)
+        microphonePrePressEnabled = defaults.bool(forKey: Key.microphonePrePressEnabled)
         if let storedStyle = PendingFeedbackStyle(
             rawValue: defaults.string(forKey: Key.pendingFeedbackStyle) ?? ""
         ) {
