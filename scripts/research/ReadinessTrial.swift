@@ -22,10 +22,10 @@ struct ReadinessTrial {
     static func run<Runtime>(
         speech: [Float],
         probeDuration: Int,
-        load: () async throws -> Runtime,
-        infer: (Runtime, [Float]) async throws -> String,
-        now: () -> Double = { ProcessInfo.processInfo.systemUptime },
-        idle: () async throws -> Void
+        load: @MainActor () async throws -> Runtime,
+        infer: @MainActor (Runtime, [Float]) async throws -> String,
+        now: @MainActor () -> Double = { ProcessInfo.processInfo.systemUptime },
+        idle: @MainActor () async throws -> Void
     ) async throws -> Result {
         guard [0, 1, 8].contains(probeDuration) else { throw TrialError.invalidProbeDuration }
         try Task.checkCancellation()
