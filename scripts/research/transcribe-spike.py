@@ -78,7 +78,7 @@ def main():
         batch = Path(tmp) / 'samples.list'
         batch.write_text((str(sample) + '\n') * args.passes, encoding='utf-8')
         command = [str(cli), '-m', str(model), '--backend', args.backend, '--language', args.language,
-                   '--threads', str(args.threads), '--batch', str(batch), '--batch-jsonl', '--batch-size', '1']
+                   '--threads', str(args.threads), '--timestamps', 'none', '--batch', str(batch), '--batch-jsonl', '--batch-size', '1']
         started = time.monotonic()
         result = subprocess.run(command, capture_output=True, text=True, timeout=args.timeout)
         wall_seconds = time.monotonic() - started
@@ -89,7 +89,7 @@ def main():
     report = {
         'schema': 1, 'host': platform.uname()._asdict(), 'revision': args.revision,
         'variant': args.variant, 'language': args.language, 'requested_backend': args.backend,
-        'threads': args.threads,
+        'threads': args.threads, 'timestamps': 'none',
         'cli': identity(cli), 'model': identity(model), 'sample': identity(sample),
         'duration_seconds': duration, 'reported_load_ms': load, 'process_wall_seconds': wall_seconds,
         'child_peak_rss_bytes': rss if platform.system() == 'Darwin' else rss * 1024,
