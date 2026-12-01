@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import shutil
+import struct
 import subprocess
 import wave
 from pathlib import Path
@@ -48,11 +49,29 @@ def synthesize(executable, voice, text):
         return source.getframerate(), source.readframes(source.getnframes())
 
 
+def normalize_pcm16(pcm, source_rate, target_rate=16000):
+    """Integer linear interpolation with nearest frame count; deterministic PCM16."""
+    if source_rate <= 0 or target_rate <= 0 or len(pcm) % 2:
+        raise ValueError("Invalid PCM or sample rate")
+    if not pcm or source_rate == target_rate:
+        return bytes(pcm)
+    samples = struct.unpack("<" + "h" * (len(pcm) // 2), pcm)
+    count = max(1, (len(samples) * target_rate + source_rate // 2) // source_rate)
+    result = bytearray(count * 2)
+    for index in range(count):
+        lower, remainder = divmod(index * source_rate, target_rate)
+        lower = min(lower, len(samples) - 1)
+        upper = min(lower + 1, len(samples) - 1)
+        value = (samples[lower] * (target_rate - remainder) + samples[upper] * remainder) // target_rate
+        struct.pack_into("<h", result, index * 2, value)
+    return bytes(result)
+
 def generate(output, executable):
     output.mkdir(parents=True, exist_ok=True)
     manifest = {
         "generator": subprocess.check_output([executable, "--version"], text=True).strip(),
         "synthetic": True,
+        "normalization": "pcm16-mono-16000-integer-linear-v1",
         "fixtures": [],
     }
     for name, phrases in FIXTURES.items():
@@ -70,6 +89,9 @@ def generate(output, executable):
         if rate is None:
             rate = 22050
             pcm.extend(bytes(rate * 4 * 2))
+        source_rate = rate
+        pcm = normalize_pcm16(pcm, source_rate)
+        rate = 16000
         path = output / (name + ".wav")
         with wave.open(str(path), "wb") as target:
             target.setparams((1, 2, rate, 0, "NONE", "not compressed"))
@@ -79,6 +101,8 @@ def generate(output, executable):
             "audio": path.name,
             "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
             "durationSeconds": len(pcm) / (rate * 2),
+            "sourceSampleRate": source_rate,
+            "sampleRate": rate,
             "referenceTranscript": " ".join(text for _, text in phrases),
             "technicalTerms": TERMS.get(name, []),
         })
