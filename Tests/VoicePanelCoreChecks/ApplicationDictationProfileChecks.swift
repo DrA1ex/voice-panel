@@ -2,37 +2,80 @@ import Foundation
 import VoicePanelCore
 
 private struct ResolvedProfile: Equatable {
-    let recognition: String
+    let recognition: EffectiveRecognitionConfiguration
     let vocabulary: String
     let output: String
 }
 
 let applicationDictationProfileChecks: [CheckCase] = [
     CheckCase(name: "application profile is resolved once before preparation and survives focus changes") {
+        let microphone = VoiceActivityDetector.Configuration.noiseResistant
+        let global = RecognitionConfigurationResolver.resolve(
+            recognitionProfile: .recommended,
+            microphoneEnvironmentProfile: .custom,
+            customRecognitionTuning: .recommended,
+            customMicrophoneConfiguration: microphone
+        )
+        var tuning = RecognitionTuningValues.quality
+        tuning.endOfSpeechSilenceDuration = 1.23
+        let preset = SavedRecognitionPreset(name: "Editor", basedOn: .quality, tuning: tuning)
+        var presets = [preset]
         var profiles = [
             "org.example.editor": ApplicationDictationProfile(
-                recognitionProfileKey: "quality", vocabulary: "Swift", hotKeyCompletion: "paste"
+                recognitionProfileKey: preset.id.uuidString, vocabulary: "Swift", hotKeyCompletion: "copyAndOpenEditor"
             ),
             "org.example.browser": ApplicationDictationProfile(recognitionProfileKey: "lowLatency"),
         ]
-        let global = ResolvedProfile(recognition: "recommended", vocabulary: "", output: "copy")
+        let globalProfile = ResolvedProfile(recognition: global, vocabulary: "Global", output: "copyAndClose")
         var session = ApplicationDictationSession<ResolvedProfile>()
         var resolutionCount = 0
-        session.begin(bundleIdentifier: "org.example.editor", profiles: profiles) { profile in
+
+        func resolve(_ profile: ApplicationDictationProfile) -> ResolvedProfile {
             resolutionCount += 1
             return ResolvedProfile(
-                recognition: profile.recognitionProfileKey ?? global.recognition,
-                vocabulary: profile.vocabulary ?? global.vocabulary,
-                output: profile.hotKeyCompletion ?? global.output
+                recognition: profile.resolveRecognition(
+                    global: global,
+                    customMicrophoneConfiguration: microphone,
+                    savedPresets: presets
+                ),
+                vocabulary: profile.vocabulary ?? globalProfile.vocabulary,
+                output: profile.hotKeyCompletion ?? globalProfile.output
             )
         }
-        let prepared = session.configuration ?? global
+
+        var foreground = "org.example.editor"
+        session.begin(bundleIdentifier: foreground, profiles: profiles, resolve: resolve)
+        let prepared = session.configuration ?? globalProfile
+        try expectEqual(prepared.recognition.recognitionProfile, .custom)
+        try expectEqual(prepared.recognition.voiceActivityConfiguration.endOfSpeechSilenceDuration, 1.23)
+        try expectEqual(prepared.vocabulary, "Swift")
+        try expectEqual(prepared.output, "copyAndOpenEditor")
+
+        // While model preparation is pending, the foreground changes and
+        // the saved preset and application mapping are edited or deleted.
+        foreground = "org.example.browser"
+        presets.removeAll()
         profiles["org.example.editor"] = profiles["org.example.browser"]
         try expectEqual(resolutionCount, 1)
-        try expectEqual(prepared, ResolvedProfile(recognition: "quality", vocabulary: "Swift", output: "paste"))
         try expectEqual(session.configuration, prepared)
+        let capturedOutput = session.configuration?.output ?? globalProfile.output
         session.end()
-        try expectEqual(session.configuration ?? global, global)
+        try expectEqual(session.configuration ?? globalProfile, globalProfile)
+        try expectEqual(capturedOutput, "copyAndOpenEditor")
+
+        session.begin(bundleIdentifier: foreground, profiles: profiles, resolve: resolve)
+        try expectEqual(session.configuration?.recognition.recognitionProfile, .lowLatency)
+        try expectEqual(session.configuration?.output, "copyAndClose")
+        try expectEqual(session.configuration?.vocabulary, "Global")
+        try expectEqual(resolutionCount, 2)
+        session.end()
+
+        // Imports/monitoring do not begin an application session; an
+        // unmapped app also leaves the ordinary global settings path intact.
+        session.begin(bundleIdentifier: nil, profiles: profiles, resolve: resolve)
+        try expectEqual(session.configuration ?? globalProfile, globalProfile)
+        try expectEqual(resolutionCount, 2)
+        try expectEqual(global.tuning, .recommended)
     },
     CheckCase(name: "unmapped and missing applications use global settings") {
         let profiles = ["org.example.editor": ApplicationDictationProfile(recognitionProfileKey: "quality")]
