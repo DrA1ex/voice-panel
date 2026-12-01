@@ -117,6 +117,7 @@ final class AppState: ObservableObject {
     @Published var shouldDimPartialText = false
     @Published var activeEngineName = "Apple Speech"
     @Published var hasLiveDraftText = false
+    @Published var sessionUsesAppleSpeechDraft: Bool?
     var recognitionUsesAudioChunks = false
     @Published var recognitionQueueDepth = 0
     @Published var lastChunkProcessingDuration: TimeInterval = 0
@@ -190,6 +191,7 @@ final class AppState: ObservableObject {
         lastChunkDuration = 0
         realTimeFactor = 0
         hasLiveDraftText = false
+        sessionUsesAppleSpeechDraft = nil
         recognitionUsesAudioChunks = false
         recordingDuration = 0
         activePendingFeedbackVoicedDuration = 0
@@ -226,6 +228,7 @@ final class AppState: ObservableObject {
     }
 
     func clearRecordingContext() {
+        sessionUsesAppleSpeechDraft = nil
         recordingControlSource = nil
     }
 
@@ -475,6 +478,29 @@ final class AppState: ObservableObject {
             completionPresentation = text.isEmpty ? .noSpeech : .success
             statusMessage = text.isEmpty ? "No speech recognized" : "Transcript ready"
         }
+    }
+
+    // A queued delivery belongs to the exact visible result and review state
+    // selected when the request was submitted, not a later edit or restore.
+    struct ResultDeliverySnapshot: Equatable {
+        let phase: Phase
+        let editableText: String
+        let preOutputScriptText: String?
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            if lhs.phase != rhs.phase || !lhs.editableText.utf8.elementsEqual(rhs.editableText.utf8) {
+                return false
+            }
+            switch (lhs.preOutputScriptText, rhs.preOutputScriptText) {
+            case (nil, nil): return true
+            case let (left?, right?): return left.utf8.elementsEqual(right.utf8)
+            default: return false
+            }
+        }
+    }
+
+    var resultDeliverySnapshot: ResultDeliverySnapshot {
+        ResultDeliverySnapshot(phase: phase, editableText: editableText, preOutputScriptText: preOutputScriptText)
     }
 
     // Unreviewed script output must not become the persisted transcript.

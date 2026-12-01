@@ -270,6 +270,8 @@ final class AppSettings: ObservableObject {
     enum HotKeyCompletionBehavior: String, CaseIterable, Identifiable {
         case copyAndClose
         case copyAndOpenEditor
+        case paste
+        case pasteAndRestore
 
         var id: String { rawValue }
 
@@ -277,6 +279,8 @@ final class AppSettings: ObservableObject {
             switch self {
             case .copyAndClose: return "Copy and close"
             case .copyAndOpenEditor: return "Copy and open editor"
+            case .paste: return "Paste"
+            case .pasteAndRestore: return "Paste & restore clipboard"
             }
         }
     }
@@ -350,6 +354,7 @@ final class AppSettings: ObservableObject {
         static let recognitionCustomizationMigrated = "recognitionCustomizationMigratedV1"
         static let customRecognitionBaseProfile = "customRecognitionBaseProfileV1"
         static let savedRecognitionPresets = "savedRecognitionPresetsV1"
+        static let applicationDictationProfiles = "applicationDictationProfilesV1"
         static let whisperModelID = "whisperModelID"
         static let gigaAMModelID = "gigaAMModelID"
         static let qwen3ASRModelID = "qwen3ASRModelID"
@@ -423,6 +428,7 @@ final class AppSettings: ObservableObject {
         static let appleSpeechLanguageIdentifier = "appleSpeechLanguageIdentifier"
         static let whisperLanguageCode = "whisperLanguageCode"
         static let hotKeyPreset = "hotKeyPreset"
+        static let pasteLastEnabled = "pasteLastEnabledV1"
         static let hotKeyReleaseTailEnabled = "hotKeyReleaseTailEnabledV1"
         static let hotKeyReleaseTailDuration = "hotKeyReleaseTailDurationV1"
         static let includeAudioCapturedWhilePreparing =
@@ -440,6 +446,7 @@ final class AppSettings: ObservableObject {
         static let menuCompletionBehavior = "menuCompletionBehavior"
         static let historyRetentionPreset = "historyRetentionPreset"
         static let historyStorageMode = "historyStorageModeV1"
+        static let historyAudioRetentionEnabled = "historyAudioRetentionEnabledV1"
         static let debugAudioRecordingEnabled = "debugAudioRecordingEnabledV1"
         static let vadPreset = "vadPreset"
         static let adaptiveVAD = "adaptiveVAD"
@@ -475,6 +482,14 @@ final class AppSettings: ObservableObject {
                 customRecognitionBaseProfile.rawValue,
                 forKey: Key.customRecognitionBaseProfile
             )
+        }
+    }
+
+    @Published var applicationDictationProfiles: [String: ApplicationDictationProfile] {
+        didSet {
+            if let data = try? JSONEncoder().encode(applicationDictationProfiles) {
+                defaults.set(data, forKey: Key.applicationDictationProfiles)
+            }
         }
     }
 
@@ -869,6 +884,10 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(whisperLanguageCode, forKey: Key.whisperLanguageCode) }
     }
 
+    @Published var pasteLastEnabled: Bool {
+        didSet { defaults.set(pasteLastEnabled, forKey: Key.pasteLastEnabled) }
+    }
+
     @Published var hotKeyPreset: HotKeyPreset {
         didSet { defaults.set(hotKeyPreset.rawValue, forKey: Key.hotKeyPreset) }
     }
@@ -944,6 +963,10 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(historyStorageMode.rawValue, forKey: Key.historyStorageMode) }
     }
 
+    @Published var historyAudioRetentionEnabled: Bool {
+        didSet { defaults.set(historyAudioRetentionEnabled, forKey: Key.historyAudioRetentionEnabled) }
+    }
+
     @Published var debugAudioRecordingEnabled: Bool {
         didSet { defaults.set(debugAudioRecordingEnabled, forKey: Key.debugAudioRecordingEnabled) }
     }
@@ -1010,8 +1033,7 @@ final class AppSettings: ObservableObject {
 
     var liveDraftEnabledForCurrentProfile: Bool {
         get {
-            let key = Self.liveDraftPreferenceKey(for: recognitionProfile)
-            return defaults.object(forKey: key) as? Bool ?? true
+            liveDraftEnabled(for: recognitionProfile)
         }
         set {
             objectWillChange.send()
@@ -1020,6 +1042,11 @@ final class AppSettings: ObservableObject {
                 forKey: Self.liveDraftPreferenceKey(for: recognitionProfile)
             )
         }
+    }
+
+    private func liveDraftEnabled(for profile: RecognitionProfileID) -> Bool {
+        let key = Self.liveDraftPreferenceKey(for: profile)
+        return defaults.object(forKey: key) as? Bool ?? true
     }
 
     var effectiveWhisperDraftSource: WhisperDraftSource {
@@ -1072,6 +1099,9 @@ final class AppSettings: ObservableObject {
             storedCustomBase?.isBuiltIn == true ? storedCustomBase! : .recommended
         customRecognitionBaseProfile = resolvedCustomRecognitionBaseProfile
         savedRecognitionPresets = Self.loadSavedRecognitionPresets(from: defaults)
+        applicationDictationProfiles =
+            defaults.data(forKey: Key.applicationDictationProfiles)
+            .flatMap { try? JSONDecoder().decode([String: ApplicationDictationProfile].self, from: $0) } ?? [:]
         microphoneEnvironmentProfile =
             MicrophoneEnvironmentProfileID(
                 rawValue: defaults.string(forKey: Key.microphoneEnvironmentProfile) ?? ""
@@ -1261,6 +1291,7 @@ final class AppSettings: ObservableObject {
             ?? legacyLanguage?.split(separator: "-").first.map(String.init)
             ?? "auto"
 
+        pasteLastEnabled = defaults.bool(forKey: Key.pasteLastEnabled)
         hotKeyPreset = HotKeyPreset(rawValue: defaults.string(forKey: Key.hotKeyPreset) ?? "") ?? .controlOptionSpace
         hotKeyReleaseTailEnabled =
             defaults.object(forKey: Key.hotKeyReleaseTailEnabled) as? Bool ?? true
@@ -1309,6 +1340,8 @@ final class AppSettings: ObservableObject {
             HistoryStorageMode(
                 rawValue: defaults.string(forKey: Key.historyStorageMode) ?? ""
             ) ?? (legacyHistoryRetention == "doNotStore" ? .none : .encrypted)
+        historyAudioRetentionEnabled =
+            defaults.object(forKey: Key.historyAudioRetentionEnabled) as? Bool ?? false
         debugAudioRecordingEnabled =
             defaults.object(forKey: Key.debugAudioRecordingEnabled) as? Bool ?? false
         vadPreset = VADPreset(rawValue: defaults.string(forKey: Key.vadPreset) ?? "") ?? .balanced
@@ -1746,14 +1779,20 @@ final class AppSettings: ObservableObject {
     }
 
     var whisperInferenceConfiguration: WhisperInferenceConfiguration {
-        let tuning = effectiveRecognitionConfiguration.tuning
+        makeWhisperInferenceConfiguration(effective: effectiveRecognitionConfiguration)
+    }
+
+    private func makeWhisperInferenceConfiguration(
+        effective: EffectiveRecognitionConfiguration
+    ) -> WhisperInferenceConfiguration {
+        let tuning = effective.tuning
         return WhisperInferenceConfiguration(
             numberOfThreads: whisperThreadCount,
             usesCustomDecoding: tuning.whisperCustomDecodingEnabled,
             decodingStrategy: whisperDecodingStrategy,
             greedyBestOf: whisperGreedyBestOf,
             beamSize: whisperBeamSize,
-            initialPrompt: combinedRecognitionPrompt,
+            initialPrompt: recognitionPrompt(for: effective),
             boundaryStrategy: tuning.whisperBoundaryStrategy,
             overlapDuration: tuning.whisperOverlapDuration,
             contextPromptMode: .lexicalOverlapAligned
@@ -1899,9 +1938,16 @@ final class AppSettings: ObservableObject {
     }
 
     var appleSpeechVocabularyTerms: [String] {
-        if effectiveRecognitionConfiguration.tuning.usesRecognitionVocabulary,
-            !vocabularyTerms.isEmpty
-        {
+        appleSpeechVocabularyTerms(for: effectiveRecognitionConfiguration, override: nil)
+    }
+
+    private func appleSpeechVocabularyTerms(
+        for effective: EffectiveRecognitionConfiguration, override: String?
+    ) -> [String] {
+        if let override {
+            return effective.tuning.usesRecognitionVocabulary ? Self.splitVocabularyTerms(override) : []
+        }
+        if effective.tuning.usesRecognitionVocabulary, !vocabularyTerms.isEmpty {
             return vocabularyTerms
         }
         return Self.splitVocabularyTerms(appleSpeechContextualPhrases)
@@ -1915,7 +1961,11 @@ final class AppSettings: ObservableObject {
     }
 
     var combinedRecognitionPrompt: String {
-        let tuning = effectiveRecognitionConfiguration.tuning
+        recognitionPrompt(for: effectiveRecognitionConfiguration)
+    }
+
+    private func recognitionPrompt(for effective: EffectiveRecognitionConfiguration) -> String {
+        let tuning = effective.tuning
         // Whisper has no vocabulary-bias API. Feeding an unrelated term list
         // through `initial_prompt` can dominate a short multilingual chunk and
         // delete audible speech. Apple Speech receives the shared vocabulary
@@ -1927,7 +1977,12 @@ final class AppSettings: ObservableObject {
     }
 
     var hallucinationGuardConfiguration: RecognitionHallucinationGuard.Configuration {
-        let effective = effectiveRecognitionConfiguration
+        hallucinationGuardConfiguration(for: effectiveRecognitionConfiguration)
+    }
+
+    private func hallucinationGuardConfiguration(
+        for effective: EffectiveRecognitionConfiguration
+    ) -> RecognitionHallucinationGuard.Configuration {
         let vad = effective.voiceActivityConfiguration
         return .init(
             isEnabled: effective.tuning.hallucinationProtectionEnabled,
@@ -1936,8 +1991,14 @@ final class AppSettings: ObservableObject {
     }
 
     var transcriptPostProcessingConfiguration: TranscriptPostProcessingConfiguration {
+        transcriptPostProcessingConfiguration(for: effectiveRecognitionConfiguration)
+    }
+
+    private func transcriptPostProcessingConfiguration(
+        for effective: EffectiveRecognitionConfiguration
+    ) -> TranscriptPostProcessingConfiguration {
         .init(
-            isEnabled: effectiveRecognitionConfiguration.tuning.finalTranscriptCleanupEnabled,
+            isEnabled: effective.tuning.finalTranscriptCleanupEnabled,
             languageCode: finalTranscriptLanguageCode
         )
     }
@@ -1961,7 +2022,13 @@ final class AppSettings: ObservableObject {
     }
 
     var sileroRuntimeConfiguration: SileroVADRuntime.Configuration {
-        let tuning = effectiveRecognitionConfiguration.tuning
+        sileroRuntimeConfiguration(for: effectiveRecognitionConfiguration)
+    }
+
+    private func sileroRuntimeConfiguration(
+        for effective: EffectiveRecognitionConfiguration
+    ) -> SileroVADRuntime.Configuration {
+        let tuning = effective.tuning
         return .init(
             threshold: Float(min(max(tuning.sileroThreshold, 0.1), 0.9)),
             minimumSpeechDuration: max(0.05, tuning.sileroMinimumSpeechDuration),
@@ -1974,13 +2041,26 @@ final class AppSettings: ObservableObject {
     }
 
     func makeRecognitionSegmenterConfiguration() -> AudioSegmenter.Configuration {
-        let tuning = effectiveRecognitionConfiguration.tuning
+        makeRecognitionSegmenterConfiguration(
+            effective: effectiveRecognitionConfiguration,
+            whisperDraft: effectiveWhisperDraftSource,
+            gigaAMDraft: effectiveGigaAMDraftSource
+        )
+    }
+
+    private func makeRecognitionSegmenterConfiguration(
+        effective: EffectiveRecognitionConfiguration,
+        whisperDraft: WhisperDraftSource,
+        gigaAMDraft: GigaAMDraftSource
+    ) -> AudioSegmenter.Configuration {
+        let tuning = effective.tuning
         let base: AudioSegmenter.Configuration
         switch recognitionBackend {
         case .appleSpeech:
             return tunedSegmenterConfiguration(
                 overlapDuration: 0.20,
-                maximumChunkDuration: 18
+                maximumChunkDuration: 18,
+                tuningOverride: tuning
             )
         case .whisper:
             let maximumChunkDuration = max(2, min(30, tuning.whisperChunkDuration))
@@ -1988,11 +2068,12 @@ final class AppSettings: ObservableObject {
                 overlapDuration: max(0, min(2, tuning.whisperOverlapDuration)),
                 maximumChunkDuration: maximumChunkDuration,
                 minimumChunkDuration: 0.25,
-                forcedBoundaryLookbackDuration: min(2, maximumChunkDuration * 0.25)
+                forcedBoundaryLookbackDuration: min(2, maximumChunkDuration * 0.25),
+                tuningOverride: tuning
             )
         case .gigaAM:
             var configuration = makeGigaAMChunkPolicy().segmenterConfiguration(
-                maximumDurationLimit: effectiveRecognitionConfiguration.recognitionProfile
+                maximumDurationLimit: effective.recognitionProfile
                     .defaultGigaAMChunkDuration
             )
             configuration.preRollDuration = tuning.preRollDuration
@@ -2007,9 +2088,9 @@ final class AppSettings: ObservableObject {
         var limitedBase = base
         let maximumChunkDurationLimit: TimeInterval?
         switch recognitionBackend {
-        case .whisper where effectiveWhisperDraftSource == .localWhisper:
+        case .whisper where whisperDraft == .localWhisper:
             maximumChunkDurationLimit = max(2, min(30, whisperDraftChunkDuration))
-        case .gigaAM where effectiveGigaAMDraftSource == .localGigaAM:
+        case .gigaAM where gigaAMDraft == .localGigaAM:
             maximumChunkDurationLimit = max(2, min(20, gigaAMDraftChunkDuration))
         case .appleSpeech, .whisper, .gigaAM, .qwen3ASR, .parakeet:
             maximumChunkDurationLimit = nil
@@ -2038,9 +2119,10 @@ final class AppSettings: ObservableObject {
         minimumChunkDuration: TimeInterval = 0.20,
         forcedBoundaryLookbackDuration: TimeInterval = 0,
         forcedBoundaryMode: AudioSegmenter.ForcedBoundaryMode = .immediate,
-        deferredBoundaryDecisionDuration: TimeInterval = 0
+        deferredBoundaryDecisionDuration: TimeInterval = 0,
+        tuningOverride: RecognitionTuningValues? = nil
     ) -> AudioSegmenter.Configuration {
-        let tuning = effectiveRecognitionConfiguration.tuning
+        let tuning = tuningOverride ?? effectiveRecognitionConfiguration.tuning
         return .init(
             preRollDuration: min(max(tuning.preRollDuration, 0), 1),
             postRollDuration: min(max(tuning.postRollDuration, 0), 1),
@@ -2050,6 +2132,67 @@ final class AppSettings: ObservableObject {
             forcedBoundaryLookbackDuration: max(0, forcedBoundaryLookbackDuration),
             forcedBoundaryMode: forcedBoundaryMode,
             deferredBoundaryDecisionDuration: max(0, deferredBoundaryDecisionDuration)
+        )
+    }
+
+    struct DictationSessionConfiguration {
+        let effective: EffectiveRecognitionConfiguration
+        let whisperInference: WhisperInferenceConfiguration
+        let appleVocabulary: [String]
+        let hallucinationGuard: RecognitionHallucinationGuard.Configuration
+        let postProcessing: TranscriptPostProcessingConfiguration
+        let usesRussianCorrection: Bool
+        let silero: SileroVADRuntime.Configuration
+        let segmenter: AudioSegmenter.Configuration
+        let whisperDraft: WhisperDraftSource
+        let gigaAMDraft: GigaAMDraftSource
+        let localONNXDraft: LocalASRDraftSource
+        let usesAppleSpeechDraft: Bool
+        let hotKeyCompletion: HotKeyCompletionBehavior
+        let menuCompletion: MenuCompletionBehavior
+    }
+
+    func makeDictationSessionConfiguration(
+        for profile: ApplicationDictationProfile
+    ) -> DictationSessionConfiguration {
+        let effective = profile.resolveRecognition(
+            global: effectiveRecognitionConfiguration,
+            customMicrophoneConfiguration: customMicrophoneConfiguration,
+            savedPresets: savedRecognitionPresets
+        )
+        let draftEnabled = liveDraftEnabled(for: effective.recognitionProfile)
+        let whisperDraft: WhisperDraftSource =
+            draftEnabled ? (whisperDraftSource == .none ? .appleSpeech : whisperDraftSource) : .none
+        let gigaAMDraft: GigaAMDraftSource =
+            draftEnabled ? (gigaAMDraftSource == .none ? .appleSpeech : gigaAMDraftSource) : .none
+        let localONNXDraft: LocalASRDraftSource = draftEnabled ? .appleSpeech : .none
+        let usesAppleSpeechDraft: Bool
+        switch recognitionBackend {
+        case .appleSpeech: usesAppleSpeechDraft = true
+        case .whisper: usesAppleSpeechDraft = whisperDraft == .appleSpeech
+        case .gigaAM: usesAppleSpeechDraft = gigaAMDraft == .appleSpeech
+        case .qwen3ASR, .parakeet: usesAppleSpeechDraft = localONNXDraft == .appleSpeech
+        }
+
+        return DictationSessionConfiguration(
+            effective: effective,
+            whisperInference: makeWhisperInferenceConfiguration(effective: effective),
+            appleVocabulary: appleSpeechVocabularyTerms(for: effective, override: profile.vocabulary),
+            hallucinationGuard: hallucinationGuardConfiguration(for: effective),
+            postProcessing: transcriptPostProcessingConfiguration(for: effective),
+            usesRussianCorrection: recognitionBackend == .gigaAM && effective.tuning.gigaAMRussianCorrectionEnabled,
+            silero: sileroRuntimeConfiguration(for: effective),
+            segmenter: makeRecognitionSegmenterConfiguration(
+                effective: effective, whisperDraft: whisperDraft, gigaAMDraft: gigaAMDraft
+            ),
+            whisperDraft: whisperDraft,
+            gigaAMDraft: gigaAMDraft,
+            localONNXDraft: localONNXDraft,
+            usesAppleSpeechDraft: usesAppleSpeechDraft,
+            hotKeyCompletion: profile.hotKeyCompletion.flatMap(HotKeyCompletionBehavior.init(rawValue:))
+                ?? hotKeyCompletionBehavior,
+            menuCompletion: profile.menuCompletion.flatMap(MenuCompletionBehavior.init(rawValue:))
+                ?? menuCompletionBehavior
         )
     }
 

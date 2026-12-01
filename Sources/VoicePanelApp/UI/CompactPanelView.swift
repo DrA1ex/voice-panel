@@ -434,7 +434,7 @@ struct CompactPanelView: View {
                 if hasPendingFeedback {
                     SlidingTranscriptView(
                         text: "",
-                        pendingFeedbackStyle: settings.effectivePendingFeedbackStyle,
+                        pendingFeedbackStyle: sessionPendingFeedbackStyle,
                         pendingItemCount: pendingFeedbackItemCount,
                         pendingItemExtent: pendingFeedbackItemExtent,
                         pendingFeedbackIsActive: pendingFeedbackIsVisible
@@ -806,7 +806,7 @@ struct CompactPanelView: View {
                 text: state.compactTranscriptText,
                 fontSize: transcriptFontSize,
                 pendingFeedbackStyle: state.phase.isRecordingRelated
-                    ? settings.effectivePendingFeedbackStyle : nil,
+                    ? sessionPendingFeedbackStyle : nil,
                 pendingItemCount: pendingFeedbackItemCount,
                 pendingItemExtent: pendingFeedbackItemExtent,
                 pendingFeedbackIsActive: pendingFeedbackIsVisible
@@ -1054,6 +1054,13 @@ struct CompactPanelView: View {
             : min(max(level * 0.34, 0.12), 0.28)
     }
 
+    private var sessionPendingFeedbackStyle: AppSettings.PendingFeedbackStyle {
+        guard let usesAppleSpeech = state.sessionUsesAppleSpeechDraft else {
+            return settings.effectivePendingFeedbackStyle
+        }
+        return usesAppleSpeech ? .pulse : settings.pendingFeedbackStyle
+    }
+
     private var headerTitle: String {
         switch state.phase {
         case .preparing: return state.isImportingAudioFile ? "Importing" : "Waiting"
@@ -1063,7 +1070,7 @@ struct CompactPanelView: View {
             switch state.completionPresentation {
             case .noSpeech: return "No speech"
             case .partialIssue: return "Completed with issue"
-            case .copied: return "Copied"
+            case .copied: return state.statusMessage == "Paste submitted" ? "Paste sent" : "Copied"
             default: return "Completed"
             }
         case .failed: return "Error"
@@ -1109,13 +1116,14 @@ struct CompactPanelView: View {
 
     private var resultTitle: String {
         switch state.completionPresentation {
-        case .copied: return "Copied to clipboard"
+        case .copied: return state.statusMessage == "Paste submitted" ? "Paste sent to app" : "Copied to clipboard"
+        case .interactive: return "Transcript ready"
         case .partialIssue: return "Transcript completed with an issue"
         case .noSpeech: return "No speech recognized"
         case .tooShort: return "Recording too short"
         default:
             return state.recordingControlSource == .hotKeyHold
-                ? "Copied to clipboard"
+                ? (state.statusMessage == "Paste submitted" ? "Paste sent to app" : "Copied to clipboard")
                 : "Transcript ready"
         }
     }
