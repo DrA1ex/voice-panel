@@ -130,6 +130,14 @@ Disabling storage does not automatically delete existing entries.
 Read [Privacy and storage](PRIVACY.md) for local data locations, debug recordings,
 and what to inspect before sharing a diagnostic report.
 
+
+Optional **Retain encrypted source audio** in History settings saves encrypted
+source recordings (off by default). Unlock History to play a saved recording or
+retry it with the current recognition model. To retry with another model, select
+it in Settings first. Retry creates a separate transcript and preserves the
+original. See [Privacy and storage](PRIVACY.md#optional-encrypted-source-audio)
+for storage limits and deletion behavior.
+
 ## Help and feedback
 
 Use [Troubleshooting](TROUBLESHOOTING.md) for permissions, downloads, shortcuts,

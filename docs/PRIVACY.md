@@ -18,7 +18,8 @@ do not send audio or transcript text to a hosted transcription service.
 ## Audio
 
 Normal microphone sessions, imported audio, and benchmark samples are processed
-in memory. Imported source files are not modified or copied into history.
+in memory. Imported source files are not modified. Source audio retention in
+encrypted history is optional and off by default.
 Benchmark JSON exports omit sample audio but may contain recognized text,
 reference text, microphone and Mac information, and notes you entered.
 
@@ -44,6 +45,28 @@ Mac login password. Pinned entries are excluded from automatic cleanup.
 Choose no storage to keep future transcripts only in the current result session.
 Delete existing entries separately if you want to remove previously saved
 history. Resetting preferences preserves history and downloaded models.
+
+### Optional encrypted source audio
+
+Enable **Retain encrypted source audio** in History settings to save normalized
+16 kHz mono source audio for successful dictations and imported files with saved
+transcripts. Source audio is encrypted with the corresponding history key and
+stored separately from transcript checkpoints; no unencrypted temporary WAV
+file is created. The encrypted files include the record ID and key generation
+in their filenames, and have a maximum of 32 MiB per recording and 256 MiB in
+total (including recovery archives). If a limit is exceeded the transcript is
+still saved, but the audio is not retained. Turning the option off stops new
+audio retention without deleting previous audio.
+
+Playback and retry require unlocked history. Retry uses the current recognition
+model and creates a new transcript without replacing the original. Select a
+different model in Settings before retrying. Raw recognition text is retained
+for audio-enabled sessions and explicit retries, along with the final text and
+recognition model/profile metadata. Existing retention and pinning apply to
+the saved audio; deleting a transcript deletes its retained audio. Inaccessible
+recovery archives retain their audio under the original key until recovered
+or deleted with history. If the total cap prevents audio recovery, the original
+archive remains available for another recovery attempt after freeing space.
 
 ## Clipboard
 

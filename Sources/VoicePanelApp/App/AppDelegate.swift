@@ -355,6 +355,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             russianCorrectionRuntime: russianCorrectionRuntime
         )
         self.coordinator = coordinator
+        history.onRetryAudio = { [weak coordinator] id, audio in
+            coordinator?.retryHistoryAudio(id: id, audio: audio) ?? false
+        }
         diagnostics.info("Startup stage", metadata: ["stage": "coordinator.ready"])
 
         coordinator.onShowCompactPanel = { [weak self] in
