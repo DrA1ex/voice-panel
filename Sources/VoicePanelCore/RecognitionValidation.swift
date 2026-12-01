@@ -32,21 +32,33 @@ public struct RecognitionValidationTarget: Codable, Equatable, Sendable {
 /// Raw model measurements never execute presentation replacements or scripts.
 public struct RecognitionBenchmarkFinalization: Sendable {
     private let dictionary: PronunciationDictionary?
+    private let speechCleanup: ConservativeSpeechCleanup?
     private let replacementScope: String
 
-    public init(pipelineValidation: Bool, mappings: String, replacementsEnabled: Bool) {
+    public init(
+        pipelineValidation: Bool,
+        mappings: String,
+        replacementsEnabled: Bool,
+        speechCleanup: ConservativeSpeechCleanup = .init()
+    ) {
+        self.speechCleanup = pipelineValidation ? speechCleanup : nil
         let enabled = pipelineValidation && replacementsEnabled
         dictionary = enabled ? PronunciationDictionary(mappings, enabled: true) : nil
         replacementScope = pipelineValidation ? (enabled ? "enabled" : "disabled") : "excluded"
     }
 
     public func finalize(_ text: String) -> String {
-        dictionary?.replacing(in: text) ?? text
+        let cleaned = speechCleanup?.process(text) ?? text
+        return dictionary?.replacing(in: cleaned) ?? cleaned
     }
 
     public func annotate(_ target: RecognitionValidationTarget) -> RecognitionValidationTarget {
         var configuration = target.configuration ?? [:]
         configuration["pronunciationReplacements"] = replacementScope
+        configuration["removeSpeechFillers"] =
+            speechCleanup.map { $0.removesFillers ? "enabled" : "disabled" } ?? "excluded"
+        configuration["spokenFormatting"] =
+            speechCleanup.map { $0.formatsSpokenCommands ? "enabled" : "disabled" } ?? "excluded"
         configuration["outputScripts"] = "excluded"
         if replacementScope == "enabled" {
             configuration["pronunciationMappings"] = "not exported; retain matching local configuration"

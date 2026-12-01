@@ -547,7 +547,8 @@ final class ModelBenchmarkRunner: ObservableObject {
         let finalization = RecognitionBenchmarkFinalization(
             pipelineValidation: mode == .pipelineValidation,
             mappings: settings.recognitionVocabularyReplacements,
-            replacementsEnabled: settings.recognitionVocabularyReplacementsEnabled
+            replacementsEnabled: settings.recognitionVocabularyReplacementsEnabled,
+            speechCleanup: settings.conservativeSpeechCleanup
         )
         let target = finalization.annotate(target)
         let backend = settings.recognitionBackend

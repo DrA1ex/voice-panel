@@ -141,11 +141,29 @@ enum GigaAMModelID: Sendable {
 }
 
 final class GigaAMRuntime: @unchecked Sendable {
-    func transcribe(samples: [Float]) throws -> String { "" }
+    private let implementation: @Sendable ([Float]) throws -> String
+    init(transcribe: @escaping @Sendable ([Float]) throws -> String = { _ in "" }) {
+        implementation = transcribe
+    }
+    func transcribe(samples: [Float]) throws -> String { try implementation(samples) }
+}
+
+enum LocalONNXModelID: Sendable {
+    case parakeetTDT06BV3Int8
+    var title: String { "Parakeet" }
+}
+
+final class LocalONNXRuntime: @unchecked Sendable {
+    private let implementation: @Sendable ([Float]) throws -> String
+    init(transcribe: @escaping @Sendable ([Float]) throws -> String) {
+        implementation = transcribe
+    }
+    func transcribe(samples: [Float]) throws -> String { try implementation(samples) }
 }
 
 enum RecognitionEngineError: Error {
     case gigaAMInferenceFailed
+    case localONNXInferenceFailed(String)
 }
 
 enum RecognitionChunkOutcome {
@@ -184,11 +202,23 @@ protocol RecognitionEngine: AnyObject {
     func append(_ chunk: AudioChunk)
     func finish()
     func cancel()
+    func cancelAndDrain() async
 }
 SWIFT
 
 "$SWIFTC" "${VOICEPANEL_SWIFTC_ARGS[@]}" -typecheck -swift-version 5 "${CORE_IMPORT_ARGS[@]}" \
     "$TMP_DIR/GigaAMEngineTypecheckSupport.swift" \
     "$ROOT_DIR/Sources/VoicePanelApp/Recognition/GigaAMRecognitionEngine.swift"
+
+if [[ "$(uname -s)" == "Darwin" ]]; then
+    CORE_OBJECTS=("$CORE_BIN_DIR"/VoicePanelCore.build/*.swift.o)
+    "$SWIFTC" "${VOICEPANEL_SWIFTC_ARGS[@]}" -swift-version 5 -warnings-as-errors "${CORE_IMPORT_ARGS[@]}" \
+        "$TMP_DIR/GigaAMEngineTypecheckSupport.swift" \
+        "$ROOT_DIR/Sources/VoicePanelApp/Recognition/GigaAMRecognitionEngine.swift" \
+        "$ROOT_DIR/Sources/VoicePanelApp/Recognition/LocalONNXRecognitionEngine.swift" \
+        "$ROOT_DIR/Tests/VoicePanelAppChecks/OfflineRecognitionDrainChecks.swift" \
+        "${CORE_OBJECTS[@]}" -o "$TMP_DIR/OfflineRecognitionDrainChecks"
+    "$TMP_DIR/OfflineRecognitionDrainChecks"
+fi
 
 echo "GigaAM Swift/C bridge type-check passed."

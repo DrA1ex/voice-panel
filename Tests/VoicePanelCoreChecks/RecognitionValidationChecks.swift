@@ -103,6 +103,22 @@ let recognitionValidationChecks: [CheckCase] = [
         let exported = String(decoding: try JSONEncoder().encode(target), as: UTF8.self)
         try expect(!exported.contains("private alias") && !exported.contains("PrivateValue"), "mapping leaked")
     },
+    CheckCase(name: "pipeline validation applies speech cleanup before dictionary and excludes both for raw mode") {
+        let cleanup = ConservativeSpeechCleanup(removesFillers: true, formatsSpokenCommands: true)
+        let text = "Um, swift ui dictation comma hello"
+        let pipeline = RecognitionBenchmarkFinalization(
+            pipelineValidation: true, mappings: "swift ui => SwiftUI", replacementsEnabled: true,
+            speechCleanup: cleanup
+        )
+        let raw = RecognitionBenchmarkFinalization(
+            pipelineValidation: false, mappings: "swift ui => SwiftUI", replacementsEnabled: true,
+            speechCleanup: cleanup
+        )
+        try expectEqual(pipeline.finalize(text), "SwiftUI, hello")
+        try expectEqual(raw.finalize(text), text)
+        try expectEqual(pipeline.annotate(sampleValidationTarget).configuration?["removeSpeechFillers"], "enabled")
+        try expectEqual(raw.annotate(sampleValidationTarget).configuration?["spokenFormatting"], "excluded")
+    },
     CheckCase(name: "offline timing without readiness decodes as unknown") {
         let data = Data(#"{"audioAnalysisDuration":0.5,"passes":[]}"#.utf8)
         let timing = try JSONDecoder().decode(RecognitionBenchmarkTiming.self, from: data)

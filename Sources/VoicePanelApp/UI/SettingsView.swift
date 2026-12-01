@@ -2280,6 +2280,15 @@ struct SettingsView: View {
             .foregroundStyle(.secondary)
         }
         importedWhisperFilesSection
+        Section("Speech Cleanup") {
+            Toggle("Remove unambiguous hesitation sounds", isOn: $settings.removeSpeechFillersEnabled)
+            Toggle("Recognize explicit spoken formatting", isOn: $settings.spokenFormattingEnabled)
+            Text(
+                "Both are optional local passes. Say dictation comma, dictation new line, or dictation bullet to format text. Quoted and code-like text is left unchanged."
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
     }
 
     @ViewBuilder
