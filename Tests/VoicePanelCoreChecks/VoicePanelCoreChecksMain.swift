@@ -43,6 +43,7 @@ struct VoicePanelCoreChecksMain {
         checks.append(contentsOf: transcriptSessionChecks)
         checks.append(contentsOf: transcriptStabilizerChecks)
         checks.append(contentsOf: transcriptTextNormalizerChecks)
+        checks.append(contentsOf: vocabularyLearningReviewChecks)
         checks.append(contentsOf: voiceActivityDetectorChecks)
         checks.append(contentsOf: voiceActivityFusionChecks)
         checks.append(contentsOf: whisperAudioPreparationChecks)
