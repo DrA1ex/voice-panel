@@ -109,6 +109,25 @@ let hotKeyReleaseTailPolicyChecks: [CheckCase] = [
         try expect(tail.shouldFinish(at: 10.4, captureAvailable: true), "fresh delayed audio accepted")
     },
 
+    CheckCase(name: "Adaptive tail discards quiet evidence across an input handoff") {
+        var tail = HotKeyReleaseTailPolicy.Adaptive()
+        tail.begin(at: 10)
+        tail.observe(captureRange: 10..<10.21, isQuiet: true)
+        try expect(tail.shouldFinish(at: 10.21, captureAvailable: true), "old input was quiet")
+        tail.invalidateCaptureEvidence()
+        try expect(tail.isActive, "handoff must preserve the release deadline")
+        try expect(!tail.shouldFinish(at: 10.22, captureAvailable: true), "old quiet cannot stop new input")
+        tail.observe(captureRange: 10.22..<10.30, isQuiet: true)
+        try expect(!tail.shouldFinish(at: 10.30, captureAvailable: true), "new input needs fresh quiet")
+        tail.observe(captureRange: 10.30..<10.34, isQuiet: true)
+        try expect(tail.shouldFinish(at: 10.34, captureAvailable: true), "new quiet is sufficient")
+
+        tail.begin(at: 20)
+        tail.observe(captureRange: 20..<20.5, isQuiet: false)
+        tail.invalidateCaptureEvidence()
+        try expect(tail.shouldFinish(at: 20.7, captureAvailable: true), "handoff cannot extend deadline")
+    },
+
     CheckCase(name: "Adaptive tail has a hard deadline even when buffers stop arriving") {
         var tail = HotKeyReleaseTailPolicy.Adaptive()
         tail.begin(at: 10)

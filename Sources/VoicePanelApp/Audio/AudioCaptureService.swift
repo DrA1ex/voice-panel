@@ -552,6 +552,7 @@ final class AudioCaptureService: @unchecked Sendable {
         processingLock.performLocked {
             running = false
             liveness.suspend()
+            adaptiveReleaseTail.invalidateCaptureEvidence()
         }
     }
 
@@ -583,7 +584,8 @@ final class AudioCaptureService: @unchecked Sendable {
         let captureRange: Range<TimeInterval>?
         if time.isHostTimeValid {
             let start = AVAudioTime.seconds(forHostTime: time.hostTime)
-            captureRange = start..<(start + duration)
+            let end = start + duration
+            captureRange = start.isFinite && end.isFinite && end > start ? start..<end : nil
         } else {
             captureRange = nil
         }

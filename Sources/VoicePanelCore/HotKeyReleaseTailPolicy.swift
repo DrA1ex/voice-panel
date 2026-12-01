@@ -23,12 +23,17 @@ public enum HotKeyReleaseTailPolicy {
 
         public mutating func begin(at time: TimeInterval) {
             releasedAt = time
-            receivedThrough = nil
-            quietSince = nil
+            invalidateCaptureEvidence()
         }
 
         public mutating func cancel() {
             releasedAt = nil
+            invalidateCaptureEvidence()
+        }
+
+        /// A stopped/replaced input cannot prove that the new input is quiet.
+        /// Keep the original release deadline across a device handoff.
+        public mutating func invalidateCaptureEvidence() {
             receivedThrough = nil
             quietSince = nil
         }
