@@ -30,8 +30,10 @@ CORE_OBJECTS=("$CORE_BIN_DIR"/VoicePanelCore.build/*.swift.o)
     -I "$CORE_BIN_DIR/Modules" \
     "$ROOT_DIR/Sources/VoicePanelApp/Recognition/RecognitionEngine.swift" \
     "$ROOT_DIR/Sources/VoicePanelApp/Audio/AudioFileDecoder.swift" \
+    "$ROOT_DIR/Sources/VoicePanelApp/Audio/BenchmarkPCMFile.swift" \
     "$EXECUTOR_FILE" \
     "$CHECK_FILE" \
     "${CORE_OBJECTS[@]}" -o "$OUTPUT_FILE"
 
 "$OUTPUT_FILE"
+
