@@ -44,27 +44,60 @@ let applicationDictationProfileChecks: [CheckCase] = [
             try expectEqual(session.configuration, nil)
         }
     },
-    CheckCase(name: "recognition override resolves built-in and saved presets or inherits global") {
-        let savedID = UUID()
-        let deletedID = UUID()
-        let cases: [(String?, String)] = [
-            ("quality", "quality tuning"),
-            (savedID.uuidString, "saved tuning"),
-            (savedID.uuidString.lowercased(), "saved tuning"),
-            (deletedID.uuidString, "global tuning"),
-            ("custom", "global tuning"),
-            ("unknown", "global tuning"),
-            (nil, "global tuning"),
+    CheckCase(name: "recognition override resolves actual preset tuning and VAD or inherits global") {
+        let microphone = VoiceActivityDetector.Configuration.noiseResistant
+        let global = RecognitionConfigurationResolver.resolve(
+            recognitionProfile: .recommended,
+            microphoneEnvironmentProfile: .custom,
+            customRecognitionTuning: .recommended,
+            customMicrophoneConfiguration: microphone
+        )
+        let quality = RecognitionConfigurationResolver.resolve(
+            recognitionProfile: .quality,
+            microphoneEnvironmentProfile: .custom,
+            customRecognitionTuning: .recommended,
+            customMicrophoneConfiguration: microphone
+        )
+        var tuning = RecognitionTuningValues.lowLatency
+        tuning.endOfSpeechSilenceDuration = 1.23
+        let preset = SavedRecognitionPreset(name: "Custom", basedOn: .lowLatency, tuning: tuning)
+        let saved = RecognitionConfigurationResolver.resolve(
+            recognitionProfile: .custom,
+            microphoneEnvironmentProfile: .custom,
+            customRecognitionTuning: tuning,
+            customMicrophoneConfiguration: microphone
+        )
+        let cases: [(String?, EffectiveRecognitionConfiguration)] = [
+            ("quality", quality),
+            (preset.id.uuidString, saved),
+            (preset.id.uuidString.lowercased(), saved),
+            (UUID().uuidString, global),
+            ("custom", global),
+            ("unknown", global),
+            (nil, global),
         ]
         for (key, expected) in cases {
             let profile = ApplicationDictationProfile(recognitionProfileKey: key)
             let resolved = profile.resolveRecognition(
-                global: "global tuning",
-                builtIn: { $0 == "quality" ? "quality tuning" : nil },
-                saved: { $0 == savedID ? "saved tuning" : nil }
+                global: global,
+                customMicrophoneConfiguration: microphone,
+                savedPresets: [preset]
             )
             try expectEqual(resolved, expected, key ?? "nil")
         }
+
+        let profile = ApplicationDictationProfile(recognitionProfileKey: preset.id.uuidString)
+        let snapshot = profile.resolveRecognition(
+            global: global, customMicrophoneConfiguration: microphone, savedPresets: [preset]
+        )
+        try expectEqual(snapshot.voiceActivityConfiguration.endOfSpeechSilenceDuration, 1.23)
+        try expectEqual(
+            profile.resolveRecognition(global: global, customMicrophoneConfiguration: microphone, savedPresets: []),
+            global,
+            "deleted preset falls back for the next session"
+        )
+        try expectEqual(snapshot, saved, "existing session stays immutable after deletion")
+        try expectEqual(global.tuning, .recommended, "global tuning remains unchanged")
     },
     CheckCase(name: "profile preferences preserve inherited and explicitly empty vocabulary") {
         let profiles = [

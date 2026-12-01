@@ -21,15 +21,29 @@ public struct ApplicationDictationProfile: Equatable, Codable, Sendable {
 
     /// Missing, invalid and deleted preset references all inherit the global
     /// configuration. Resolving a valid override never changes that configuration.
-    public func resolveRecognition<Configuration>(
-        global: @autoclosure () -> Configuration,
-        builtIn: (String) -> Configuration?,
-        saved: (UUID) -> Configuration?
-    ) -> Configuration {
-        guard let key = recognitionProfileKey else { return global() }
-        if let configured = builtIn(key) { return configured }
-        if let id = UUID(uuidString: key), let configured = saved(id) { return configured }
-        return global()
+    public func resolveRecognition(
+        global: EffectiveRecognitionConfiguration,
+        customMicrophoneConfiguration: VoiceActivityDetector.Configuration,
+        savedPresets: [SavedRecognitionPreset]
+    ) -> EffectiveRecognitionConfiguration {
+        guard let key = recognitionProfileKey else { return global }
+        let profile: RecognitionProfileID
+        let tuning: RecognitionTuningValues
+        if let builtIn = RecognitionProfileID(rawValue: key), builtIn.isBuiltIn {
+            profile = builtIn
+            tuning = global.tuning
+        } else if let id = UUID(uuidString: key), let saved = savedPresets.first(where: { $0.id == id }) {
+            profile = .custom
+            tuning = saved.tuning
+        } else {
+            return global
+        }
+        return RecognitionConfigurationResolver.resolve(
+            recognitionProfile: profile,
+            microphoneEnvironmentProfile: global.microphoneEnvironmentProfile,
+            customRecognitionTuning: tuning,
+            customMicrophoneConfiguration: customMicrophoneConfiguration
+        )
     }
 }
 
