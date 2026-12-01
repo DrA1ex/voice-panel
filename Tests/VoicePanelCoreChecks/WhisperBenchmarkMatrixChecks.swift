@@ -30,10 +30,8 @@ let whisperBenchmarkMatrixChecks: [CheckCase] = [
         let candidate = try requireShortUtteranceEntry(experiment.last)
         try expectEqual(candidate.variant, .shortWholeUtterance)
         let encoded = try JSONEncoder().encode(candidate)
-        try expectEqual(
-            JSONDecoder().decode(WhisperBenchmarkMatrixEntry.self, from: encoded),
-            candidate
-        )
+        let decoded = try JSONDecoder().decode(WhisperBenchmarkMatrixEntry.self, from: encoded)
+        try expectEqual(decoded, candidate)
     },
     CheckCase(name: "short whole utterance preserves contiguous PCM across pauses") {
         let samples: [Float] = [0, 1, 2, 0, 0, 3, 4, 0, 0, 0]
