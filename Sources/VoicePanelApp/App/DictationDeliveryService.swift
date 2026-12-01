@@ -5,12 +5,12 @@ import VoicePanelCore
 
 @MainActor
 final class DictationDeliveryService {
-    private struct ClipboardRepresentation {
+    struct ClipboardRepresentation: Equatable {
         let type: NSPasteboard.PasteboardType
         let data: Data
     }
 
-    private typealias ClipboardSnapshot = [[ClipboardRepresentation]]
+    typealias ClipboardSnapshot = [[ClipboardRepresentation]]
     private var requestedAccessibility = false
     enum Mode {
         case copy
@@ -195,7 +195,7 @@ final class DictationDeliveryService {
         return writtenChangeCount
     }
 
-    private static func restoreSnapshot(
+    static func restoreSnapshot(
         _ snapshot: ClipboardSnapshot, on board: NSPasteboard, expectedChangeCount: Int, fallback: String?
     ) {
         var items: [NSPasteboardItem] = []
@@ -214,7 +214,7 @@ final class DictationDeliveryService {
         }
     }
 
-    private static func capture(_ board: NSPasteboard) -> ClipboardSnapshot? {
+    static func capture(_ board: NSPasteboard) -> ClipboardSnapshot? {
         let changeCount = board.changeCount
         guard let items = board.pasteboardItems else {
             return (board.types ?? []).isEmpty && board.changeCount == changeCount ? [] : nil

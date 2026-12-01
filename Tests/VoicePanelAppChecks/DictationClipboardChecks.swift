@@ -1,0 +1,69 @@
+import AppKit
+import Foundation
+
+private enum ClipboardCheckFailure: Error {
+    case failed(String)
+}
+
+@MainActor
+private func require(_ condition: @autoclosure () -> Bool, _ message: String) throws {
+    guard condition() else { throw ClipboardCheckFailure.failed(message) }
+}
+
+@main
+struct DictationClipboardChecks {
+    @MainActor
+    static func main() throws {
+        // Use an isolated named native pasteboard, never the user's general one.
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+
+        let first = NSPasteboardItem()
+        try require(first.setString("original text", forType: .string), "could not prepare text")
+        let rtf = Data("{\\rtf1 original text}".utf8)
+        try require(first.setData(rtf, forType: .rtf), "could not prepare RTF")
+
+        let second = NSPasteboardItem()
+        let binaryType = NSPasteboard.PasteboardType("dev.voicepanel.test.binary")
+        let binary = Data([0, 1, 128, 255])
+        try require(second.setData(binary, forType: binaryType), "could not prepare binary representation")
+        let file = URL(fileURLWithPath: "/tmp/voicepanel-test.txt").absoluteString
+        try require(second.setString(file, forType: .fileURL), "could not prepare file URL")
+        board.clearContents()
+        try require(board.writeObjects([first, second]), "could not write multiple items")
+        guard let original = DictationDeliveryService.capture(board) else {
+            throw ClipboardCheckFailure.failed("could not capture native clipboard")
+        }
+        try require(original.count == 2, "native item count changed")
+
+        board.clearContents()
+        try require(board.setString("dictation", forType: .string), "could not simulate paste")
+        DictationDeliveryService.restoreSnapshot(
+            original, on: board, expectedChangeCount: board.changeCount, fallback: nil
+        )
+        try require(DictationDeliveryService.capture(board) == original, "native multi-item clipboard changed")
+        print("PASS native clipboard round trip preserves ordered items and text/RTF/file/binary data")
+
+        board.clearContents()
+        try require(board.setString("dictation", forType: .string), "could not simulate second paste")
+        let insertedCount = board.changeCount
+        board.clearContents()
+        try require(board.setString("external copy", forType: .string), "could not simulate external copy")
+        DictationDeliveryService.restoreSnapshot(
+            original, on: board, expectedChangeCount: insertedCount, fallback: nil
+        )
+        try require(board.string(forType: .string) == "external copy", "restoration replaced an external copy")
+        print("PASS native clipboard restoration leaves later external copy unchanged")
+
+        board.clearContents()
+        guard let empty = DictationDeliveryService.capture(board), empty.isEmpty else {
+            throw ClipboardCheckFailure.failed("empty clipboard should be a valid snapshot")
+        }
+        try require(board.setString("dictation", forType: .string), "could not simulate paste over empty clipboard")
+        DictationDeliveryService.restoreSnapshot(
+            empty, on: board, expectedChangeCount: board.changeCount, fallback: nil
+        )
+        try require(DictationDeliveryService.capture(board) == empty, "empty clipboard did not restore")
+        print("PASS native clipboard restores an initially empty board")
+    }
+}
