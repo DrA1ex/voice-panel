@@ -1,0 +1,148 @@
+import Foundation
+import VoicePanelCore
+
+private let scriptInput = "Проверяем Qwen и SwiftUI 12.5 /tmp/test.swift"
+
+private func scriptConfiguration(_ command: String, timeout: Int = 2_000) -> CustomOutputTransformation.Configuration {
+    var configuration = CustomOutputTransformation.Configuration()
+    configuration.enabled = true
+    configuration.allowsExecutable = true
+    configuration.executablePath = "/bin/sh"
+    configuration.arguments = ["-c", command]
+    configuration.timeoutMilliseconds = timeout
+    configuration.protectedTerms = ["Qwen"]
+    return configuration
+}
+
+private func checkScript(
+    _ command: String,
+    outcome: CustomOutputTransformation.Outcome,
+    expected: String = scriptInput,
+    timeout: Int = 2_000
+) throws {
+    let result = LocalOutputScriptRunner.run(
+        original: scriptInput,
+        configuration: scriptConfiguration(command, timeout: timeout)
+    )
+    try expectEqual(result.outcome, outcome)
+    try expectEqual(result.original, scriptInput)
+    try expectEqual(result.text, expected)
+}
+
+let customOutputTransformationChecks: [CheckCase] = [
+    CheckCase(name: "custom script exact UTF-8 round trip") {
+        try checkScript("cat", outcome: .applied)
+    },
+    CheckCase(name: "custom script nonzero exit preserves source") {
+        try checkScript("cat; exit 1", outcome: .failed)
+    },
+    CheckCase(name: "custom script timeout returns original before natural exit") {
+        let start = ContinuousClock.now
+        try checkScript("sleep 5", outcome: .timedOut, timeout: 200)
+        try expect(start.duration(to: .now) < .seconds(4), "deadline did not stop the sleeping process")
+    },
+    CheckCase(name: "custom script process group timeout ignores TERM handler") {
+        let start = ContinuousClock.now
+        try checkScript("trap '' TERM; sleep 5 & wait", outcome: .timedOut, timeout: 200)
+        try expect(start.duration(to: .now) < .seconds(4), "deadline did not stop child process group")
+    },
+    CheckCase(name: "custom script preserves numbers and configured terms") {
+        try checkScript(
+            "printf 'Changed Qwen and SwiftUI 12.5 /tmp/test.swift'",
+            outcome: .applied,
+            expected: "Changed Qwen and SwiftUI 12.5 /tmp/test.swift"
+        )
+    },
+    CheckCase(name: "custom script changed number rejected") {
+        try checkScript("printf 'Changed Qwen and SwiftUI 15 /tmp/test.swift'", outcome: .rejected)
+    },
+    CheckCase(name: "custom script changed technical identifier rejected") {
+        try checkScript("printf 'Changed Qwen and Swift 12.5 /tmp/test.swift'", outcome: .rejected)
+    },
+    CheckCase(name: "custom script missing configured term rejected") {
+        try checkScript("printf 'Changed other and SwiftUI 12.5 /tmp/test.swift'", outcome: .rejected)
+    },
+    CheckCase(name: "custom script changed path rejected") {
+        try checkScript("printf 'Changed Qwen and SwiftUI 12.5 /tmp/new.swift'", outcome: .rejected)
+    },
+    CheckCase(name: "custom script invalid UTF-8 rejected") {
+        try checkScript("printf '\\377'", outcome: .rejected)
+    },
+    CheckCase(name: "custom script empty output rejected") {
+        try checkScript("printf ' '", outcome: .rejected)
+    },
+    CheckCase(name: "custom script output cap prevents unbounded reads") {
+        try checkScript("yes a", outcome: .failed)
+    },
+    CheckCase(name: "custom script disabled does not invoke executor") {
+        var configuration = scriptConfiguration("exit 1")
+        configuration.enabled = false
+        var invoked = false
+        let result = CustomOutputTransformation.evaluate(original: scriptInput, configuration: configuration) {
+            invoked = true
+            return .failed
+        }
+        try expect(!invoked, "disabled executor invoked")
+        try expectEqual(result.outcome, .disabled)
+        try expectEqual(result.text, scriptInput)
+    },
+    CheckCase(name: "custom script explicit executable consent required") {
+        var configuration = scriptConfiguration("exit 1")
+        configuration.allowsExecutable = false
+        var invoked = false
+        let result = CustomOutputTransformation.evaluate(original: scriptInput, configuration: configuration) {
+            invoked = true
+            return .failed
+        }
+        try expect(!invoked, "unapproved executor invoked")
+        try expectEqual(result.outcome, .consentRequired)
+        try expectEqual(result.text, scriptInput)
+    },
+    CheckCase(name: "custom script cancellation during execution preserves input") {
+        let start = ContinuousClock.now
+        let result = LocalOutputScriptRunner.run(
+            original: scriptInput,
+            configuration: scriptConfiguration("sleep 5", timeout: 2_000),
+            isCancelled: { start.duration(to: .now) > .milliseconds(50) }
+        )
+        try expectEqual(result.outcome, .cancelled)
+        try expectEqual(result.text, scriptInput)
+        try expect(start.duration(to: .now) < .seconds(4), "cancellation did not stop child")
+    },
+    CheckCase(name: "custom script cancellation before execution") {
+        let result = LocalOutputScriptRunner.run(
+            original: scriptInput,
+            configuration: scriptConfiguration("sleep 5"),
+            isCancelled: { true }
+        )
+        try expectEqual(result.outcome, .cancelled)
+        try expectEqual(result.text, scriptInput)
+    },
+    CheckCase(name: "custom script large bidirectional transfer does not deadlock") {
+        let text = String(repeating: "hello ", count: 10_000)
+        let result = LocalOutputScriptRunner.run(original: text, configuration: scriptConfiguration("cat"))
+        try expectEqual(result.outcome, .applied)
+        try expectEqual(result.text, text)
+    },
+    CheckCase(name: "custom script relative executable rejected before invocation") {
+        var configuration = scriptConfiguration("cat")
+        configuration.executablePath = "cat"
+        var invoked = false
+        let result = CustomOutputTransformation.evaluate(original: scriptInput, configuration: configuration) {
+            invoked = true
+            return .failed
+        }
+        try expect(!invoked, "relative executable invoked")
+        try expectEqual(result.outcome, .invalidConfiguration)
+        try expectEqual(result.text, scriptInput)
+    },
+    CheckCase(name: "custom script transcript is not interpreted as shell input") {
+        var configuration = scriptConfiguration("cat")
+        configuration.executablePath = "/bin/cat"
+        configuration.arguments = []
+        let text = "$(echo unexpected) ; 12.5 Qwen"
+        let result = LocalOutputScriptRunner.run(original: text, configuration: configuration)
+        try expectEqual(result.outcome, .applied)
+        try expectEqual(result.text, text)
+    },
+]
