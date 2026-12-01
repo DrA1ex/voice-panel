@@ -122,6 +122,12 @@ private struct TranscriptPresentationChecks {
         let state = AppState()
         state.phase = .listening
         try require(state.reserveRecognitionAdmission() == nil, "admitted during dictation")
+        guard let cleanup = state.reserveRecognitionAdmission(forCleanup: true) else {
+            throw PresentationCheckFailure.failed("active operation could not retain cleanup admission")
+        }
+        state.phase = .failed
+        try require(!state.canStartRecording, "failure presentation released native cleanup")
+        try require(state.releaseRecognitionAdmission(cleanup), "drained cleanup could not release")
         state.phase = .monitoring
         try require(state.reserveRecognitionAdmission() == nil, "admitted during microphone test")
         state.phase = .idle
@@ -166,6 +172,7 @@ private struct TranscriptPresentationChecks {
         try require(visible.releaseRecognitionAdmission(admission), "drained lease did not release")
         session.completeAfterDrain()
         session.completeAfterDrain()
+        try require(!session.beginTermination(.failed), "completed request restarted termination")
         try require(outcomes == [.cancelled], "cancelled private result escaped or completed twice")
     }
 

@@ -155,8 +155,10 @@ final class AppState: ObservableObject {
     /// Only the coordinator admits noninteractive recognition or benchmarking.
     /// Keep the lease independent of presentation phases: cancellation and UI
     /// dismissal cannot release a still-running operation.
-    func reserveRecognitionAdmission() -> UUID? {
-        guard canStartRecording else { return nil }
+    func reserveRecognitionAdmission(forCleanup: Bool = false) -> UUID? {
+        guard exclusiveRecognitionAdmission == nil,
+            forCleanup || canStartRecording
+        else { return nil }
         let id = UUID()
         exclusiveRecognitionAdmission = id
         return id
@@ -511,6 +513,7 @@ final class LocalFileTranscriptionSession {
     /// The first terminal event starts cleanup. Cancellation during cleanup
     /// overrides a pending result, but never starts another drain.
     func beginTermination(_ result: LocalTranscriptionOutcome) -> Bool {
+        guard completion != nil else { return false }
         guard outcome == nil else {
             if result == .cancelled { outcome = .cancelled }
             return false
