@@ -145,6 +145,7 @@ struct SettingsView: View {
     }
 
     @State private var selectedPage: SettingsPage = .general
+    @State private var newApplicationBundleIdentifier = ""
     @State private var devices: [AudioInputDevice] = []
     @State private var appleSpeechLanguages: [RecognitionLanguageOption] = []
     @State private var whisperLanguages: [RecognitionLanguageOption] = []
@@ -331,6 +332,7 @@ struct SettingsView: View {
                     case .workflow:
                         recordingSection
                         completionSection
+                        applicationProfilesSection
                         compactPanelSection
                     case .history:
                         historySection
@@ -3446,6 +3448,86 @@ struct SettingsView: View {
             )
             .font(.caption)
             .foregroundStyle(.secondary)
+        }
+    }
+
+    private var applicationProfilesSection: some View {
+        Section("Application profiles") {
+            HStack {
+                TextField("Bundle ID (e.g. com.apple.TextEdit)", text: $newApplicationBundleIdentifier)
+                Button("Add") {
+                    let identifier = newApplicationBundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !identifier.isEmpty, settings.applicationDictationProfiles[identifier] == nil else { return }
+                    settings.applicationDictationProfiles[identifier] = ApplicationDictationProfile()
+                    newApplicationBundleIdentifier = ""
+                }
+                .disabled(newApplicationBundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            ForEach(settings.applicationDictationProfiles.keys.sorted(), id: \.self) { identifier in
+                applicationProfileRow(identifier)
+            }
+            Text("Profiles are selected once at recording start. Unmapped apps use global settings. Backend and model selection remain global.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func applicationProfileRow(_ identifier: String) -> some View {
+        let profile = Binding<ApplicationDictationProfile>(
+            get: { settings.applicationDictationProfiles[identifier] ?? ApplicationDictationProfile() },
+            set: { settings.applicationDictationProfiles[identifier] = $0 }
+        )
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(identifier).font(.headline)
+                Spacer()
+                Button("Remove", role: .destructive) {
+                    settings.applicationDictationProfiles.removeValue(forKey: identifier)
+                }
+            }
+            Picker("Recognition profile", selection: profile.recognitionProfileKey) {
+                Text("Global").tag(String?.none)
+                ForEach(RecognitionProfileID.allCases.filter(\.isBuiltIn)) { item in
+                    Text(item.title).tag(Optional(item.rawValue))
+                }
+                ForEach(settings.savedRecognitionPresets) { preset in
+                    Text(preset.name).tag(Optional(preset.id.uuidString))
+                }
+                if let key = profile.wrappedValue.recognitionProfileKey,
+                    !RecognitionProfileID.allCases.contains(where: { $0.isBuiltIn && $0.rawValue == key }),
+                    !settings.savedRecognitionPresets.contains(where: { $0.id.uuidString == key })
+                {
+                    Text("Unavailable (uses global)").tag(Optional(key))
+                }
+            }
+            Picker("Hot-key completion", selection: profile.hotKeyCompletion) {
+                Text("Global").tag(String?.none)
+                ForEach(AppSettings.HotKeyCompletionBehavior.allCases) { item in
+                    Text(item.title).tag(Optional(item.rawValue))
+                }
+            }
+            Picker("Menu completion", selection: profile.menuCompletion) {
+                Text("Global").tag(String?.none)
+                ForEach(AppSettings.MenuCompletionBehavior.allCases) { item in
+                    Text(item.title).tag(Optional(item.rawValue))
+                }
+            }
+            Toggle(
+                "Override vocabulary",
+                isOn: Binding(
+                    get: { profile.wrappedValue.vocabulary != nil },
+                    set: { profile.wrappedValue.vocabulary = $0 ? settings.recognitionVocabulary : nil }
+                )
+            )
+            if profile.wrappedValue.vocabulary != nil {
+                TextField(
+                    "Vocabulary (comma-separated)",
+                    text: Binding(
+                        get: { profile.wrappedValue.vocabulary ?? "" },
+                        set: { profile.wrappedValue.vocabulary = $0 }
+                    )
+                )
+            }
         }
     }
 

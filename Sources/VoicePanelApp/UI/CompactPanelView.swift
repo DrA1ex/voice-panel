@@ -434,7 +434,7 @@ struct CompactPanelView: View {
                 if hasPendingFeedback {
                     SlidingTranscriptView(
                         text: "",
-                        pendingFeedbackStyle: settings.effectivePendingFeedbackStyle,
+                        pendingFeedbackStyle: sessionPendingFeedbackStyle,
                         pendingItemCount: pendingFeedbackItemCount,
                         pendingItemExtent: pendingFeedbackItemExtent,
                         pendingFeedbackIsActive: pendingFeedbackIsVisible
@@ -806,7 +806,7 @@ struct CompactPanelView: View {
                 text: state.compactTranscriptText,
                 fontSize: transcriptFontSize,
                 pendingFeedbackStyle: state.phase.isRecordingRelated
-                    ? settings.effectivePendingFeedbackStyle : nil,
+                    ? sessionPendingFeedbackStyle : nil,
                 pendingItemCount: pendingFeedbackItemCount,
                 pendingItemExtent: pendingFeedbackItemExtent,
                 pendingFeedbackIsActive: pendingFeedbackIsVisible
@@ -1052,6 +1052,13 @@ struct CompactPanelView: View {
         return state.voiceActivityState == .speech
             ? min(max(level, 0.18), 1)
             : min(max(level * 0.34, 0.12), 0.28)
+    }
+
+    private var sessionPendingFeedbackStyle: AppSettings.PendingFeedbackStyle {
+        guard let usesAppleSpeech = state.sessionUsesAppleSpeechDraft else {
+            return settings.effectivePendingFeedbackStyle
+        }
+        return usesAppleSpeech ? .pulse : settings.pendingFeedbackStyle
     }
 
     private var headerTitle: String {

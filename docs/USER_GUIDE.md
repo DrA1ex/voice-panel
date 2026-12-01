@@ -119,6 +119,20 @@ review the text first. Final transcripts can be edited before copying.
 Copying replaces the current clipboard content. VoicePanel does not type the
 text into another app: paste it where you want it.
 
+## Application profiles
+
+In Workflow settings, add an application's macOS bundle ID (for example
+`com.apple.TextEdit`). Choose a built-in or saved recognition preset, optional
+vocabulary override, and shortcut/menu completion preferences. Global inherits
+the corresponding normal preference. Missing apps and deleted presets use the
+global profile; a blank explicit vocabulary override supplies no vocabulary.
+Vocabulary follows the existing recognizer support and profile vocabulary toggle.
+
+VoicePanel resolves these choices once, before model preparation. Switching
+applications while recording does not change the active session. Global
+preferences, backend, and selected model are not modified. Audio imports and
+microphone tests use global settings.
+
 ## History
 
 By default, history is encrypted and retained for seven days. Open History and

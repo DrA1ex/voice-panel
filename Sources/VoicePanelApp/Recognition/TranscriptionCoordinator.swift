@@ -44,6 +44,19 @@ final class TranscriptionCoordinator {
     var onShowFullTranscript: (() -> Void)?
     var onHideFullTranscript: (() -> Void)?
 
+    private var applicationSession = ApplicationDictationSession<AppSettings.DictationSessionConfiguration>()
+    private var applicationConfiguration: AppSettings.DictationSessionConfiguration? {
+        applicationSession.configuration
+    }
+
+    private var currentVADConfiguration: VoiceActivityDetector.Configuration {
+        applicationConfiguration?.effective.voiceActivityConfiguration ?? settings.makeVADConfiguration()
+    }
+
+    private var currentDetectionMode: VoiceActivityDetectionMode {
+        applicationConfiguration?.effective.tuning.voiceActivityDetectionMode ?? settings.effectiveVoiceActivityDetectionMode
+    }
+
     private let audioCapture: AudioCaptureService
     private let history: HistoryModel
     private let whisperModels: WhisperModelManager
@@ -306,6 +319,15 @@ final class TranscriptionCoordinator {
         operationID = UUID()
         finalizedOperationID = nil
         recordingInitiator = initiator
+        let foreground = NSWorkspace.shared.frontmostApplication
+        let bundleIdentifier =
+            foreground?.processIdentifier == ProcessInfo.processInfo.processIdentifier
+            ? nil : foreground?.bundleIdentifier
+        applicationSession.begin(
+            bundleIdentifier: bundleIdentifier,
+            profiles: settings.applicationDictationProfiles,
+            resolve: settings.makeDictationSessionConfiguration
+        )
         stopAfterPreparation = false
         recordingStartedAt = nil
         currentHistoryRecordID = nil
@@ -327,6 +349,7 @@ final class TranscriptionCoordinator {
 
         let currentOperationID = operationID
         state.resetForNewSession(source: initiator)
+        state.sessionUsesAppleSpeechDraft = applicationConfiguration?.usesAppleSpeechDraft
         state.inputDeviceWarning = nil
         state.phase = .preparing
         state.activeEngineName = settings.recognitionBackend.title
@@ -344,7 +367,7 @@ final class TranscriptionCoordinator {
                 guard self.operationID == currentOperationID else { return }
 
                 self.beginDebugAudioRecordingIfEnabled(sessionID: currentOperationID)
-                let vadConfiguration = self.settings.makeVADConfiguration()
+                let vadConfiguration = self.currentVADConfiguration
                 self.configureAudioCallbacks(sendToRecognizer: false, engine: nil)
                 self.state.currentLevelDB = -90
                 self.state.noiseFloorDB = vadConfiguration.initialNoiseFloorDB
@@ -413,7 +436,7 @@ final class TranscriptionCoordinator {
 
                 self.configureAudioCallbacks(sendToRecognizer: true, engine: engine)
                 let segmenterConfiguration = self.segmenterConfiguration()
-                let detectionMode = self.settings.effectiveVoiceActivityDetectionMode
+                let detectionMode = self.currentDetectionMode
                 let suppressSilence =
                     (engine.audioInputMode == .continuousBuffers
                         || engine.audioInputMode == .continuousBuffersAndVADChunks)
@@ -505,6 +528,7 @@ final class TranscriptionCoordinator {
         operationID = UUID()
         finalizedOperationID = nil
         recordingInitiator = .menu
+        applicationSession.end()
         recordingStartedAt = Date()
         currentHistoryRecordID = nil
         importedAudioDuration = nil
@@ -749,7 +773,7 @@ final class TranscriptionCoordinator {
     ) async throws {
         setPreparationStatus("Preparing voice detection for imported audio…")
         let screensForcedWhisperChunks = settings.recognitionBackend == .whisper
-        let requiresNeuralVAD = settings.effectiveVoiceActivityDetectionMode != .energy
+        let requiresNeuralVAD = currentDetectionMode != .energy
         let sileroVAD: SileroVADRuntime?
         if screensForcedWhisperChunks, !requiresNeuralVAD {
             sileroVAD = try? await prepareVoiceActivityRuntime(force: true)
@@ -771,9 +795,9 @@ final class TranscriptionCoordinator {
             )
         )
         sileroVAD?.reset()
-        let vadConfiguration = settings.makeVADConfiguration()
+        let vadConfiguration = currentVADConfiguration
         let segmenterConfiguration = segmenterConfiguration()
-        let detectionMode = settings.effectiveVoiceActivityDetectionMode
+        let detectionMode = currentDetectionMode
         let pipeline = await Task.detached(priority: .userInitiated) {
             let segmented = RecognitionPipelineValidator.process(
                 samples: decoded.samples,
@@ -1235,11 +1259,11 @@ final class TranscriptionCoordinator {
                 model: finalModel,
                 runtime: finalRuntime,
                 inferenceConfiguration: inferenceConfiguration,
-                hallucinationGuardConfiguration: settings.hallucinationGuardConfiguration
+                hallucinationGuardConfiguration: applicationConfiguration?.hallucinationGuard ?? settings.hallucinationGuardConfiguration
             )
             guard includeDraft else { return finalEngine }
 
-            switch settings.effectiveWhisperDraftSource {
+            switch applicationConfiguration?.whisperDraft ?? settings.effectiveWhisperDraftSource {
             case .none:
                 diagnostics.info(
                     "Recognition path selected",
@@ -1302,11 +1326,11 @@ final class TranscriptionCoordinator {
                 model: finalModel,
                 runtime: finalRuntime,
                 policy: settings.makeGigaAMChunkPolicy(),
-                hallucinationGuardConfiguration: settings.hallucinationGuardConfiguration
+                hallucinationGuardConfiguration: applicationConfiguration?.hallucinationGuard ?? settings.hallucinationGuardConfiguration
             )
             guard includeDraft else { return finalEngine }
 
-            switch settings.effectiveGigaAMDraftSource {
+            switch applicationConfiguration?.gigaAMDraft ?? settings.effectiveGigaAMDraftSource {
             case .none:
                 return finalEngine
 
@@ -1365,11 +1389,11 @@ final class TranscriptionCoordinator {
                 model: model,
                 runtime: runtime,
                 policy: settings.makeLocalONNXChunkPolicy(),
-                hallucinationGuardConfiguration: settings.hallucinationGuardConfiguration
+                hallucinationGuardConfiguration: applicationConfiguration?.hallucinationGuard ?? settings.hallucinationGuardConfiguration
             )
             guard includeDraft else { return finalEngine }
 
-            switch settings.effectiveLocalONNXDraftSource {
+            switch applicationConfiguration?.localONNXDraft ?? settings.effectiveLocalONNXDraftSource {
             case .none:
                 return finalEngine
             case .appleSpeech:
@@ -1386,7 +1410,7 @@ final class TranscriptionCoordinator {
     private func whisperInferenceConfiguration(
         boundaryStrategyOverride: WhisperBoundaryStrategy?
     ) -> WhisperInferenceConfiguration {
-        let configured = settings.whisperInferenceConfiguration
+        let configured = applicationConfiguration?.whisperInference ?? settings.whisperInferenceConfiguration
         return WhisperInferenceConfiguration(
             numberOfThreads: configured.numberOfThreads,
             usesCustomDecoding: configured.usesCustomDecoding,
@@ -1404,25 +1428,25 @@ final class TranscriptionCoordinator {
         SystemSpeechRecognitionEngine(
             onDeviceOnly: settings.appleSpeechOnDeviceOnly,
             addsPunctuation: settings.appleSpeechAddsPunctuation,
-            contextualPhrases: settings.appleSpeechVocabularyTerms
+            contextualPhrases: applicationConfiguration?.appleVocabulary ?? settings.appleSpeechVocabularyTerms
         )
     }
 
     private func segmenterConfiguration() -> AudioSegmenter.Configuration {
-        settings.makeRecognitionSegmenterConfiguration()
+        applicationConfiguration?.segmenter ?? settings.makeRecognitionSegmenterConfiguration()
     }
 
     private func prepareVoiceActivityRuntime(
         force: Bool = false
     ) async throws -> SileroVADRuntime? {
-        guard force || settings.effectiveVoiceActivityDetectionMode != .energy else { return nil }
+        guard force || currentDetectionMode != .energy else { return nil }
         if !sileroVADModels.isInstalled {
             setPreparationStatus("Downloading Silero voice detection…")
         }
         let modelURL = try await sileroVADModels.ensureInstalled()
         return try SileroVADRuntime(
             modelURL: modelURL,
-            configuration: settings.sileroRuntimeConfiguration
+            configuration: applicationConfiguration?.silero ?? settings.sileroRuntimeConfiguration
         )
     }
 
@@ -1591,6 +1615,7 @@ final class TranscriptionCoordinator {
         engine?.cancel()
         recognitionEngine = nil
         engineDidFinish = false
+        applicationSession.end()
         state.resetForNewSession()
         state.phase = .result
         state.completionPresentation = .tooShort
@@ -1635,6 +1660,7 @@ final class TranscriptionCoordinator {
         recognitionEngine = nil
         engineDidFinish = false
         recordingInitiator = nil
+        applicationSession.end()
         recordingStartedAt = nil
         currentHistoryRecordID = nil
         importedAudioDuration = nil
@@ -1668,6 +1694,8 @@ final class TranscriptionCoordinator {
         operationID = UUID()
         let currentOperationID = operationID
         state.phase = .preparing
+        applicationSession.end()
+        state.sessionUsesAppleSpeechDraft = nil
         state.statusMessage = "Opening microphone…"
 
         startTask?.cancel()
@@ -1679,7 +1707,7 @@ final class TranscriptionCoordinator {
                 guard self.operationID == currentOperationID else { return }
 
                 self.configureAudioCallbacks(sendToRecognizer: false, engine: nil)
-                let vadConfiguration = self.settings.makeVADConfiguration()
+                let vadConfiguration = self.currentVADConfiguration
                 self.state.currentLevelDB = -90
                 self.state.noiseFloorDB = vadConfiguration.initialNoiseFloorDB
                 self.state.thresholdDB = vadConfiguration.threshold(
@@ -1691,7 +1719,7 @@ final class TranscriptionCoordinator {
                     selectedDeviceID: self.validatedInputSelection(),
                     vadConfiguration: vadConfiguration,
                     segmenterConfiguration: self.segmenterConfiguration(),
-                    detectionMode: self.settings.effectiveVoiceActivityDetectionMode,
+                    detectionMode: self.currentDetectionMode,
                     sileroVAD: sileroVAD,
                     suppressSilenceInRecognizer: false
                 )
@@ -1721,10 +1749,10 @@ final class TranscriptionCoordinator {
     }
 
     func updateVADConfiguration() {
-        let configuration = settings.makeVADConfiguration()
+        let configuration = currentVADConfiguration
         audioCapture.updateVADConfiguration(
             configuration,
-            detectionMode: settings.effectiveVoiceActivityDetectionMode
+            detectionMode: currentDetectionMode
         )
         let displayedNoiseFloor =
             state.noiseFloorDB.isFinite
@@ -2111,6 +2139,7 @@ final class TranscriptionCoordinator {
         onHideCompactPanel?()
         onHideFullTranscript?()
         recordingInitiator = nil
+        applicationSession.end()
         state.clearRecordingContext()
         recognitionEngine = nil
         engineDidFinish = false
@@ -2163,8 +2192,8 @@ final class TranscriptionCoordinator {
                 boundaryMetadata: state.boundaryMetadata(forTranscriptSegment: segment)
             )
         }
-        let cleanupConfiguration = settings.transcriptPostProcessingConfiguration
-        let shouldRunRussianCorrection = settings.usesGigaAMRussianCorrection
+        let cleanupConfiguration = applicationConfiguration?.postProcessing ?? settings.transcriptPostProcessingConfiguration
+        let shouldRunRussianCorrection = applicationConfiguration?.usesRussianCorrection ?? settings.usesGigaAMRussianCorrection
         state.statusMessage =
             cleanupConfiguration.isEnabled
             ? "Cleaning up transcript…"
@@ -2309,7 +2338,7 @@ final class TranscriptionCoordinator {
                 }
 
                 guard self.operationID == completionOperation, self.state.phase == .result else { return }
-                switch self.settings.hotKeyCompletionBehavior {
+                switch self.applicationConfiguration?.hotKeyCompletion ?? self.settings.hotKeyCompletionBehavior {
                 case .copyAndClose:
                     self.onHideCompactPanel?()
                     self.onHideFullTranscript?()
@@ -2317,6 +2346,7 @@ final class TranscriptionCoordinator {
                     self.state.completionPresentation = .none
                     self.state.statusMessage = "Ready"
                     self.recordingInitiator = nil
+                    self.applicationSession.end()
                     self.state.clearRecordingContext()
                     self.recognitionEngine = nil
                     self.currentHistoryRecordID = nil
@@ -2330,7 +2360,7 @@ final class TranscriptionCoordinator {
             }
 
         case .hotKeyLatched, .menu:
-            switch settings.menuCompletionBehavior {
+            switch applicationConfiguration?.menuCompletion ?? settings.menuCompletionBehavior {
             case .compactResult:
                 state.completionPresentation = hasText ? .interactive : .noSpeech
                 state.statusMessage = hasText ? "Transcript ready" : "No speech recognized"

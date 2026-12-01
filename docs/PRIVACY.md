@@ -45,6 +45,13 @@ Choose no storage to keep future transcripts only in the current result session.
 Delete existing entries separately if you want to remove previously saved
 history. Resetting preferences preserves history and downloaded models.
 
+## Application profiles
+
+Optional application profiles use only the foreground application's bundle ID
+at recording start. Configured mappings and vocabulary are stored as ordinary
+local preferences; no window content, website URL, or document text is read.
+Global preferences are not modified when a profile is selected.
+
 ## Clipboard
 
 Automatic completion and Copy place transcript text on the macOS clipboard.

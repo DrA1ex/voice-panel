@@ -103,6 +103,7 @@ final class AppState: ObservableObject {
     @Published var shouldDimPartialText = false
     @Published var activeEngineName = "Apple Speech"
     @Published var hasLiveDraftText = false
+    @Published var sessionUsesAppleSpeechDraft: Bool?
     var recognitionUsesAudioChunks = false
     @Published var recognitionQueueDepth = 0
     @Published var lastChunkProcessingDuration: TimeInterval = 0
@@ -174,6 +175,7 @@ final class AppState: ObservableObject {
         lastChunkDuration = 0
         realTimeFactor = 0
         hasLiveDraftText = false
+        sessionUsesAppleSpeechDraft = nil
         recognitionUsesAudioChunks = false
         recordingDuration = 0
         activePendingFeedbackVoicedDuration = 0
@@ -210,6 +212,7 @@ final class AppState: ObservableObject {
     }
 
     func clearRecordingContext() {
+        sessionUsesAppleSpeechDraft = nil
         recordingControlSource = nil
     }
 
