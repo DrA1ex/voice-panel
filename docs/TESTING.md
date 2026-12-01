@@ -71,9 +71,12 @@ python3 scripts/score-asr-fixture.py /tmp/voicepanel-asr/manifest.json mixed-sho
 
 Term recall counts case-insensitive, punctuation-normalized whole words or
 phrases, capped at the reference occurrence count. Observed counts expose
-duplicates; an empty reference instead reports words emitted over silence.
-The script verifies the local audio checksum and the report reference. It
-cannot prove which WAV the app imported; record the checksum in report notes.
+duplicates; the explicit silence fixture instead reports words emitted over silence.
+The script requires the manifest checksum, the actual local audio checksum,
+and the report's sourceAudioSHA256 to agree, as well as the reference text.
+Benchmark import hashes the same private file snapshot it decodes. Older
+reports and microphone recordings without a verified file identity remain
+readable but cannot be scored as matched-file fixtures.
 
 The optional report `benchmarkTiming` separates audio analysis, model
 preparation (which can include cache lookup), and individual offline passes.
