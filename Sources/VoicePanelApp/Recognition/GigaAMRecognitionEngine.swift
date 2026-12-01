@@ -112,7 +112,6 @@ final class GigaAMRecognitionEngine: RecognitionEngine, @unchecked Sendable {
                 guard self.generation == workGeneration, self.active else { return }
                 self.onChunkOutcome?(.failed(chunk.id, message: error.localizedDescription))
             }
-
         }
     }
 
