@@ -87,9 +87,11 @@ struct AudioBenchmarkProvenanceChecks {
                 observation.continuation.finish()
             }
         }
-        let started = await Task.detached {
-            entered.wait(timeout: .now() + 5) == .success
-        }.value
+        let started = await withCheckedContinuation { continuation in
+            DispatchQueue.global().async {
+                continuation.resume(returning: entered.wait(timeout: .now() + 5) == .success)
+            }
+        }
         task.cancel()
         proceed.signal()
         guard started else {
