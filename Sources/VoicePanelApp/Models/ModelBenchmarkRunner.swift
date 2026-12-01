@@ -230,6 +230,7 @@ final class ModelBenchmarkRunner: ObservableObject {
     private let accumulator = ModelBenchmarkAudioAccumulator()
     private let inputDeviceMonitor = AudioInputDeviceMonitor()
     private var recordedSamples: [Float] = []
+    private var sourceAudioSHA256: String?
     private var task: Task<Void, Never>?
     private var inputReconnectTask: Task<Void, Never>?
     private var inputRecoveryID = UUID()
@@ -292,6 +293,7 @@ final class ModelBenchmarkRunner: ObservableObject {
                 )
                 guard self.runID == currentRunID else { throw CancellationError() }
                 self.recordedSamples = samples
+                self.sourceAudioSHA256 = nil
                 self.recordedSampleDuration = Double(samples.count) / 16_000
                 self.sampleDisplayName = "Microphone sample"
                 self.sampleEnvironment = environment
@@ -349,7 +351,7 @@ final class ModelBenchmarkRunner: ObservableObject {
         task = Task { [weak self] in
             guard let self else { return }
             do {
-                let decoded = try await AudioFileDecoder.decode(url: url) { progress in
+                let sample = try await AudioFileDecoder.decodeBenchmarkSample(url: url) { progress in
                     Task { @MainActor [weak self] in
                         guard let self, self.runID == currentRunID else { return }
                         self.progress = progress
@@ -360,8 +362,9 @@ final class ModelBenchmarkRunner: ObservableObject {
 
                 // AudioFileDecoder's contract is one 16 kHz mono conversion. Keep this
                 // decoded PCM immutable; every benchmark variation derives a fresh copy.
-                self.recordedSamples = decoded.samples
-                self.recordedSampleDuration = decoded.duration
+                self.recordedSamples = sample.audio.samples
+                self.sourceAudioSHA256 = sample.sourceAudioSHA256
+                self.recordedSampleDuration = sample.audio.duration
                 self.sampleDisplayName = url.lastPathComponent
                 self.sampleEnvironment = nil
                 self.runs.removeAll()
@@ -994,6 +997,7 @@ final class ModelBenchmarkRunner: ObservableObject {
     func discardSample() {
         cancel()
         recordedSamples.removeAll(keepingCapacity: false)
+        sourceAudioSHA256 = nil
         recordedSampleDuration = 0
         sampleDisplayName = nil
         result = nil
@@ -1031,7 +1035,8 @@ final class ModelBenchmarkRunner: ObservableObject {
             environment: sampleEnvironment ?? fallbackEnvironment,
             referenceTranscript: referenceTranscript,
             notes: notes,
-            runs: runs
+            runs: runs,
+            sourceAudioSHA256: sourceAudioSHA256
         )
     }
 
