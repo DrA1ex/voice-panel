@@ -47,6 +47,33 @@ let dictationDeliveryChecks: [CheckCase] = [
         )
         try expect(!first.permitsPaste(to: second, trusted: true), "reused process identifier")
     },
+    CheckCase(name: "rapid paste settles only for the remaining bounded interval") {
+        var gate = PasteSettleGate()
+        try expectEqual(gate.remaining(at: 10), 0)
+        gate.record(at: 10)
+        try expectApproximatelyEqual(gate.remaining(at: 10.03), 0.07, accuracy: 0.000001)
+        try expectEqual(gate.remaining(at: 11), 0)
+        gate.record(at: 11)
+        try expectApproximatelyEqual(gate.remaining(at: 11.01), 0.09, accuracy: 0.000001)
+    },
+    CheckCase(name: "known Chromium clipboard race selects copy fallback by actual framework version") {
+        let manager = FileManager.default
+        let app = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let versions = app.appendingPathComponent("Contents/Frameworks/Browser Framework.framework/Versions")
+        defer { try? manager.removeItem(at: app) }
+        try manager.createDirectory(at: versions, withIntermediateDirectories: true)
+        for version in ["154.0.1.2", "157.0.1.2", "155.invalid.0.1", "A"] {
+            try manager.createDirectory(at: versions.appendingPathComponent(version), withIntermediateDirectories: true)
+        }
+        try expect(!ChromiumPasteCompatibility.requiresCopyFallback(applicationBundle: app), "unaffected version")
+        for version in ["155.0.1.2", "156.0.1.2"] {
+            let affected = versions.appendingPathComponent(version)
+            try manager.createDirectory(at: affected, withIntermediateDirectories: true)
+            try expect(ChromiumPasteCompatibility.requiresCopyFallback(applicationBundle: app), version)
+            try manager.removeItem(at: affected)
+        }
+        try expect(!ChromiumPasteCompatibility.requiresCopyFallback(applicationBundle: app), "affected version removed")
+    },
     CheckCase(name: "clipboard ownership and target are checked before submitting paste") {
         var submissions = 0
         let lost = DictationDeliveryOutcome.afterWrite(ownsClipboard: false, targetMatches: true) {

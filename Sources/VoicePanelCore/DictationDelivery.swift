@@ -73,3 +73,45 @@ public struct ClipboardRestoreState<Snapshot> {
         return pending.snapshot
     }
 }
+
+/// A bounded settling interval protects a paste from the next VoicePanel
+/// clipboard write. It is not proof that the target has consumed the data.
+public struct PasteSettleGate {
+    public static let interval: TimeInterval = 0.1
+    private var postedAt: TimeInterval?
+
+    public init() {}
+
+    public mutating func record(at uptime: TimeInterval) {
+        postedAt = uptime
+    }
+
+    public func remaining(at uptime: TimeInterval) -> TimeInterval {
+        guard let postedAt else { return 0 }
+        return max(0, min(Self.interval, postedAt + Self.interval - uptime))
+    }
+}
+
+/// Chromium 155–156 can discard Cmd-V when racing its own pasteboard
+/// notification. Until a native workaround is verified, use Copy instead.
+public enum ChromiumPasteCompatibility {
+    public static func requiresCopyFallback(applicationBundle: URL, fileManager: FileManager = .default) -> Bool {
+        let frameworks = applicationBundle.appendingPathComponent("Contents/Frameworks")
+        let bundles = (try? fileManager.contentsOfDirectory(
+            at: frameworks, includingPropertiesForKeys: nil
+        )) ?? []
+        for bundle in bundles where bundle.lastPathComponent.hasSuffix("Framework.framework") {
+            let versions = (try? fileManager.contentsOfDirectory(
+                at: bundle.appendingPathComponent("Versions"), includingPropertiesForKeys: nil
+            )) ?? []
+            for version in versions {
+                let components = version.lastPathComponent.split(separator: ".", omittingEmptySubsequences: false)
+                guard components.count == 4, components.allSatisfy({ UInt32($0) != nil }),
+                    let major = UInt32(components[0])
+                else { continue }
+                if major == 155 || major == 156 { return true }
+            }
+        }
+        return false
+    }
+}
