@@ -2,6 +2,61 @@ import Foundation
 import VoicePanelCore
 
 let recognitionValidationChecks: [CheckCase] = [
+    CheckCase(name: "live benchmark uses first observed events and monotonic durations") {
+        let timeline = RecognitionLiveBenchmark(startedAt: 1)
+        timeline.capturedAudio(at: 2)
+        timeline.capturedAudio(at: 3)
+        timeline.preparingEngine(at: 3)
+        timeline.recognizerReady(at: 5)
+        timeline.publishedText(at: 6)
+        timeline.publishedText(at: 7)
+        timeline.released(at: 8)
+        timeline.released(at: 9)
+        try expectEqual(
+            timeline.finish(hasText: true, at: 10),
+            [
+                "startToCaptureSeconds": 1,
+                "timeToFirstTextSeconds": 4,
+                "releaseToFinalSeconds": 2,
+                "enginePreparationToReadySeconds": 2,
+                "captureToFinalSeconds": 8,
+            ]
+        )
+    },
+    CheckCase(name: "live benchmark clears superseded release and observes final-only text") {
+        let timeline = RecognitionLiveBenchmark(startedAt: 1)
+        timeline.capturedAudio(at: 2)
+        timeline.released(at: 3)
+        timeline.clearRelease()
+        timeline.released(at: 5)
+        try expectEqual(
+            timeline.finish(hasText: true, at: 8),
+            [
+                "startToCaptureSeconds": 1,
+                "timeToFirstTextSeconds": 6,
+                "releaseToFinalSeconds": 3,
+                "captureToFinalSeconds": 6,
+            ]
+        )
+    },
+    CheckCase(name: "live benchmark leaves absent text and hot-key release unmeasured") {
+        let timeline = RecognitionLiveBenchmark(startedAt: 1)
+        timeline.capturedAudio(at: 2)
+        try expectEqual(
+            timeline.finish(hasText: false, at: 5),
+            ["startToCaptureSeconds": 1, "captureToFinalSeconds": 3]
+        )
+    },
+    CheckCase(name: "live benchmark omits out-of-order durations") {
+        let timeline = RecognitionLiveBenchmark(startedAt: 4)
+        timeline.capturedAudio(at: 3)
+        timeline.released(at: 6)
+        timeline.publishedText(at: 2)
+        try expectEqual(
+            timeline.finish(hasText: false, at: 5),
+            ["captureToFinalSeconds": 2]
+        )
+    },
     CheckCase(name: "offline benchmark timing survives report export") {
         let timing = RecognitionBenchmarkTiming(
             audioAnalysisDuration: 0.25,
