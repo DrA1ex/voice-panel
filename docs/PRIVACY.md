@@ -18,7 +18,8 @@ do not send audio or transcript text to a hosted transcription service.
 ## Optional output script
 
 Advanced → Output Script is experimental and disabled by default. Enabling
-a user-selected executable requires explicit trust confirmation. It receives
+a user-selected executable requires explicit trust confirmation for the displayed
+path and arguments. Approval is rejected if the command has changed. It receives
 completed transcript text on stdin and may access your files or network; it
 is not sandboxed. No hosted provider is built in. Changing the command
 revokes approval and cancels an active script. Only enable trusted code, including future changes at the

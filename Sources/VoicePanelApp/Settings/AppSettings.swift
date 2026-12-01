@@ -763,16 +763,21 @@ final class AppSettings: ObservableObject {
 
     @Published var outputScriptPath: String {
         didSet {
-            if oldValue != outputScriptPath { outputScriptEnabled = false }
+            if !oldValue.utf8.elementsEqual(outputScriptPath.utf8) { outputScriptEnabled = false }
             defaults.set(outputScriptPath, forKey: Key.outputScriptPath)
         }
     }
 
     @Published var outputScriptArguments: String {
         didSet {
-            if oldValue != outputScriptArguments { outputScriptEnabled = false }
+            if !oldValue.utf8.elementsEqual(outputScriptArguments.utf8) { outputScriptEnabled = false }
             defaults.set(outputScriptArguments, forKey: Key.outputScriptArguments)
         }
+    }
+
+    func authorizeOutputScript(_ reviewed: CustomOutputTransformation.Configuration) {
+        guard outputScriptConfiguration.canAuthorizeExecutable(matching: reviewed) else { return }
+        outputScriptEnabled = true
     }
 
     var outputScriptConfiguration: CustomOutputTransformation.Configuration {

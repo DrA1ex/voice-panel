@@ -152,7 +152,7 @@ struct SettingsView: View {
     @State private var speechAuthorizationStatus = SFSpeechRecognizer.authorizationStatus()
     @State private var showsInstalledModels = false
     @State private var asksToDisableHistory = false
-    @State private var asksToEnableOutputScript = false
+    @State private var reviewedOutputScript: CustomOutputTransformation.Configuration?
     @State private var showsContextEditor = false
     @State private var showsVocabularyEditor = false
     @State private var showsSaveRecognitionPreset = false
@@ -293,15 +293,21 @@ struct SettingsView: View {
         }
         .confirmationDialog(
             "Trust this output script?",
-            isPresented: $asksToEnableOutputScript
-        ) {
+            isPresented: Binding(
+                get: { reviewedOutputScript != nil },
+                set: { if !$0 { reviewedOutputScript = nil } }
+            ),
+            presenting: reviewedOutputScript
+        ) { reviewed in
             Button("Trust and Enable", role: .destructive) {
-                settings.outputScriptEnabled = true
+                settings.authorizeOutputScript(reviewed)
             }
             Button("Cancel", role: .cancel) {}
-        } message: {
+        } message: { reviewed in
             Text(
-                "This executable receives your completed transcript, can access your files and network, and is not sandboxed. Enable only code you trust, including future changes to the executable at this path."
+                verbatim:
+                    "This executable receives your completed transcript, can access your files and network, and is not sandboxed. Enable only code you trust, including future changes to the executable at this path."
+                    + "\n\nExecutable: \(String(reflecting: reviewed.executablePath))\nArguments: \(reviewed.arguments)"
             )
         }
         .confirmationDialog(
@@ -2321,14 +2327,14 @@ struct SettingsView: View {
                     get: { settings.outputScriptEnabled },
                     set: { enabled in
                         if enabled {
-                            asksToEnableOutputScript = true
+                            reviewedOutputScript = settings.outputScriptConfiguration
                         } else {
                             settings.outputScriptEnabled = false
                         }
                     }
                 )
             )
-            .disabled(!settings.outputScriptPath.hasPrefix("/"))
+            .disabled(!settings.outputScriptEnabled && !settings.outputScriptConfiguration.hasValidExecutableCommand)
             Text(
                 "Receives completed dictations and imports on stdin, returns text on stdout. May access files or network. Timeout: 5 seconds. Changed output requires review; errors keep the original. Editing the command revokes approval and cancels a running script."
             )
