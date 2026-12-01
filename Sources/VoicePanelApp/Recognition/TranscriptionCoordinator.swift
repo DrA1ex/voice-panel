@@ -2165,6 +2165,7 @@ final class TranscriptionCoordinator {
         }
         let cleanupConfiguration = settings.transcriptPostProcessingConfiguration
         let shouldRunRussianCorrection = settings.usesGigaAMRussianCorrection
+        let speechCleanup = settings.conservativeSpeechCleanup
         state.statusMessage =
             cleanupConfiguration.isEnabled
             ? "Cleaning up transcript…"
@@ -2227,6 +2228,7 @@ final class TranscriptionCoordinator {
                 }
             }
 
+            finalText = speechCleanup.process(finalText)
             guard !Task.isCancelled,
                 self.operationID == finalizationOperationID,
                 self.state.phase == .finalizing

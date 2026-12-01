@@ -36,6 +36,7 @@ struct VoicePanelCoreChecksMain {
         checks.append(contentsOf: recognitionValidationChecks)
         checks.append(contentsOf: transcriptHistoryRepositoryChecks)
         checks.append(contentsOf: transcriptCandidateEditFilterChecks)
+        checks.append(contentsOf: conservativeSpeechCleanupChecks)
         checks.append(contentsOf: transcriptComparisonChecks)
         checks.append(contentsOf: transcriptPostProcessorChecks)
         checks.append(contentsOf: transcriptPostProcessingAccumulatorChecks)
