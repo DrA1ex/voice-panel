@@ -79,7 +79,11 @@ final class AppState: ObservableObject {
         case partialIssue
     }
 
-    @Published var phase: Phase = .idle
+    @Published var phase: Phase = .idle {
+        didSet {
+            if phase != .result && oldValue == .result { preOutputScriptText = nil }
+        }
+    }
     @Published var completionPresentation: CompletionPresentation = .none
     private(set) var transcriptSession = TranscriptSession()
     @Published private(set) var transcriptPresentation = TranscriptPresentation()
@@ -459,6 +463,14 @@ final class AppState: ObservableObject {
             completionPresentation = text.isEmpty ? .noSpeech : .success
             statusMessage = text.isEmpty ? "No speech recognized" : "Transcript ready"
         }
+    }
+
+    // Unreviewed script output must not become the persisted transcript.
+    var resultTextForHistory: String { preOutputScriptText ?? editableText }
+
+    func acceptOutputScriptReview() {
+        guard phase == .result else { return }
+        preOutputScriptText = nil
     }
 
     func restorePreOutputScriptText() {

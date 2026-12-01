@@ -46,6 +46,21 @@ let customOutputTransformationChecks: [CheckCase] = [
         try checkScript("trap '' TERM; sleep 5 & wait", outcome: .timedOut, timeout: 200)
         try expect(start.duration(to: .now) < .seconds(4), "deadline did not stop child process group")
     },
+    CheckCase(name: "timed out script cannot leave an ordinary descendant writing output") {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let started = directory.appendingPathComponent("started")
+        let marker = directory.appendingPathComponent("late-write")
+        var configuration = scriptConfiguration(
+            "printf started > \"$1\"; (sleep 1; printf late > \"$2\") & wait", timeout: 500)
+        configuration.arguments += ["test", started.path, marker.path]
+        let result = LocalOutputScriptRunner.run(original: scriptInput, configuration: configuration)
+        try expectEqual(result.outcome, .timedOut)
+        try expect(FileManager.default.fileExists(atPath: started.path), "test child never started")
+        Thread.sleep(forTimeInterval: 1.2)
+        try expect(!FileManager.default.fileExists(atPath: marker.path), "timed out descendant continued writing")
+    },
     CheckCase(name: "custom script preserves numbers and configured terms") {
         try checkScript(
             "printf 'Changed Qwen and SwiftUI 12.5 /tmp/test.swift'",

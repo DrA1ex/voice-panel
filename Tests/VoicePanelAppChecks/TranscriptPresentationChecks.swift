@@ -126,9 +126,22 @@ private struct TranscriptPresentationChecks {
         state.finalizeResult(processedText: "rewritten transcript", preOutputScriptText: "original transcript")
         try require(state.editableText == "rewritten transcript", "Script result was not presented")
         try require(state.preOutputScriptText == "original transcript", "Pre-script text was lost")
+        try require(state.resultTextForHistory == "original transcript", "Unapproved script output reached history")
         state.restorePreOutputScriptText()
         try require(state.editableText == "original transcript", "Restoration did not recover original")
         try require(state.preOutputScriptText == nil, "Restoration left a stale original")
+        state.editableText = "edited restored original"
+        try require(state.resultTextForHistory == "edited restored original", "Restored edits did not reach history")
+
+        state.finalizeResult(processedText: "rewritten transcript", preOutputScriptText: "original transcript")
+        state.editableText = "reviewed and edited transcript"
+        try require(state.resultTextForHistory == "original transcript", "Unapproved edit reached history")
+        state.acceptOutputScriptReview()
+        try require(state.resultTextForHistory == "reviewed and edited transcript", "Approved edit did not reach history")
+        try require(state.preOutputScriptText == nil, "Approval retained stale script input")
+        state.finalizeResult(processedText: "rewritten again", preOutputScriptText: "original again")
+        state.phase = .idle
+        try require(state.preOutputScriptText == nil, "Leaving result retained script input")
 
         state.finalizeResult(processedText: "rewritten again", preOutputScriptText: "original again")
         state.resetForNewSession()

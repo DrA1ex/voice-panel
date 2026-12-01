@@ -2287,7 +2287,7 @@ struct SettingsView: View {
             )
             .disabled(!settings.outputScriptPath.hasPrefix("/"))
             Text(
-                "Receives completed dictations and imports on stdin, returns text on stdout. May access files or network. Timeout: 5 seconds. Changed output requires review; errors keep the original. Editing the command revokes approval."
+                "Receives completed dictations and imports on stdin, returns text on stdout. May access files or network. Timeout: 5 seconds. Changed output requires review; errors keep the original. Editing the command revokes approval and cancels a running script."
             )
             .font(.caption)
             .foregroundStyle(.secondary)

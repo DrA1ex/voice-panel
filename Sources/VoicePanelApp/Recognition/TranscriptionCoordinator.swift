@@ -2079,7 +2079,15 @@ final class TranscriptionCoordinator {
         let text = currentResultText
         guard !text.isEmpty else { return }
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        let copied = NSPasteboard.general.setString(text, forType: .string)
+        if state.preOutputScriptText != nil {
+            guard copied else {
+                state.statusMessage = "Could not copy reviewed result"
+                return
+            }
+            state.acceptOutputScriptReview()
+            persistEditedResultIfNeeded()
+        }
         state.statusMessage = "Copied"
     }
 
@@ -2090,6 +2098,7 @@ final class TranscriptionCoordinator {
     func copyAndDismissResult() {
         persistEditedResultIfNeeded()
         copyResultToPasteboard()
+        guard state.preOutputScriptText == nil else { return }
         dismissResult()
     }
 
@@ -2098,6 +2107,7 @@ final class TranscriptionCoordinator {
         let text = currentResultText
         guard !text.isEmpty else { return }
         copyResultToPasteboard()
+        guard state.preOutputScriptText == nil else { return }
         state.completionPresentation = .copied
     }
 
@@ -2245,6 +2255,12 @@ final class TranscriptionCoordinator {
                         Task.isCancelled
                     }
                 }
+                // Consent revocation (including command edits) also stops the
+                // current worker, not just future invocations.
+                let revocation = self.settings.$outputScriptEnabled.sink { enabled in
+                    if !enabled { worker.cancel() }
+                }
+                defer { revocation.cancel() }
                 let result = await withTaskCancellationHandler {
                     await worker.value
                 } onCancel: {
@@ -2254,7 +2270,7 @@ final class TranscriptionCoordinator {
                     self.operationID == finalizationOperationID,
                     self.state.phase == .finalizing
                 else { return }
-                if self.settings.outputScriptConfiguration == scriptConfiguration,
+                if !worker.isCancelled, self.settings.outputScriptConfiguration == scriptConfiguration,
                     result.outcome == .applied, result.text != result.original
                 {
                     preOutputScriptText = result.original
@@ -2397,7 +2413,9 @@ final class TranscriptionCoordinator {
     ) {
         guard settings.historyStorageMode == .encrypted else { return }
         flushRecognitionUpdates()
-        let text = currentResultText
+        let text = state.phase == .result
+            ? state.resultTextForHistory.trimmingCharacters(in: .whitespacesAndNewlines)
+            : currentResultText
         guard !text.isEmpty else { return }
 
         let now = Date()
@@ -2452,7 +2470,7 @@ final class TranscriptionCoordinator {
 
     private func persistEditedResultIfNeeded() {
         guard let currentHistoryRecordID, state.phase == .result else { return }
-        history.updateText(id: currentHistoryRecordID, text: state.editableText)
+        history.updateText(id: currentHistoryRecordID, text: state.resultTextForHistory)
     }
 
     private func enqueueRecognitionUpdate(_ update: RecognitionUpdate) {

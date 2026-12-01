@@ -21,11 +21,13 @@ Advanced → Output Script is experimental and disabled by default. Enabling
 a user-selected executable requires explicit trust confirmation. It receives
 completed transcript text on stdin and may access your files or network; it
 is not sandboxed. No hosted provider is built in. Changing the command
-revokes approval. Only enable trusted code, including future changes at the
+revokes approval and cancels an active script. Only enable trusted code, including future changes at the
 configured path. The app supplies no audio and does not log script content.
 Changed output opens the editor for review before clipboard delivery, with
-the pre-script text restorable for the current result. The original is not
-retained as an additional persistent history record.
+the pre-script text restorable for the current result. History retains the
+pre-script result until a successful explicit Copy. Closing the review without
+copying retains the original; Restore Before Script resumes ordinary editing.
+No additional original record is persisted.
 
 ## Audio
 

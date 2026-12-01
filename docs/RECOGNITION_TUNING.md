@@ -175,7 +175,7 @@ Do not tune Balanced or Quality from one recording or one device. First fix func
 Advanced → Output Script accepts an absolute executable path and optional
 arguments (one per line, no shell parsing by VoicePanel). Enable only after
 reviewing the explicit trust disclosure. The feature is off by default,
-and editing the path or arguments disables it again.
+and editing the path or arguments disables it again and cancels active execution.
 
 The executable receives completed text on stdin and returns UTF-8 on stdout.
 The five-second timeout and 64 KiB input/output cap limit ordinary execution;
@@ -184,7 +184,9 @@ or configured vocabulary leave the input unchanged. The guard is lexical,
 not a semantic proof. The script runs after local final cleanup and before
 output delivery, and is skipped for incomplete transcripts. Changed output
 opens the editor instead of automatically copying; Restore Before Script
-recovers the pre-script text in the current result. Scripts run with the
+recovers the pre-script text in the current result. History retains that text
+until a successful explicit copy; closing an unapproved review keeps the
+original. Scripts run with the
 user's permissions and may access files or the network.
 
 ## Final transcript cleanup
