@@ -88,8 +88,8 @@ final class AppState: ObservableObject {
     private(set) var transcriptSession = TranscriptSession()
     @Published private(set) var transcriptPresentation = TranscriptPresentation()
     @Published var editableText = ""
-    @Published private(set) var canReviewVocabularyCorrection = false
-    private var vocabularyLearning = VocabularyLearningSession()
+    @Published private var vocabularyLearning = VocabularyLearningSession()
+    var canReviewVocabularyCorrection: Bool { vocabularyLearning.hasBaseline }
     private var vocabularyLearningID: UUID?
     @Published var statusMessage = "Ready"
     @Published private(set) var preparationProgress: Double?
@@ -469,10 +469,7 @@ final class AppState: ObservableObject {
         clearVocabularyLearning()
         guard phase == .result, pendingRecognitionWork.failedChunkCount == 0 else { return }
         vocabularyLearning.begin(sessionID: sessionID, presentedText: editableText, enabled: enabled)
-        if vocabularyLearning.hasBaseline {
-            vocabularyLearningID = sessionID
-            canReviewVocabularyCorrection = true
-        }
+        if vocabularyLearning.hasBaseline { vocabularyLearningID = sessionID }
     }
 
     func requestVocabularyReview(enabled: Bool) -> VocabularyLearningProposal? {
@@ -500,7 +497,6 @@ final class AppState: ObservableObject {
     func clearVocabularyLearning() {
         vocabularyLearning.clear()
         vocabularyLearningID = nil
-        canReviewVocabularyCorrection = false
     }
 
     func fail(_ message: String) {

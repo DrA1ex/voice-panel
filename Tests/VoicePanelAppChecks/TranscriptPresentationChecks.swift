@@ -112,7 +112,42 @@ private struct TranscriptPresentationChecks {
         try checkNativeWrappedRendering()
         try checkAnimationCatchup()
         try checkLongTranscriptUpdates()
-        print("All 10 native transcript presentation checks passed.")
+        try checkVocabularyLearningLifetime()
+        print("All 11 native transcript presentation checks passed.")
+    }
+
+    @MainActor
+    private static func checkVocabularyLearningLifetime() throws {
+        let state = AppState()
+        let id = UUID()
+        state.finalizeResult(processedText: "Try swiftui today")
+        state.beginVocabularyLearning(sessionID: id, enabled: false)
+        try require(!state.canReviewVocabularyCorrection, "Disabled review captured a baseline")
+        state.beginVocabularyLearning(sessionID: id, enabled: true)
+        state.editableText = "Try SwiftUI today"
+        guard let proposal = state.requestVocabularyReview(enabled: true) else {
+            throw PresentationCheckFailure.failed("No proposal for explicit edit")
+        }
+        try require(proposal.canonical == "SwiftUI", "Unexpected proposed mapping")
+        state.editableText = "Try SwiftUI tomorrow"
+        try require(state.approveVocabularyReview(proposal, enabled: true) == nil, "Stale edit was approved")
+        state.editableText = "Try SwiftUI today"
+        _ = state.requestVocabularyReview(enabled: true)
+        state.clearVocabularyLearning()
+        try require(state.approveVocabularyReview(proposal, enabled: true) == nil, "Opt-out retained review")
+        state.finalizeResult(processedText: "Try swiftui today")
+        state.beginVocabularyLearning(sessionID: UUID(), enabled: true)
+        state.editableText = "Try SwiftUI today"
+        _ = state.requestVocabularyReview(enabled: true)
+        state.phase = .idle
+        try require(!state.canReviewVocabularyCorrection, "Dismissal retained baseline")
+        state.finalizeResult(processedText: "Try swiftui today")
+        state.beginVocabularyLearning(sessionID: UUID(), enabled: true)
+        state.editableText = "Try SwiftUI today"
+        _ = state.requestVocabularyReview(enabled: true)
+        try require(state.approveVocabularyReview(proposal, enabled: true) == proposal, "Approval failed")
+        try require(!state.canReviewVocabularyCorrection, "Approval retained baseline")
+        print("PASS  Explicit vocabulary review, stale edit, opt-out and dismissal")
     }
 
     @MainActor

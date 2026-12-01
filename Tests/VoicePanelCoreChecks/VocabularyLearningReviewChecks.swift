@@ -278,6 +278,33 @@ let vocabularyLearningReviewChecks: [CheckCase] = [
         session.clear()
         try expectEqual(session.approve(edited: "Try SwiftUI today", activeSessionID: id, enabled: true), nil)
     },
+    CheckCase(name: "approved vocabulary pair becomes one existing-format rule") {
+        let id = UUID()
+        var session = VocabularyLearningSession()
+        session.begin(sessionID: id, presentedText: "Try swiftui today", enabled: true)
+        _ = session.requestReview(edited: "Try SwiftUI today", activeSessionID: id, enabled: true)
+        let approved = session.approve(edited: "Try SwiftUI today", activeSessionID: id, enabled: true)
+        let updated = approved?.appending(to: "кью вен => Qwen")
+        try expectEqual(updated, "кью вен => Qwen\nswiftui => SwiftUI")
+        let dictionary = PronunciationDictionary(updated ?? "", enabled: true)
+        try expectEqual(dictionary.replacing(in: "swiftui and кью вен"), "SwiftUI and Qwen")
+        let disabled = PronunciationDictionary(updated ?? "", enabled: false)
+        try expectEqual(disabled.replacing(in: "swiftui and кью вен"), "swiftui and кью вен")
+    },
+    CheckCase(name: "approval never replaces existing alias or normalizes user rules") {
+        let id = UUID()
+        let proposed = VocabularyLearningReview.propose(
+            original: "Try swiftui today", edited: "Try SwiftUI today",
+            sessionID: id, activeSessionID: id, enabled: true, explicitlyRequested: true
+        )
+        try expectEqual(proposed?.appending(to: "SWIFTUI => Other"), nil)
+        try expectEqual(proposed?.appending(to: "swiftui => SwiftUI"), nil)
+        try expectEqual(proposed?.appending(to: "swiftui => Other\nSWIFTUI => Different"), nil)
+        try expectEqual(
+            proposed?.appending(to: "invalid line\nother => Other\n"),
+            "invalid line\nother => Other\nswiftui => SwiftUI"
+        )
+    },
     CheckCase(name: "sentence punctuation not learned") {
         let sessionID = UUID()
         let result = VocabularyLearningReview.propose(
