@@ -185,6 +185,21 @@ The latest result stays in the fixed workspace. Same-sample history and **Scorin
 Do not tune Balanced or Quality from one recording or one device. First fix functional regressions, then collect repeatable results across representative Apple Silicon and Intel systems.
 ## Final transcript cleanup
 
+Advanced → Speech Cleanup offers two independently opt-in local passes, both
+off by default and separate from boundary cleanup and SAGE. The first removes
+only comma-marked hesitation sounds (`um`, `uh`, `erm`, `эм`, `э-э`); ordinary
+words, acronyms and deliberate repetitions are retained. The second recognizes
+explicit standalone commands beginning with `dictation` or `диктовка` followed
+by comma/запятая, period/точка, question mark/вопросительный знак, exclamation
+mark/восклицательный знак, new line/новая строка, new paragraph/новый абзац,
+or bullet/пункт списка. For example, `Hello dictation comma world` becomes
+`Hello, world`. No bare punctuation words are interpreted as commands.
+Quoted text, apostrophes, paths and code-like syntax cause the entire input
+to remain unchanged; ambiguous command boundaries also fail closed. These
+conservative limitations are intentional. The passes run after optional
+Russian correction before final presentation and do not use a model or network.
+
+
 `finalTranscriptCleanupEnabled` runs the conservative language-independent boundary pass after all chunks finish. Balanced and Quality enable it; Vanilla and Low Latency preserve the previous merger behavior. The pass uses only neighboring segment relationships and does not rewrite general grammar.
 
 `gigaAMRussianCorrectionEnabled` is meaningful only when GigaAM is the active backend. Quality enables it, while other built-in profiles leave it disabled. The optional SAGE FRED-T5 INT8 package proposes Russian spelling, punctuation, and case edits after boundary cleanup. VoicePanel converts those proposals into explicit operations, rejects insertions, deletions, and unvalidated word replacements, and accepts spelling only with macOS Russian dictionary evidence. If the package cannot be downloaded, loaded, or safely filtered, VoicePanel returns the boundary-cleaned GigaAM transcript. Older saved Unsaved profiles decode both new settings as disabled.
