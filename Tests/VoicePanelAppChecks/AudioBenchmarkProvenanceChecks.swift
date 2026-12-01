@@ -1,4 +1,3 @@
-import AVFoundation
 import CryptoKit
 import Foundation
 
@@ -13,46 +12,83 @@ struct AudioBenchmarkProvenanceChecks {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: directory) }
 
-        let source = directory.appendingPathComponent("sample.wav")
-        guard let format = AVAudioFormat(
-            commonFormat: .pcmFormatFloat32,
-            sampleRate: 16_000,
-            channels: 1,
-            interleaved: false
-        ), let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8_000),
-            let channel = buffer.floatChannelData?[0]
-        else { throw ProvenanceCheckError.failed("Could not allocate audio fixture") }
-        buffer.frameLength = 8_000
-        for index in 0..<Int(buffer.frameLength) {
-            channel[index] = index.isMultiple(of: 2) ? 0.125 : -0.125
-        }
-        try writeAudio(buffer: buffer, url: source)
-        let original = try Data(contentsOf: source)
-        let expected = SHA256.hash(data: original).map { String(format: "%02x", $0) }.joined()
-        let reference = try await AudioFileDecoder.decode(url: source) { _ in }
+        let source = directory.appendingPathComponent("source-\(UUID().uuidString).wav")
+        let fixture = makeWAV(samples: [-32768, -4096, 0, 4096, 32767])
+        let expected = SHA256.hash(data: fixture).map { String(format: "%02x", $0) }.joined()
+        let reference: [Float] = [-1, -0.125, 0, 0.125, Float(32767) / 32768]
+        try fixture.write(to: source)
 
-        // Mutation of the original after decoding begins must not change the
-        // bytes or identity of the private snapshot being decoded.
+        // Modify the original after the memory read and before the PCM parse.
         let replacement = Data("replacement source".utf8)
-        let imported = try await AudioFileDecoder.decodeBenchmarkSample(url: source) { _ in
-            try? replacement.write(to: source, options: .atomic)
+        let imported = try await AudioFileDecoder.decodeBenchmarkSample(url: source) { progress in
+            if progress == 0 { try? replacement.write(to: source, options: .atomic) }
         }
         guard try Data(contentsOf: source) == replacement,
             imported.sourceAudioSHA256 == expected,
-            imported.audio.samples == reference.samples,
-            imported.audio.sampleRate == reference.sampleRate,
-            !imported.audio.samples.isEmpty
+            imported.audio.samples == reference,
+            imported.audio.sampleRate == 16_000
         else { throw ProvenanceCheckError.failed("Benchmark identity diverged from decoded audio") }
-        print("Audio benchmark provenance behavioral check passed.")
+
+        try fixture.write(to: source)
+        let oversized = try BenchmarkPCMFile.read(url: source, maximumBytes: fixture.count - 1)
+        let exact = try BenchmarkPCMFile.read(url: source, maximumBytes: fixture.count)
+        guard oversized == nil, exact == fixture,
+            try BenchmarkPCMFile.decode(Data(fixture.dropLast())) == nil
+        else { throw ProvenanceCheckError.failed("Byte limit or malformed RIFF was accepted") }
+
+        // Cancellation is checked between the read and parsing.
+        do {
+            _ = try await AudioFileDecoder.decodeBenchmarkSample(url: source) { progress in
+                if progress == 0 { withUnsafeCurrentTask { $0?.cancel() } }
+            }
+            throw ProvenanceCheckError.failed("Cancelled fixture import returned a result")
+        } catch is CancellationError {
+            // Expected.
+        }
+
+        // A noncanonical WAV is still a valid general import, but not verified.
+        let other = makeWAV(samples: Array(repeating: 4096, count: 8_000), rate: 8_000)
+        try other.write(to: source)
+        let unverified = try await AudioFileDecoder.decodeBenchmarkSample(url: source) { _ in }
+        guard unverified.sourceAudioSHA256 == nil, !unverified.audio.samples.isEmpty else {
+            throw ProvenanceCheckError.failed("General decoder did not retain unverified import")
+        }
+
+        let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        guard names == [source.lastPathComponent] else {
+            throw ProvenanceCheckError.failed("Import left additional audio in the source directory")
+        }
+        // Check the previous snapshot location pattern as well, using a unique
+        // source name so unrelated temporary files cannot trigger this check.
+        let temporary = FileManager.default.temporaryDirectory
+        let directories = try FileManager.default.contentsOfDirectory(at: temporary, includingPropertiesForKeys: nil)
+        for candidate in directories where UUID(uuidString: candidate.lastPathComponent) != nil && candidate != directory {
+            guard !FileManager.default.fileExists(
+                atPath: candidate.appendingPathComponent(source.lastPathComponent).path
+            ) else { throw ProvenanceCheckError.failed("Import left a private temporary audio copy") }
+        }
+        print("Audio benchmark provenance, bounds, cancellation and memory-only checks passed.")
     }
 
-    private static func writeAudio(buffer: AVAudioPCMBuffer, url: URL) throws {
-        let file = try AVAudioFile(
-            forWriting: url,
-            settings: buffer.format.settings,
-            commonFormat: buffer.format.commonFormat,
-            interleaved: buffer.format.isInterleaved
-        )
-        try file.write(from: buffer)
+    private static func makeWAV(samples: [Int16], rate: UInt32 = 16_000) -> Data {
+        var data = Data()
+        func append<T: FixedWidthInteger>(_ value: T) {
+            var little = value.littleEndian
+            withUnsafeBytes(of: &little) { data.append(contentsOf: $0) }
+        }
+        data.append(contentsOf: "RIFF".utf8)
+        append(UInt32(36 + samples.count * 2))
+        data.append(contentsOf: "WAVEfmt ".utf8)
+        append(UInt32(16))
+        append(UInt16(1))
+        append(UInt16(1))
+        append(rate)
+        append(rate * 2)
+        append(UInt16(2))
+        append(UInt16(16))
+        data.append(contentsOf: "data".utf8)
+        append(UInt32(samples.count * 2))
+        for sample in samples { append(sample) }
+        return data
     }
 }
