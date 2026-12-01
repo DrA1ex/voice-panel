@@ -62,6 +62,7 @@ final class SystemSpeechRecognitionEngine: RecognitionEngine {
     func finishCurrentSegment() {}
     func finish() {}
     func cancel() {}
+    func cancelAndDrain() async { cancel() }
 }
 SWIFT
 
