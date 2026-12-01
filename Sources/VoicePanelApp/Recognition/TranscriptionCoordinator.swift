@@ -44,6 +44,32 @@ final class TranscriptionCoordinator {
     var onShowFullTranscript: (() -> Void)?
     var onHideFullTranscript: (() -> Void)?
 
+    private let dictationDelivery = DictationDeliveryService()
+    private(set) var dictationTarget: DictationTarget?
+    private var lastDictation = ""
+    private var applicationSession = ApplicationDictationSession<AppSettings.DictationSessionConfiguration>()
+    private var applicationConfiguration: AppSettings.DictationSessionConfiguration? {
+        applicationSession.configuration
+    }
+
+    private func endApplicationSession() {
+        applicationSession.end()
+        state.sessionUsesAppleSpeechDraft = nil
+    }
+
+    private var currentVADConfiguration: VoiceActivityDetector.Configuration {
+        applicationConfiguration?.effective.voiceActivityConfiguration ?? settings.makeVADConfiguration()
+    }
+
+    private var currentDetectionMode: VoiceActivityDetectionMode {
+        applicationConfiguration?.effective.tuning.voiceActivityDetectionMode
+            ?? settings.effectiveVoiceActivityDetectionMode
+    }
+
+    private var currentHallucinationGuardConfiguration: RecognitionHallucinationGuard.Configuration {
+        applicationConfiguration?.hallucinationGuard ?? settings.hallucinationGuardConfiguration
+    }
+
     private let audioCapture: AudioCaptureService
     private let history: HistoryModel
     private let whisperModels: WhisperModelManager
@@ -63,7 +89,13 @@ final class TranscriptionCoordinator {
     private let liveBenchmarkEnabled = ProcessInfo.processInfo.environment["VOICEPANEL_ASR_BENCHMARK"] == "1"
     private var liveBenchmark: RecognitionLiveBenchmark?
     private let debugAudioRecordingStore = DebugAudioRecordingStore()
-    private var debugAudioRecordingSessionID: UUID?
+    private var capturedAudioSessionID: UUID?
+    private var historyAudioCapture: HistoryAudioCaptureBuffer?
+    private var pendingHistoryAudio: Data?
+    private var retainsHistoryAudioForSession = false
+    private var historyModelIdentifier: String?
+    private var historyProfileIdentifier: String?
+    private var sourceHistoryRecordID: UUID?
     private var recognitionEngine: RecognitionEngine?
     private var localFileRequest: LocalFileTranscriptionSession?
     private var recognitionState: AppState {
@@ -338,13 +370,21 @@ final class TranscriptionCoordinator {
         transcriptPostProcessingTask?.cancel()
         transcriptPostProcessingTask = nil
         finalizationStartedAt = nil
+        dictationDelivery.cancelPending()
         operationID = UUID()
         finalizedOperationID = nil
         liveBenchmark = liveBenchmarkEnabled ? RecognitionLiveBenchmark() : nil
         recordingInitiator = initiator
+        dictationTarget = DictationDeliveryService.foregroundTarget()
+        applicationSession.begin(
+            bundleIdentifier: dictationTarget?.bundleIdentifier,
+            profiles: settings.applicationDictationProfiles,
+            resolve: settings.makeDictationSessionConfiguration
+        )
         stopAfterPreparation = false
         recordingStartedAt = nil
         currentHistoryRecordID = nil
+        prepareHistorySession()
         lastHistoryCheckpointText = ""
         lastHistoryCheckpointAt = .distantPast
         importedAudioDuration = nil
@@ -363,6 +403,7 @@ final class TranscriptionCoordinator {
 
         let currentOperationID = operationID
         state.resetForNewSession(source: initiator)
+        state.sessionUsesAppleSpeechDraft = applicationConfiguration?.usesAppleSpeechDraft
         state.inputDeviceWarning = nil
         state.phase = .preparing
         state.activeEngineName = settings.recognitionBackend.title
@@ -380,7 +421,7 @@ final class TranscriptionCoordinator {
                 guard self.operationID == currentOperationID else { return }
 
                 self.beginDebugAudioRecordingIfEnabled(sessionID: currentOperationID)
-                let vadConfiguration = self.settings.makeVADConfiguration()
+                let vadConfiguration = self.currentVADConfiguration
                 self.configureAudioCallbacks(sendToRecognizer: false, engine: nil)
                 self.state.currentLevelDB = -90
                 self.state.noiseFloorDB = vadConfiguration.initialNoiseFloorDB
@@ -450,7 +491,7 @@ final class TranscriptionCoordinator {
 
                 self.configureAudioCallbacks(sendToRecognizer: true, engine: engine)
                 let segmenterConfiguration = self.segmenterConfiguration()
-                let detectionMode = self.settings.effectiveVoiceActivityDetectionMode
+                let detectionMode = self.currentDetectionMode
                 let suppressSilence =
                     (engine.audioInputMode == .continuousBuffers
                         || engine.audioInputMode == .continuousBuffersAndVADChunks)
@@ -528,6 +569,7 @@ final class TranscriptionCoordinator {
                     "Recording preparation failed",
                     metadata: ["error": error.localizedDescription]
                 )
+                self.endApplicationSession()
                 self.onShowCompactPanel?()
                 self.state.fail(error.localizedDescription)
             }
@@ -589,7 +631,7 @@ final class TranscriptionCoordinator {
         // file import is stored in the private session state.
         state.phase = .finalizing
         state.statusMessage = "Local transcription in progress"
-        startFileImport(at: url)
+        startFileImport(source: .file(url))
         return true
     }
 
@@ -638,13 +680,42 @@ final class TranscriptionCoordinator {
         }
     }
 
+    private enum ImportedAudioSource {
+        case file(URL)
+        case history(UUID, Data)
+
+        var fileURL: URL? {
+            guard case .file(let url) = self else { return nil }
+            return url
+        }
+
+        var historyRecordID: UUID? {
+            guard case .history(let id, _) = self else { return nil }
+            return id
+        }
+
+        var displayName: String {
+            fileURL?.lastPathComponent ?? "history audio"
+        }
+    }
+
     func transcribeAudioFile(at url: URL) {
         guard state.canStartRecording else { return }
         persistEditedResultIfNeeded()
-        startFileImport(at: url)
+        startFileImport(source: .file(url))
     }
 
-    private func startFileImport(at url: URL) {
+    @discardableResult
+    func retryHistoryAudio(id: UUID, audio: Data) -> Bool {
+        guard state.canStartRecording else { return false }
+        persistEditedResultIfNeeded()
+        startFileImport(source: .history(id, audio))
+        return true
+    }
+
+    // Public entry points have checked admission. Private file requests
+    // already hold the exclusive token; do not check canStartRecording again.
+    private func startFileImport(source: ImportedAudioSource) {
         hotKeyReleaseStopTask?.cancel()
         hotKeyReleaseStopTask = nil
         finalizationTimeoutTask?.cancel()
@@ -654,12 +725,26 @@ final class TranscriptionCoordinator {
         transcriptPostProcessingTask?.cancel()
         transcriptPostProcessingTask = nil
         finalizationStartedAt = nil
+        dictationDelivery.cancelPending()
         operationID = UUID()
         finalizedOperationID = nil
         liveBenchmark = nil
         recordingInitiator = .menu
+        dictationTarget = nil
+        endApplicationSession()
         recordingStartedAt = Date()
         currentHistoryRecordID = nil
+        if localFileRequest == nil {
+            prepareHistorySession(sourceID: source.historyRecordID)
+        } else {
+            discardHistoryAudio()
+            retainsHistoryAudioForSession = false
+            sourceHistoryRecordID = nil
+            historyModelIdentifier = nil
+            historyProfileIdentifier = nil
+        }
+        lastHistoryCheckpointText = ""
+        lastHistoryCheckpointAt = .distantPast
         importedAudioDuration = nil
         importFallbackDescription = nil
         cancelImportedChunkWaiters()
@@ -671,7 +756,8 @@ final class TranscriptionCoordinator {
             isWhisper: settings.recognitionBackend == .whisper,
             mode: settings.whisperFileTranscriptionMode
         )
-        let displayName = localFileRequest == nil ? url.lastPathComponent : "local audio"
+        let displayName = localFileRequest == nil ? source.displayName : "local audio"
+        let url = source.fileURL
         recognitionState.resetForNewSession(source: .menu)
         recognitionState.phase = .preparing
         recognitionState.activeEngineName = settings.recognitionBackend.title
@@ -693,10 +779,10 @@ final class TranscriptionCoordinator {
         startTask?.cancel()
         startTask = Task { [weak self] in
             guard let self else { return }
-            let accessedSecurityScope = url.startAccessingSecurityScopedResource()
+            let accessedSecurityScope = url?.startAccessingSecurityScopedResource() ?? false
             defer {
                 if accessedSecurityScope {
-                    url.stopAccessingSecurityScopedResource()
+                    url?.stopAccessingSecurityScopedResource()
                 }
             }
 
@@ -716,11 +802,26 @@ final class TranscriptionCoordinator {
                         return engine
                     },
                     decode: {
-                        try await self.decodeImportedAudio(
-                            at: url,
-                            displayName: displayName,
-                            operationID: currentOperationID
-                        )
+                        switch source {
+                        case .file(let url):
+                            return try await self.decodeImportedAudio(
+                                at: url,
+                                displayName: displayName,
+                                operationID: currentOperationID
+                            )
+                        case .history(_, let audio):
+                            try Task.checkCancellation()
+                            guard self.operationID == currentOperationID else { throw CancellationError() }
+                            guard let samples = HistoryAudioPCM.decode(audio) else {
+                                throw AudioFileDecoderError.unsupportedFormat
+                            }
+                            let decoded = DecodedAudioFile(samples: samples, sampleRate: HistoryAudioPCM.sampleRate)
+                            self.importedAudioDuration = decoded.duration
+                            if self.localFileRequest == nil, self.retainsHistoryAudioForSession {
+                                self.pendingHistoryAudio = audio
+                            }
+                            return decoded
+                        }
                     },
                     transcribeContinuous: { engine, decoded in
                         try await self.transcribeContinuousImportedAudio(
@@ -764,6 +865,7 @@ final class TranscriptionCoordinator {
                 self.cancelImportedChunkWaiters()
                 self.retireOrdinaryRecognition(self.recognitionEngine, waitingFor: [self.startTask])
                 self.recognitionEngine = nil
+                self.discardHistoryAudio()
                 self.diagnostics.error(
                     "Audio file transcription failed",
                     metadata: [
@@ -845,6 +947,12 @@ final class TranscriptionCoordinator {
         try Task.checkCancellation()
         guard operationID == expectedOperationID else { throw CancellationError() }
         importedAudioDuration = decoded.duration
+        if localFileRequest == nil, retainsHistoryAudioForSession {
+            pendingHistoryAudio = HistoryAudioPCM.encode(
+                samples: decoded.samples,
+                maximumBytes: HistoryModel.maximumSourceAudioBytes
+            )
+        }
         return decoded
     }
 
@@ -920,7 +1028,7 @@ final class TranscriptionCoordinator {
     ) async throws {
         setPreparationStatus("Preparing voice detection for imported audio…")
         let screensForcedWhisperChunks = settings.recognitionBackend == .whisper
-        let requiresNeuralVAD = settings.effectiveVoiceActivityDetectionMode != .energy
+        let requiresNeuralVAD = currentDetectionMode != .energy
         let sileroVAD: SileroVADRuntime?
         if screensForcedWhisperChunks, !requiresNeuralVAD {
             sileroVAD = try? await prepareVoiceActivityRuntime(force: true)
@@ -942,9 +1050,9 @@ final class TranscriptionCoordinator {
             )
         )
         sileroVAD?.reset()
-        let vadConfiguration = settings.makeVADConfiguration()
+        let vadConfiguration = currentVADConfiguration
         let segmenterConfiguration = segmenterConfiguration()
-        let detectionMode = settings.effectiveVoiceActivityDetectionMode
+        let detectionMode = currentDetectionMode
         let pipeline = await Task.detached(priority: .userInitiated) {
             let segmented = RecognitionPipelineValidator.process(
                 samples: decoded.samples,
@@ -1407,11 +1515,11 @@ final class TranscriptionCoordinator {
                 model: finalModel,
                 runtime: finalRuntime,
                 inferenceConfiguration: inferenceConfiguration,
-                hallucinationGuardConfiguration: settings.hallucinationGuardConfiguration
+                hallucinationGuardConfiguration: currentHallucinationGuardConfiguration
             )
             guard includeDraft else { return finalEngine }
 
-            switch settings.effectiveWhisperDraftSource {
+            switch applicationConfiguration?.whisperDraft ?? settings.effectiveWhisperDraftSource {
             case .none:
                 diagnostics.info(
                     "Recognition path selected",
@@ -1474,11 +1582,11 @@ final class TranscriptionCoordinator {
                 model: finalModel,
                 runtime: finalRuntime,
                 policy: settings.makeGigaAMChunkPolicy(),
-                hallucinationGuardConfiguration: settings.hallucinationGuardConfiguration
+                hallucinationGuardConfiguration: currentHallucinationGuardConfiguration
             )
             guard includeDraft else { return finalEngine }
 
-            switch settings.effectiveGigaAMDraftSource {
+            switch applicationConfiguration?.gigaAMDraft ?? settings.effectiveGigaAMDraftSource {
             case .none:
                 return finalEngine
 
@@ -1537,11 +1645,11 @@ final class TranscriptionCoordinator {
                 model: model,
                 runtime: runtime,
                 policy: settings.makeLocalONNXChunkPolicy(),
-                hallucinationGuardConfiguration: settings.hallucinationGuardConfiguration
+                hallucinationGuardConfiguration: currentHallucinationGuardConfiguration
             )
             guard includeDraft else { return finalEngine }
 
-            switch settings.effectiveLocalONNXDraftSource {
+            switch applicationConfiguration?.localONNXDraft ?? settings.effectiveLocalONNXDraftSource {
             case .none:
                 return finalEngine
             case .appleSpeech:
@@ -1558,7 +1666,7 @@ final class TranscriptionCoordinator {
     private func whisperInferenceConfiguration(
         boundaryStrategyOverride: WhisperBoundaryStrategy?
     ) -> WhisperInferenceConfiguration {
-        let configured = settings.whisperInferenceConfiguration
+        let configured = applicationConfiguration?.whisperInference ?? settings.whisperInferenceConfiguration
         return WhisperInferenceConfiguration(
             numberOfThreads: configured.numberOfThreads,
             usesCustomDecoding: configured.usesCustomDecoding,
@@ -1576,25 +1684,25 @@ final class TranscriptionCoordinator {
         SystemSpeechRecognitionEngine(
             onDeviceOnly: settings.appleSpeechOnDeviceOnly,
             addsPunctuation: settings.appleSpeechAddsPunctuation,
-            contextualPhrases: settings.appleSpeechVocabularyTerms
+            contextualPhrases: applicationConfiguration?.appleVocabulary ?? settings.appleSpeechVocabularyTerms
         )
     }
 
     private func segmenterConfiguration() -> AudioSegmenter.Configuration {
-        settings.makeRecognitionSegmenterConfiguration()
+        applicationConfiguration?.segmenter ?? settings.makeRecognitionSegmenterConfiguration()
     }
 
     private func prepareVoiceActivityRuntime(
         force: Bool = false
     ) async throws -> SileroVADRuntime? {
-        guard force || settings.effectiveVoiceActivityDetectionMode != .energy else { return nil }
+        guard force || currentDetectionMode != .energy else { return nil }
         if !sileroVADModels.isInstalled {
             setPreparationStatus("Downloading Silero voice detection…")
         }
         let modelURL = try await sileroVADModels.ensureInstalled()
         return try SileroVADRuntime(
             modelURL: modelURL,
-            configuration: settings.sileroRuntimeConfiguration
+            configuration: applicationConfiguration?.silero ?? settings.sileroRuntimeConfiguration
         )
     }
 
@@ -1644,7 +1752,7 @@ final class TranscriptionCoordinator {
             flushFinalChunk: true,
             forceChunkIfDurationAtLeast: minimumAcceptedRecordingDuration
         )
-        endDebugAudioRecording()
+        endDebugAudioRecording(retainHistoryAudio: true)
         logAudioCaptureStopped(stopResult)
         let acceptsFinalChunks =
             engine.audioInputMode == .vadChunks
@@ -1660,6 +1768,8 @@ final class TranscriptionCoordinator {
                     "engine": engine.displayName,
                 ]
             )
+            endApplicationSession()
+            discardHistoryAudio()
             state.fail("Recorded audio could not be queued for recognition. Please try again.")
             return
         }
@@ -1730,6 +1840,8 @@ final class TranscriptionCoordinator {
             self.retireOrdinaryRecognition(
                 engine, waitingFor: [self.startTask, self.inputReconnectTask]
             )
+            self.endApplicationSession()
+            self.discardHistoryAudio()
             self.recognitionState.fail(
                 "Recognition did not finish all queued audio in time. The partial transcript was preserved.")
         }
@@ -1751,6 +1863,7 @@ final class TranscriptionCoordinator {
                 metadata: ["heldSeconds": String(format: "%.3f", heldDuration)]
             )
             onShowCompactPanel?()
+            endApplicationSession()
             state.fail(AudioCaptureError.noAudioReceived.localizedDescription)
             return
         }
@@ -1771,6 +1884,7 @@ final class TranscriptionCoordinator {
         retireOrdinaryRecognition(engine, waitingFor: [startTask, inputReconnectTask])
         recognitionEngine = nil
         engineDidFinish = false
+        endApplicationSession()
         state.resetForNewSession()
         state.phase = .result
         state.completionPresentation = .tooShort
@@ -1790,6 +1904,7 @@ final class TranscriptionCoordinator {
             self.state.completionPresentation = .none
             self.state.statusMessage = "Ready"
             self.recordingInitiator = nil
+            self.dictationTarget = nil
         }
     }
 
@@ -1803,6 +1918,7 @@ final class TranscriptionCoordinator {
         let tasks = [startTask, transcriptPostProcessingTask, inputReconnectTask]
         inputReconnectTask?.cancel()
         inputReconnectTask = nil
+        dictationDelivery.cancelPending()
         operationID = UUID()
         stopAfterPreparation = false
         hotKeyReleaseStopTask?.cancel()
@@ -1818,10 +1934,13 @@ final class TranscriptionCoordinator {
         startTask = nil
         _ = audioCapture.stop(flushFinalChunk: false)
         endDebugAudioRecording()
+        discardHistoryAudio()
         retireOrdinaryRecognition(recognitionEngine, waitingFor: tasks)
         recognitionEngine = nil
         engineDidFinish = false
         recordingInitiator = nil
+        dictationTarget = nil
+        endApplicationSession()
         recordingStartedAt = nil
         currentHistoryRecordID = nil
         importedAudioDuration = nil
@@ -1854,9 +1973,12 @@ final class TranscriptionCoordinator {
         guard state.phase == .idle || state.phase == .result || state.phase == .failed else { return }
         liveBenchmark = nil
         persistEditedResultIfNeeded()
+        dictationDelivery.cancelPending()
+        discardHistoryAudio()
         operationID = UUID()
         let currentOperationID = operationID
         state.phase = .preparing
+        endApplicationSession()
         state.statusMessage = "Opening microphone…"
 
         startTask?.cancel()
@@ -1868,7 +1990,7 @@ final class TranscriptionCoordinator {
                 guard self.operationID == currentOperationID else { return }
 
                 self.configureAudioCallbacks(sendToRecognizer: false, engine: nil)
-                let vadConfiguration = self.settings.makeVADConfiguration()
+                let vadConfiguration = self.currentVADConfiguration
                 self.state.currentLevelDB = -90
                 self.state.noiseFloorDB = vadConfiguration.initialNoiseFloorDB
                 self.state.thresholdDB = vadConfiguration.threshold(
@@ -1882,7 +2004,7 @@ final class TranscriptionCoordinator {
                     selectedDeviceID: self.validatedInputSelection(),
                     vadConfiguration: vadConfiguration,
                     segmenterConfiguration: self.segmenterConfiguration(),
-                    detectionMode: self.settings.effectiveVoiceActivityDetectionMode,
+                    detectionMode: self.currentDetectionMode,
                     sileroVAD: sileroVAD,
                     suppressSilenceInRecognizer: false
                 )
@@ -1909,6 +2031,7 @@ final class TranscriptionCoordinator {
         let tasks = [startTask, inputReconnectTask]
         inputReconnectTask?.cancel()
         inputReconnectTask = nil
+        dictationDelivery.cancelPending()
         operationID = UUID()
         hotKeyReleaseStopTask?.cancel()
         hotKeyReleaseStopTask = nil
@@ -1924,10 +2047,10 @@ final class TranscriptionCoordinator {
     }
 
     func updateVADConfiguration() {
-        let configuration = settings.makeVADConfiguration()
+        let configuration = currentVADConfiguration
         audioCapture.updateVADConfiguration(
             configuration,
-            detectionMode: settings.effectiveVoiceActivityDetectionMode
+            detectionMode: currentDetectionMode
         )
         let displayedNoiseFloor =
             state.noiseFloorDB.isFinite
@@ -2269,7 +2392,22 @@ final class TranscriptionCoordinator {
         }
     }
 
-    func copyResultToPasteboard() {
+    private func isCurrentResultDelivery(
+        operation: UUID, snapshot: AppState.ResultDeliverySnapshot
+    ) -> Bool {
+        guard operationID == operation, state.phase == snapshot.phase else { return false }
+        guard state.resultDeliverySnapshot == snapshot else {
+            if state.phase == .result {
+                state.completionPresentation = .interactive
+                state.statusMessage =
+                    state.preOutputScriptText == nil ? "Transcript changed · copy again" : "Review output script result"
+            }
+            return false
+        }
+        return true
+    }
+
+    func copyResultToPasteboard(onSuccess: @escaping @MainActor () -> Void = {}) {
         guard localFileRequest == nil else { return }
         guard state.phase == .result || state.phase == .failed else {
             switch state.phase {
@@ -2282,17 +2420,61 @@ final class TranscriptionCoordinator {
         }
         let text = currentResultText
         guard !text.isEmpty else { return }
-        NSPasteboard.general.clearContents()
-        let copied = NSPasteboard.general.setString(text, forType: .string)
-        if state.preOutputScriptText != nil {
-            guard copied else {
-                state.statusMessage = "Could not copy reviewed result"
-                return
+        let expectedOperation = operationID
+        let snapshot = state.resultDeliverySnapshot
+        dictationDelivery.submit(
+            text,
+            mode: .copy,
+            isCurrent: { [weak self] in
+                guard let self else { return false }
+                return self.isCurrentResultDelivery(operation: expectedOperation, snapshot: snapshot)
+                    && self.currentResultText.utf8.elementsEqual(text.utf8)
+            },
+            completion: { [weak self] outcome in
+                guard let self,
+                    self.isCurrentResultDelivery(operation: expectedOperation, snapshot: snapshot),
+                    self.currentResultText.utf8.elementsEqual(text.utf8)
+                else { return }
+                if outcome == .copied {
+                    if snapshot.preOutputScriptText != nil {
+                        self.state.acceptOutputScriptReview()
+                        self.persistEditedResultIfNeeded()
+                    }
+                    self.state.statusMessage = "Copied"
+                    onSuccess()
+                } else {
+                    self.state.statusMessage = "Could not copy transcript"
+                    if self.state.phase == .result {
+                        self.state.completionPresentation = .interactive
+                    }
+                }
             }
-            state.acceptOutputScriptReview()
-            persistEditedResultIfNeeded()
-        }
-        state.statusMessage = "Copied"
+        )
+    }
+
+    func pasteLastDictation() {
+        guard localFileRequest == nil, settings.pasteLastEnabled, !state.phase.isRecordingRelated,
+            !lastDictation.isEmpty
+        else { return }
+        let expectedOperation = operationID
+        dictationDelivery.submit(
+            lastDictation,
+            mode: .paste(target: DictationDeliveryService.foregroundTarget(), restore: true),
+            isCurrent: { [weak self] in
+                guard let self, self.operationID == expectedOperation else { return false }
+                return self.localFileRequest == nil
+                    && self.settings.pasteLastEnabled && !self.state.phase.isRecordingRelated
+            },
+            completion: { [weak self] outcome in
+                if outcome == .failed {
+                    self?.diagnostics.warning("Could not deliver last dictation; transcript retained")
+                }
+            }
+        )
+    }
+
+    func clearLastDictationIfDisabled() {
+        if !settings.pasteLastEnabled { lastDictation = "" }
     }
 
     func copyFromTranscriptWindow() {
@@ -2303,9 +2485,11 @@ final class TranscriptionCoordinator {
     func copyAndDismissResult() {
         guard localFileRequest == nil else { return }
         persistEditedResultIfNeeded()
-        copyResultToPasteboard()
-        guard state.preOutputScriptText == nil else { return }
-        dismissResult()
+        guard !currentResultText.isEmpty else {
+            dismissResult()
+            return
+        }
+        copyResultToPasteboard { [weak self] in self?.dismissResult() }
     }
 
     func copyResultWithFeedback() {
@@ -2313,14 +2497,13 @@ final class TranscriptionCoordinator {
         persistEditedResultIfNeeded()
         let text = currentResultText
         guard !text.isEmpty else { return }
-        copyResultToPasteboard()
-        guard state.preOutputScriptText == nil else { return }
-        state.completionPresentation = .copied
+        copyResultToPasteboard { [weak self] in self?.state.completionPresentation = .copied }
     }
 
     func dismissResult() {
         guard localFileRequest == nil else { return }
         persistEditedResultIfNeeded()
+        discardHistoryAudio()
         if state.phase == .result || state.phase == .failed {
             state.phase = .idle
             state.completionPresentation = .none
@@ -2329,6 +2512,8 @@ final class TranscriptionCoordinator {
         onHideCompactPanel?()
         onHideFullTranscript?()
         recordingInitiator = nil
+        dictationTarget = nil
+        endApplicationSession()
         state.clearRecordingContext()
         recognitionEngine = nil
         engineDidFinish = false
@@ -2384,9 +2569,15 @@ final class TranscriptionCoordinator {
                 boundaryMetadata: recognitionState.boundaryMetadata(forTranscriptSegment: segment)
             )
         }
-        let cleanupConfiguration = settings.transcriptPostProcessingConfiguration
+        let rawText =
+            localFileRequest == nil
+                && ((retainsHistoryAudioForSession && history.retainsSourceAudio) || sourceHistoryRecordID != nil)
+            ? currentResultText : nil
+        let cleanupConfiguration =
+            applicationConfiguration?.postProcessing ?? settings.transcriptPostProcessingConfiguration
         let pronunciationDictionary = settings.pronunciationDictionary
-        let shouldRunRussianCorrection = settings.usesGigaAMRussianCorrection
+        let shouldRunRussianCorrection =
+            applicationConfiguration?.usesRussianCorrection ?? settings.usesGigaAMRussianCorrection
         let speechCleanup = settings.conservativeSpeechCleanup
         let scriptConfiguration = settings.outputScriptConfiguration
         recognitionState.statusMessage =
@@ -2540,12 +2731,13 @@ final class TranscriptionCoordinator {
             ]
             if let correctionFailure { metadata["russianCorrectionFailure"] = correctionFailure }
             self.diagnostics.info("Recognition finalization completed", metadata: metadata)
-            self.persistFinalResult()
+            self.persistFinalResult(rawText: rawText)
             self.presentCompletedResult()
         }
     }
 
     private func presentCompletedResult() {
+        defer { endApplicationSession() }
         let completionOperation = operationID
         let hasText = !currentResultText.isEmpty
         let hasChunkFailures = state.pendingRecognitionWork.failedChunkCount > 0
@@ -2582,52 +2774,49 @@ final class TranscriptionCoordinator {
             state.statusMessage = "Completed with an issue"
             return
         }
-        state.completionPresentation = hasText ? .success : .noSpeech
+        state.completionPresentation =
+            hasText && recordingInitiator == .hotKeyHold ? .none : (hasText ? .success : .noSpeech)
+        if hasText, settings.pasteLastEnabled { lastDictation = currentResultText }
 
         switch recordingInitiator {
         case .hotKeyHold:
-            if hasText {
-                // The success presentation means the transcript is ready for use.
-                // Keep the following delays purely visual; the pasteboard must
-                // already contain this result when the green state appears.
-                copyResultToPasteboard()
+            let behavior = applicationConfiguration?.hotKeyCompletion ?? settings.hotKeyCompletionBehavior
+            let snapshot = state.resultDeliverySnapshot
+            guard hasText else {
+                finishHotKeyResult(
+                    behavior: behavior, hasText: false, outcome: .copied,
+                    completionOperation: completionOperation, snapshot: snapshot
+                )
+                return
             }
-            Task { [weak self] in
-                guard let self else { return }
-                try? await Task.sleep(for: .milliseconds(480))
-                guard self.operationID == completionOperation, self.state.phase == .result else { return }
 
-                if hasText {
-                    self.state.completionPresentation = .copied
-                    self.state.statusMessage = "Copied"
-                    try? await Task.sleep(for: .milliseconds(650))
-                } else {
-                    try? await Task.sleep(for: .milliseconds(550))
-                }
-
-                guard self.operationID == completionOperation, self.state.phase == .result else { return }
-                switch self.settings.hotKeyCompletionBehavior {
-                case .copyAndClose:
-                    self.onHideCompactPanel?()
-                    self.onHideFullTranscript?()
-                    self.state.phase = .idle
-                    self.state.completionPresentation = .none
-                    self.state.statusMessage = "Ready"
-                    self.recordingInitiator = nil
-                    self.state.clearRecordingContext()
-                    self.recognitionEngine = nil
-                    self.currentHistoryRecordID = nil
-                    self.state.discardTranscriptContent()
-                case .copyAndOpenEditor:
-                    self.state.completionPresentation = .interactive
-                    self.state.statusMessage = hasText ? "Ready to edit" : "No speech recognized"
-                    self.onHideCompactPanel?()
-                    self.onShowFullTranscript?()
-                }
+            let mode: DictationDeliveryService.Mode
+            switch behavior {
+            case .paste, .pasteAndRestore:
+                mode = .paste(target: dictationTarget, restore: behavior == .pasteAndRestore)
+            case .copyAndClose, .copyAndOpenEditor:
+                mode = .copy
             }
+            // Only publish success once the actual clipboard transaction has
+            // completed, including an asynchronously delayed rapid paste.
+            state.statusMessage = "Delivering transcript…"
+            dictationDelivery.submit(
+                currentResultText,
+                mode: mode,
+                isCurrent: { [weak self] in
+                    guard let self else { return false }
+                    return self.isCurrentResultDelivery(operation: completionOperation, snapshot: snapshot)
+                },
+                completion: { [weak self] outcome in
+                    self?.finishHotKeyResult(
+                        behavior: behavior, hasText: true, outcome: outcome,
+                        completionOperation: completionOperation, snapshot: snapshot
+                    )
+                }
+            )
 
         case .hotKeyLatched, .menu:
-            switch settings.menuCompletionBehavior {
+            switch applicationConfiguration?.menuCompletion ?? settings.menuCompletionBehavior {
             case .compactResult:
                 state.completionPresentation = hasText ? .interactive : .noSpeech
                 state.statusMessage = hasText ? "Transcript ready" : "No speech recognized"
@@ -2643,28 +2832,100 @@ final class TranscriptionCoordinator {
         }
     }
 
-    private func persistFinalResult() {
-        persistCurrentTranscriptCheckpoint(reason: "final result", force: true)
+    private func finishHotKeyResult(
+        behavior: AppSettings.HotKeyCompletionBehavior,
+        hasText: Bool,
+        outcome: DictationDeliveryOutcome,
+        completionOperation: UUID,
+        snapshot: AppState.ResultDeliverySnapshot
+    ) {
+        guard isCurrentResultDelivery(operation: completionOperation, snapshot: snapshot) else { return }
+        guard outcome != .failed else {
+            state.completionPresentation = .interactive
+            state.statusMessage = "Could not deliver transcript"
+            onHideCompactPanel?()
+            onShowFullTranscript?()
+            return
+        }
+        let deliveryStatus = outcome == .pasteSubmitted ? "Paste submitted" : "Copied"
+        if hasText {
+            state.completionPresentation = .success
+            state.statusMessage = deliveryStatus
+        }
+        Task { [weak self] in
+            guard let self else { return }
+            try? await Task.sleep(for: .milliseconds(480))
+            guard self.isCurrentResultDelivery(operation: completionOperation, snapshot: snapshot) else { return }
+
+            if hasText {
+                self.state.completionPresentation = .copied
+                self.state.statusMessage = deliveryStatus
+                try? await Task.sleep(for: .milliseconds(650))
+            } else {
+                try? await Task.sleep(for: .milliseconds(550))
+            }
+
+            guard self.isCurrentResultDelivery(operation: completionOperation, snapshot: snapshot) else { return }
+            switch behavior {
+            case .copyAndClose, .paste, .pasteAndRestore:
+                self.onHideCompactPanel?()
+                self.onHideFullTranscript?()
+                self.state.phase = .idle
+                self.state.completionPresentation = .none
+                self.state.statusMessage = "Ready"
+                self.recordingInitiator = nil
+                self.dictationTarget = nil
+                self.state.clearRecordingContext()
+                self.recognitionEngine = nil
+                self.currentHistoryRecordID = nil
+                self.state.discardTranscriptContent()
+            case .copyAndOpenEditor:
+                self.state.completionPresentation = .interactive
+                self.state.statusMessage = hasText ? "Ready to edit" : "No speech recognized"
+                self.onHideCompactPanel?()
+                self.onShowFullTranscript?()
+            }
+        }
     }
 
+    private func persistFinalResult(rawText: String?) {
+        defer { discardHistoryAudio() }
+        guard
+            persistCurrentTranscriptCheckpoint(
+                reason: "final result", force: true, rawText: rawText, isFinalResult: true
+            ), let id = currentHistoryRecordID, let audio = pendingHistoryAudio
+        else { return }
+        history.storeSourceAudio(audio, id: id)
+    }
+
+    @discardableResult
     private func persistCurrentTranscriptCheckpoint(
         reason: String,
-        force: Bool = false
-    ) {
-        guard localFileRequest == nil, settings.historyStorageMode == .encrypted else { return }
+        force: Bool = false,
+        rawText: String? = nil,
+        isFinalResult: Bool = false
+    ) -> Bool {
+        guard localFileRequest == nil, settings.historyStorageMode == .encrypted else { return false }
+        guard
+            TranscriptHistoryRetryPolicy.shouldPersist(
+                sourceHistoryRecordID: sourceHistoryRecordID,
+                isFinalResult: isFinalResult,
+                failedChunkCount: state.pendingRecognitionWork.failedChunkCount
+            )
+        else { return false }
         flushRecognitionUpdates()
         let text =
             state.phase == .result
             ? state.resultTextForHistory.trimmingCharacters(in: .whitespacesAndNewlines)
             : currentResultText
-        guard !text.isEmpty else { return }
+        guard !text.isEmpty else { return false }
 
         let now = Date()
         guard
             force
                 || text != lastHistoryCheckpointText
                 || now.timeIntervalSince(lastHistoryCheckpointAt) >= 2
-        else { return }
+        else { return false }
 
         let startedAt = recordingStartedAt ?? now
         let id = currentHistoryRecordID ?? UUID()
@@ -2682,7 +2943,11 @@ final class TranscriptionCoordinator {
                 ?? max(capturedDuration, now.timeIntervalSince(startedAt)),
             languageIdentifier: settings.activeLanguageIdentifier,
             engineName: currentEngineName,
-            isPinned: existingPinned
+            isPinned: existingPinned,
+            rawText: rawText,
+            modelIdentifier: historyModelIdentifier,
+            profileIdentifier: historyProfileIdentifier,
+            sourceHistoryRecordID: sourceHistoryRecordID
         )
         currentHistoryRecordID = id
         guard history.upsert(record) else {
@@ -2695,7 +2960,7 @@ final class TranscriptionCoordinator {
                     "error": history.lastError ?? "Unknown history write error",
                 ]
             )
-            return
+            return false
         }
         lastHistoryCheckpointText = text
         lastHistoryCheckpointAt = now
@@ -2707,6 +2972,7 @@ final class TranscriptionCoordinator {
                 "historyUnlocked": String(history.isUnlocked),
             ]
         )
+        return true
     }
 
     private func persistEditedResultIfNeeded() {
@@ -2859,6 +3125,8 @@ final class TranscriptionCoordinator {
                 self.hotKeyReleaseStopTask = nil
                 _ = self.audioCapture.stop(flushFinalChunk: false)
                 self.endDebugAudioRecording()
+                self.discardHistoryAudio()
+                self.endApplicationSession()
                 self.retireOrdinaryRecognition(engine, waitingFor: tasks)
                 self.recognitionState.fail(error.localizedDescription)
             }
@@ -2944,36 +3212,76 @@ final class TranscriptionCoordinator {
         }
     }
 
+    private func prepareHistorySession(sourceID: UUID? = nil) {
+        discardHistoryAudio()
+        retainsHistoryAudioForSession = history.retainsSourceAudio
+        sourceHistoryRecordID = sourceID
+        historyProfileIdentifier =
+            applicationConfiguration?.effective.recognitionProfile.rawValue ?? settings.recognitionProfile.rawValue
+        switch settings.recognitionBackend {
+        case .appleSpeech:
+            historyModelIdentifier = settings.recognitionBackend.rawValue
+        case .whisper:
+            historyModelIdentifier = settings.whisperModelID.rawValue
+        case .gigaAM:
+            historyModelIdentifier = settings.gigaAMModelID.rawValue
+        case .qwen3ASR, .parakeet:
+            historyModelIdentifier = settings.selectedLocalONNXModel?.rawValue
+        }
+    }
+
+    private func discardHistoryAudio() {
+        historyAudioCapture?.discard()
+        historyAudioCapture = nil
+        pendingHistoryAudio = nil
+    }
+
     private func beginDebugAudioRecordingIfEnabled(sessionID: UUID) {
-        guard settings.debugAudioRecordingEnabled else {
+        let debugEnabled = settings.debugAudioRecordingEnabled
+        let historyCapture =
+            retainsHistoryAudioForSession
+            ? HistoryAudioCaptureBuffer(maximumBytes: HistoryModel.maximumSourceAudioBytes)
+            : nil
+        guard debugEnabled || historyCapture != nil else {
             audioCapture.onCapturedSamples = nil
-            debugAudioRecordingSessionID = nil
+            capturedAudioSessionID = nil
             return
         }
-        debugAudioRecordingSessionID = sessionID
-        debugAudioRecordingStore.start(sessionID: sessionID)
+        capturedAudioSessionID = sessionID
+        historyAudioCapture = historyCapture
+        if debugEnabled { debugAudioRecordingStore.start(sessionID: sessionID) }
         audioCapture.onCapturedSamples = { [debugAudioRecordingStore] samples, sampleRate in
-            debugAudioRecordingStore.append(
-                sessionID: sessionID,
-                samples: samples,
-                sampleRate: sampleRate
-            )
+            if debugEnabled {
+                debugAudioRecordingStore.append(
+                    sessionID: sessionID,
+                    samples: samples,
+                    sampleRate: sampleRate
+                )
+            }
+            historyCapture?.append(samples: samples, sampleRate: sampleRate)
         }
     }
 
-    private func endDebugAudioRecording() {
-        guard let sessionID = debugAudioRecordingSessionID else {
+    private func endDebugAudioRecording(retainHistoryAudio: Bool = false) {
+        guard let sessionID = capturedAudioSessionID else {
             audioCapture.onCapturedSamples = nil
+            if !retainHistoryAudio { discardHistoryAudio() }
             return
         }
-        endDebugAudioRecording(sessionID: sessionID)
+        endDebugAudioRecording(sessionID: sessionID, retainHistoryAudio: retainHistoryAudio)
     }
 
-    private func endDebugAudioRecording(sessionID: UUID) {
-        guard debugAudioRecordingSessionID == sessionID else { return }
+    private func endDebugAudioRecording(sessionID: UUID, retainHistoryAudio: Bool = false) {
+        guard capturedAudioSessionID == sessionID else { return }
         audioCapture.onCapturedSamples = nil
-        debugAudioRecordingSessionID = nil
+        capturedAudioSessionID = nil
         debugAudioRecordingStore.finish(sessionID: sessionID)
+        if retainHistoryAudio {
+            pendingHistoryAudio = historyAudioCapture?.finish()
+            historyAudioCapture = nil
+        } else {
+            discardHistoryAudio()
+        }
     }
 
     func flushCaptureMetricsForDisplay() {
