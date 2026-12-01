@@ -382,6 +382,8 @@ final class AppSettings: ObservableObject {
         static let whisperCarryContext = "whisperCarryContextV1"
         static let recognitionContext = "recognitionContextV1"
         static let recognitionVocabulary = "recognitionVocabularyV1"
+        static let recognitionVocabularyReplacements = "recognitionVocabularyReplacementsV1"
+        static let recognitionVocabularyReplacementsEnabled = "recognitionVocabularyReplacementsEnabledV1"
         static let recognitionContextEnabled = "recognitionContextEnabledV1"
         static let recognitionVocabularyEnabled = "recognitionVocabularyEnabledV1"
         static let voiceActivityDetectionMode = "voiceActivityDetectionModeV1"
@@ -638,6 +640,16 @@ final class AppSettings: ObservableObject {
 
     @Published var recognitionVocabulary: String {
         didSet { defaults.set(recognitionVocabulary, forKey: Key.recognitionVocabulary) }
+    }
+
+    @Published var recognitionVocabularyReplacements: String {
+        didSet { defaults.set(recognitionVocabularyReplacements, forKey: Key.recognitionVocabularyReplacements) }
+    }
+
+    @Published var recognitionVocabularyReplacementsEnabled: Bool {
+        didSet {
+            defaults.set(recognitionVocabularyReplacementsEnabled, forKey: Key.recognitionVocabularyReplacementsEnabled)
+        }
     }
 
     @Published var recognitionContextEnabled: Bool {
@@ -1107,6 +1119,9 @@ final class AppSettings: ObservableObject {
             ?? ""
         recognitionVocabulary =
             defaults.string(forKey: Key.recognitionVocabulary) ?? ""
+        recognitionVocabularyReplacements = defaults.string(forKey: Key.recognitionVocabularyReplacements) ?? ""
+        recognitionVocabularyReplacementsEnabled =
+            defaults.object(forKey: Key.recognitionVocabularyReplacementsEnabled) as? Bool ?? false
         recognitionContextEnabled =
             defaults.object(forKey: Key.recognitionContextEnabled) as? Bool ?? true
         recognitionVocabularyEnabled =
@@ -1637,6 +1652,8 @@ final class AppSettings: ObservableObject {
 
         recognitionContext = source.recognitionContext
         recognitionVocabulary = source.recognitionVocabulary
+        recognitionVocabularyReplacements = source.recognitionVocabularyReplacements
+        recognitionVocabularyReplacementsEnabled = source.recognitionVocabularyReplacementsEnabled
         recognitionContextEnabled = source.recognitionContextEnabled
         recognitionVocabularyEnabled = source.recognitionVocabularyEnabled
         voiceActivityDetectionMode = source.voiceActivityDetectionMode
@@ -1818,6 +1835,10 @@ final class AppSettings: ObservableObject {
 
     var vocabularyTerms: [String] {
         Self.splitVocabularyTerms(recognitionVocabulary)
+    }
+
+    var pronunciationDictionary: PronunciationDictionary {
+        PronunciationDictionary(recognitionVocabularyReplacements, enabled: recognitionVocabularyReplacementsEnabled)
     }
 
     var appleSpeechVocabularyTerms: [String] {
