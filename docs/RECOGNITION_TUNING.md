@@ -170,6 +170,29 @@ Use the two stages in order:
 The latest result stays in the fixed workspace. Same-sample history and **Scoring & Report** are collapsed by default. An exact reference transcript enables WER/CER; notes should capture room, microphone distance, and speaking style. Exported reports include system and target metadata but never audio.
 
 Do not tune Balanced or Quality from one recording or one device. First fix functional regressions, then collect repeatable results across representative Apple Silicon and Intel systems.
+### Experimental short-utterance comparison
+
+In Performance Testing, open **Advanced Whisper Comparison** and enable
+**Include short whole-utterance candidate (≤10 s)** before running the Whisper
+comparison. This opt-in, offline-only variant preserves the standard control's
+model, decoding settings, VAD and edge padding. When the complete padded PCM
+is at most ten seconds, the recording is accepted and baseline speech metadata
+can be mapped to the original samples exactly, it submits the original
+contiguous audio once, including internal pauses. Longer, rejected or uncertain
+samples retain the standard segmented path. The speech range in the combined
+chunk is the envelope of the detected speech, including intervening pauses.
+
+Use zero edge padding for the initial short-vs-long threshold experiment.
+Compare the standard and short whole-utterance entries on identical audio with
+WER/CER, insertion/deletion counts, technical terms, boundary errors and
+inference count. The comparison measures offline processing, not live
+release-to-final latency or streaming overlap. Use short and long Russian,
+English and mixed samples, pauses, silence and real human dictation. Keep the
+current production scheduling/defaults until matched quality and paced live
+latency measurements justify a change. A live implementation must defer only
+bounded short audio, hand off the existing chunks once at the threshold, and
+preserve cancellation, input changes and long-recording background inference.
+
 ## Final transcript cleanup
 
 `finalTranscriptCleanupEnabled` runs the conservative language-independent boundary pass after all chunks finish. Balanced and Quality enable it; Vanilla and Low Latency preserve the previous merger behavior. The pass uses only neighboring segment relationships and does not rewrite general grammar.
