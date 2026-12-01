@@ -1068,6 +1068,13 @@ struct SettingsView: View {
             // Runs created before configuration signatures were introduced remain viewable.
             return true
         }
+        if let scope = result.target.configuration?["pronunciationReplacements"],
+            scope != "excluded", performanceTestMode == .pipelineValidation
+        {
+            guard (scope == "enabled") == performanceSettings.recognitionVocabularyReplacementsEnabled else {
+                return false
+            }
+        }
         return performanceTestMode(for: result) == performanceTestMode
             && storedSignature == currentPerformanceConfigurationSignature
     }
@@ -1128,6 +1135,16 @@ struct SettingsView: View {
                         .foregroundStyle(.orange)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("performance.result-configuration-changed")
+                    }
+
+                    if result.target.configuration?["pronunciationReplacements"] == "enabled" {
+                        Text(
+                            "Pronunciation mappings are local and not saved in this setup. "
+                                + "Verify the same dictionary before rerunning."
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                     }
 
                     if let summary = result.pipelineSummary {
