@@ -2261,6 +2261,19 @@ struct SettingsView: View {
             recognitionTuningSection
             engineAdvancedSection
         }
+        Section("Vocabulary Replacements") {
+            Toggle(
+                "Apply explicit pronunciation replacements", isOn: $settings.recognitionVocabularyReplacementsEnabled)
+            TextField(
+                "Sounds like => canonical term", text: $settings.recognitionVocabularyReplacements, axis: .vertical
+            )
+            .lineLimit(3...8)
+            Text(
+                "One mapping per line. For example: кью вен => Qwen. Applies locally after recognition with any engine. Existing recognition vocabulary remains unchanged."
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
         importedWhisperFilesSection
     }
 
