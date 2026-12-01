@@ -97,13 +97,15 @@ public struct PasteSettleGate {
 public enum ChromiumPasteCompatibility {
     public static func requiresCopyFallback(applicationBundle: URL, fileManager: FileManager = .default) -> Bool {
         let frameworks = applicationBundle.appendingPathComponent("Contents/Frameworks")
-        let bundles = (try? fileManager.contentsOfDirectory(
-            at: frameworks, includingPropertiesForKeys: nil
-        )) ?? []
-        for bundle in bundles where bundle.lastPathComponent.hasSuffix("Framework.framework") {
-            let versions = (try? fileManager.contentsOfDirectory(
-                at: bundle.appendingPathComponent("Versions"), includingPropertiesForKeys: nil
+        let bundles =
+            (try? fileManager.contentsOfDirectory(
+                at: frameworks, includingPropertiesForKeys: nil
             )) ?? []
+        for bundle in bundles where bundle.lastPathComponent.hasSuffix("Framework.framework") {
+            let versions =
+                (try? fileManager.contentsOfDirectory(
+                    at: bundle.appendingPathComponent("Versions"), includingPropertiesForKeys: nil
+                )) ?? []
             for version in versions {
                 let components = version.lastPathComponent.split(separator: ".", omittingEmptySubsequences: false)
                 guard components.count == 4, components.allSatisfy({ UInt32($0) != nil }),
