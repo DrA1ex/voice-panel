@@ -2780,7 +2780,8 @@ struct SettingsView: View {
             == completePerformanceConfigurationSignature(for: settings)
             && performanceSettings.removeSpeechFillersEnabled == settings.removeSpeechFillersEnabled
             && performanceSettings.spokenFormattingEnabled == settings.spokenFormattingEnabled
-            && performanceSettings.recognitionVocabularyReplacementsEnabled == settings.recognitionVocabularyReplacementsEnabled
+            && performanceSettings.recognitionVocabularyReplacementsEnabled
+                == settings.recognitionVocabularyReplacementsEnabled
             && performanceSettings.recognitionVocabularyReplacements == settings.recognitionVocabularyReplacements
     }
 
