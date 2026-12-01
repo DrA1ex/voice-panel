@@ -12,7 +12,7 @@ public struct ConservativeSpeechCleanup: Sendable {
     public func process(_ raw: String) -> String {
         guard removesFillers || formatsSpokenCommands else { return raw }
         // Fail closed on quoted text, paths, email addresses and code-like syntax.
-        guard !raw.contains(where: { "\"'«»“”‘’//\\=+*_[{}]<>@#".contains($0) }) else { return raw }
+        guard !raw.contains(where: { "\"'«»“”‘’`/\\=+*_[{}]<>@#".contains($0) }) else { return raw }
         var result = raw
         if removesFillers {
             result = Self.removeFillers(result)

@@ -141,6 +141,13 @@ let conservativeSpeechCleanupChecks: [CheckCase] = [
             "Check 4K and C++ dictation period"
         )
     },
+    CheckCase(name: "backtick code untouched") {
+        let cleanup = ConservativeSpeechCleanup(removesFillers: true, formatsSpokenCommands: true)
+        try expectEqual(
+            cleanup.process("Say `dictation comma`"),
+            "Say `dictation comma`"
+        )
+    },
     CheckCase(name: "adjacent line and list commands") {
         let cleanup = ConservativeSpeechCleanup(removesFillers: false, formatsSpokenCommands: true)
         try expectEqual(
