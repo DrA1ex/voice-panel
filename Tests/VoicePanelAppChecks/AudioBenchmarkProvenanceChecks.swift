@@ -46,6 +46,8 @@ struct AudioBenchmarkProvenanceChecks {
             // Expected.
         }
 
+        try await checkParentCancellation(source: source)
+
         // A noncanonical WAV is still a valid general import, but not verified.
         let other = makeWAV(samples: Array(repeating: 4096, count: 8_000), rate: 8_000)
         try other.write(to: source)
@@ -64,11 +66,47 @@ struct AudioBenchmarkProvenanceChecks {
         let directories = try FileManager.default.contentsOfDirectory(at: temporary, includingPropertiesForKeys: nil)
         for candidate in directories where UUID(uuidString: candidate.lastPathComponent) != nil {
             guard candidate.standardizedFileURL != directory.standardizedFileURL else { continue }
-            guard !FileManager.default.fileExists(
-                atPath: candidate.appendingPathComponent(source.lastPathComponent).path
-            ) else { throw ProvenanceCheckError.failed("Import left a private temporary audio copy") }
+            let copy = candidate.appendingPathComponent(source.lastPathComponent)
+            guard !FileManager.default.fileExists(atPath: copy.path) else {
+                throw ProvenanceCheckError.failed("Import left a private temporary audio copy")
+            }
         }
         print("Audio benchmark provenance, bounds, cancellation and memory-only checks passed.")
+    }
+
+    private static func checkParentCancellation(source: URL) async throws {
+        let entered = DispatchSemaphore(value: 0)
+        let proceed = DispatchSemaphore(value: 0)
+        let observation = AsyncStream<Bool>.makeStream()
+        let task = Task {
+            try await AudioFileDecoder.decodeBenchmarkSample(url: source) { progress in
+                guard progress == 0 else { return }
+                entered.signal()
+                let released = proceed.wait(timeout: .now() + 5) == .success
+                observation.continuation.yield(released && Task.isCancelled)
+                observation.continuation.finish()
+            }
+        }
+        let started = await Task.detached {
+            entered.wait(timeout: .now() + 5) == .success
+        }.value
+        task.cancel()
+        proceed.signal()
+        guard started else {
+            _ = try? await task.value
+            observation.continuation.finish()
+            throw ProvenanceCheckError.failed("Import did not reach the cancellation gate")
+        }
+        do {
+            _ = try await task.value
+            throw ProvenanceCheckError.failed("Cancelled parent import returned a result")
+        } catch is CancellationError {
+            // Expected.
+        }
+        var events = observation.stream.makeAsyncIterator()
+        guard await events.next() == true else {
+            throw ProvenanceCheckError.failed("Parent cancellation did not reach the file reader")
+        }
     }
 
     private static func makeWAV(samples: [Int16], rate: UInt32 = 16_000) -> Data {
