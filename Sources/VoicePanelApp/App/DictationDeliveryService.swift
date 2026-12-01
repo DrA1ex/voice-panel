@@ -152,10 +152,12 @@ final class DictationDeliveryService {
 
         down.flags = .maskCommand
         up.flags = .maskCommand
-        let stillForeground = target == Self.foregroundTarget()
         let ownsClipboard = board.string(forType: .string) == text && board.changeCount == writtenChangeCount
+        // Check the foreground after reading the pasteboard, immediately before
+        // submitting events. A changed target or revoked permission keeps Copy.
+        let canPaste = target.permitsPaste(to: Self.foregroundTarget(), trusted: AXIsProcessTrusted())
         let outcome = DictationDeliveryOutcome.afterWrite(
-            ownsClipboard: ownsClipboard, targetMatches: stillForeground
+            ownsClipboard: ownsClipboard && board.changeCount == writtenChangeCount, targetMatches: canPaste
         ) {
             down.postToPid(target.processID)
             up.postToPid(target.processID)
@@ -214,21 +216,32 @@ final class DictationDeliveryService {
         }
     }
 
-    static func capture(_ board: NSPasteboard) -> ClipboardSnapshot? {
+    // Bound the bytes retained for restoration. AppKit can still materialize
+    // an individual lazy representation before its size is known.
+    static func capture(_ board: NSPasteboard, maximumBytes: Int = 64 * 1024 * 1024) -> ClipboardSnapshot? {
+        guard maximumBytes >= 0 else { return nil }
         let changeCount = board.changeCount
         guard let items = board.pasteboardItems else {
             return (board.types ?? []).isEmpty && board.changeCount == changeCount ? [] : nil
         }
+        // Reject promises across all items before requesting any data from a
+        // provider. Promised files cannot be restored by copying their bytes.
+        let types = items.map { $0.types }
+        guard types.allSatisfy({ itemTypes in
+            !itemTypes.isEmpty
+                && itemTypes.allSatisfy { !$0.rawValue.hasPrefix("com.apple.pasteboard.promised-") }
+        }), board.changeCount == changeCount else { return nil }
+
+        var remainingBytes = maximumBytes
         var snapshot: ClipboardSnapshot = []
-        for item in items {
-            guard !item.types.isEmpty else { return nil }
+        for (item, itemTypes) in zip(items, types) {
             var representations: [ClipboardRepresentation] = []
-            for type in item.types {
-                // File promises depend on a live provider and cannot be
-                // faithfully recreated by copying their advertised bytes.
-                guard !type.rawValue.hasPrefix("com.apple.pasteboard.promised-"),
-                    let data = item.data(forType: type)
+            for type in itemTypes {
+                guard board.changeCount == changeCount,
+                    let data = item.data(forType: type),
+                    data.count <= remainingBytes
                 else { return nil }
+                remainingBytes -= data.count
                 representations.append(ClipboardRepresentation(type: type, data: data))
             }
             snapshot.append(representations)

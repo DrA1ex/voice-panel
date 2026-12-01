@@ -123,8 +123,9 @@ Otherwise the result is copied. If writing the clipboard fails, the result stays
 available for review. A sent paste is not an acknowledgement from the target app.
 Restore attempts to preserve the previous clipboard
 (including non-text data) without overwriting subsequent clipboard changes. If
-an item cannot be safely snapshotted (for example a file promise), the result
-opens for review rather than replacing that clipboard. Chromium versions 155
+an item cannot be safely snapshotted (for example a file promise), or its
+combined representations exceed 64 MiB, the result opens for review rather
+than replacing that clipboard. Chromium versions 155
 and 156 use Copy because of a known clipboard race; VoicePanel does not emulate
 typing or send Return. The
 optional Control-Option-Shift-V shortcut pastes the last successful dictation

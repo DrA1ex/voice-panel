@@ -65,5 +65,27 @@ struct DictationClipboardChecks {
         )
         try require(DictationDeliveryService.capture(board) == empty, "empty clipboard did not restore")
         print("PASS native clipboard restores an initially empty board")
+
+        let limited = NSPasteboardItem()
+        try require(limited.setData(Data([1, 2, 3]), forType: binaryType), "could not prepare first binary item")
+        let another = NSPasteboardItem()
+        try require(another.setData(Data([4, 5, 6]), forType: binaryType), "could not prepare second binary item")
+        board.clearContents()
+        try require(board.writeObjects([limited, another]), "could not prepare limited snapshot")
+        let beforeLimit = board.changeCount
+        try require(DictationDeliveryService.capture(board, maximumBytes: 6) != nil, "exact limit must fit")
+        try require(DictationDeliveryService.capture(board, maximumBytes: 5) == nil, "combined limit must reject")
+        try require(board.changeCount == beforeLimit, "rejected snapshot changed clipboard")
+        print("PASS native clipboard snapshot enforces a cumulative byte budget without writing")
+
+        let promised = NSPasteboardItem()
+        let promiseType = NSPasteboard.PasteboardType("com.apple.pasteboard.promised-file-url")
+        try require(promised.setData(Data([1]), forType: promiseType), "could not prepare promise marker")
+        board.clearContents()
+        try require(board.writeObjects([limited, promised]), "could not prepare promise snapshot")
+        let beforePromise = board.changeCount
+        try require(DictationDeliveryService.capture(board) == nil, "promise must not be captured")
+        try require(board.changeCount == beforePromise, "promise rejection changed clipboard")
+        print("PASS native clipboard rejects file promises without writing")
     }
 }
