@@ -33,7 +33,9 @@ public enum RecognitionShortUtteranceExperiment {
                 return baseline
             }
             let offset = Int(start)
-            guard chunk.samples.count <= samples.count - offset else { return baseline }
+            guard chunk.samples.count <= samples.count - offset,
+                samples[offset..<(offset + chunk.samples.count)].elementsEqual(chunk.samples)
+            else { return baseline }
             speechStart = min(speechStart, offset + speechRange.lowerBound)
             speechEnd = max(speechEnd, offset + speechRange.upperBound)
         }
