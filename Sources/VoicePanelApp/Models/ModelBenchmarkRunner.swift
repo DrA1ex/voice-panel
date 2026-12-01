@@ -686,7 +686,9 @@ final class ModelBenchmarkRunner: ObservableObject {
 
                 case .whisper:
                     let model = whisperModel
-                    let readyBeforePreparation = whisperRuntime.isReady(model, runtimeConfiguration: whisperRuntimeConfiguration)
+                    let readyBeforePreparation = whisperRuntime.isReady(
+                        model, runtimeConfiguration: whisperRuntimeConfiguration
+                    )
                     let preparationStartedAt = ContinuousClock.now
                     let runtime = try await whisperRuntime.prepare(
                         model,
