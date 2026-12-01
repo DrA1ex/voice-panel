@@ -9,5 +9,8 @@
   "respectsExistingLineBreaks": true,
   "lineBreakBeforeControlFlowKeywords": false,
   "lineBreakBeforeEachArgument": false,
-  "lineBreakBeforeEachGenericRequirement": false
+  "lineBreakBeforeEachGenericRequirement": false,
+  "rules": {
+    "DontRepeatTypeInStaticProperties": false
+  }
 }
