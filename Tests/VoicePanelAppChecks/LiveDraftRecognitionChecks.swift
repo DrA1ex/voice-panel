@@ -24,11 +24,16 @@ private final class FinalEngine: RecognitionEngine {
     var onChunkOutcome: ((RecognitionChunkOutcome) -> Void)?
     var onError: ((Error) -> Void)?
     var chunks: [AudioChunk] = []
+    var drainOperation: (() async -> Void)?
     func requestAuthorization() async throws {}
     func start(localeIdentifier: String) async throws {}
     func append(_ chunk: AudioChunk) { chunks.append(chunk) }
     func finish() { onFinished?() }
     func cancel() { chunks = [] }
+    func cancelAndDrain() async {
+        cancel()
+        await drainOperation?()
+    }
     func complete(_ sequence: Int, text: String) {
         let chunk = chunks[sequence]
         onUpdate?(
@@ -51,6 +56,7 @@ private func require(_ condition: @autoclosure () -> Bool, _ message: String) th
 private enum LiveDraftRecognitionChecks {
     @MainActor
     static func main() async throws {
+        try await checkDrainWaitsForRetiredSpeechAndFinalEngine()
         try await checkRetrospectiveDraftReplacement()
         try await checkSuppressedSilenceTiming()
         try await checkUntimedInterimResults()
@@ -150,6 +156,69 @@ private enum LiveDraftRecognitionChecks {
         racing.cancel()
         print(
             "Live draft checks passed: request handoff, stale callbacks, recovery, 122 chunks, and standalone Speech.")
+    }
+
+    @MainActor
+    private static func checkDrainWaitsForRetiredSpeechAndFinalEngine() async throws {
+        SpeechStub.reset()
+        let final = FinalEngine()
+        let draft = SystemSpeechRecognitionEngine()
+        let engine = AppleDraftRefinementRecognitionEngine(
+            displayName: "Drain test", draftLocaleIdentifier: "en-US", draft: draft, finalEngine: final
+        )
+        let finalEntered = DispatchSemaphore(value: 0)
+        let releaseFinal = DispatchSemaphore(value: 0)
+        final.drainOperation = {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.global().async {
+                    finalEntered.signal()
+                    releaseFinal.wait()
+                    continuation.resume()
+                }
+            }
+        }
+        try await engine.start(localeIdentifier: "en-US")
+        let retired = SpeechStub.tasks[0]
+        retired.holdCompletion()
+        draft.advanceDraftSegment(to: 1)
+        let current = SpeechStub.tasks[1]
+        current.holdCompletion()
+        defer {
+            retired.complete()
+            current.complete()
+            releaseFinal.signal()
+        }
+
+        engine.cancel()
+        var drained = false
+        let drain = Task {
+            await engine.cancelAndDrain()
+            drained = true
+        }
+        try require(retired.state == .canceling, "retired request should still be terminating")
+        try require(current.state == .canceling, "current request should still be terminating")
+        current.complete()
+        // The retired request must block the final child's drain, even though
+        // the current request has already reached its terminal state.
+        let premature = await withCheckedContinuation { continuation in
+            DispatchQueue.global().async {
+                continuation.resume(returning: finalEntered.wait(timeout: .now() + .milliseconds(150)))
+            }
+        }
+        try require(premature == .timedOut, "retired Speech task was ignored")
+        try require(!drained, "hybrid drain completed before Speech terminated")
+        retired.complete()
+        let entered = await withCheckedContinuation { continuation in
+            DispatchQueue.global().async {
+                continuation.resume(returning: finalEntered.wait(timeout: .now() + .seconds(5)))
+            }
+        }
+        try require(entered == .success, "final engine drain was not requested")
+        try require(!drained, "hybrid drain ignored the final engine")
+        releaseFinal.signal()
+        await drain.value
+        try require(drained, "hybrid drain did not complete")
+        print("PASS  Hybrid drain waits for retired Speech and final engine")
     }
 
     @MainActor

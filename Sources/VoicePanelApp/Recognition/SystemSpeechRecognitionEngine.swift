@@ -29,6 +29,9 @@ final class SystemSpeechRecognitionEngine: RecognitionEngine {
     var onError: ((Error) -> Void)?
 
     private let lock = NSLock()
+    private let admittedWork = DispatchGroup()
+    // Retired and concurrently created tasks can still be terminating.
+    private var nativeTasks: [SFSpeechRecognitionTask] = []
 
     private var recognizer: SFSpeechRecognizer?
     private var request: SFSpeechAudioBufferRecognitionRequest?
@@ -128,9 +131,11 @@ final class SystemSpeechRecognitionEngine: RecognitionEngine {
                 draftRestartAttempts = 0
                 lastHypothesis = ""
                 segmentFinishing = false
+                admittedWork.enter()
                 return (request, task, sessionGeneration, taskGeneration)
             }
         guard let previous else { return }
+        defer { admittedWork.leave() }
         do {
             try startNextTask(sessionGeneration: previous.2, replacingTaskGeneration: previous.3)
         } catch {
@@ -141,13 +146,9 @@ final class SystemSpeechRecognitionEngine: RecognitionEngine {
     }
 
     func append(_ buffer: AVAudioPCMBuffer) {
-        lock.lock()
-        let currentRequest = request
-        let canAppend = sessionActive && !isCancelled
-        lock.unlock()
-
-        if canAppend {
-            currentRequest?.append(buffer)
+        lock.performLocked {
+            guard sessionActive, !isCancelled else { return }
+            request?.append(buffer)
         }
     }
 
@@ -170,7 +171,9 @@ final class SystemSpeechRecognitionEngine: RecognitionEngine {
         }
         segmentFinishing = true
         let currentRequest = request
+        admittedWork.enter()
         lock.unlock()
+        defer { admittedWork.leave() }
         currentRequest?.endAudio()
     }
 
@@ -187,7 +190,9 @@ final class SystemSpeechRecognitionEngine: RecognitionEngine {
         let generation = sessionGeneration
         let token = taskGeneration
         let hasTask = currentRequest != nil || task != nil
+        admittedWork.enter()
         lock.unlock()
+        defer { admittedWork.leave() }
 
         if let currentRequest {
             currentRequest.endAudio()
@@ -217,10 +222,34 @@ final class SystemSpeechRecognitionEngine: RecognitionEngine {
         lastDraftTokens = nil
         taskAudioRanges = []
         taskAudioDuration = 0
+        nativeTasks.removeAll { $0.state == .completed }
+        admittedWork.enter()
         lock.unlock()
 
+        defer { admittedWork.leave() }
         currentRequest?.endAudio()
         currentTask?.cancel()
+    }
+
+    func cancelAndDrain() async {
+        cancel()
+        await withCheckedContinuation { continuation in
+            admittedWork.notify(queue: .global()) { continuation.resume() }
+        }
+        let tasks = lock.performLocked { nativeTasks }
+        // A cancelled or final-result callback is not Apple's terminal state.
+        // Do not release admission if the native framework has not completed.
+        for task in tasks where task.state != .completed {
+            task.cancel()
+        }
+        await Task {
+            while tasks.contains(where: { $0.state != .completed }) {
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
+        }.value
+        lock.performLocked {
+            nativeTasks.removeAll { $0.state == .completed }
+        }
     }
 
     private func startNextTask(
@@ -271,7 +300,9 @@ final class SystemSpeechRecognitionEngine: RecognitionEngine {
         taskUtterances.reset()
         segmentFinishing = false
         request = nextRequest
+        admittedWork.enter()
         lock.unlock()
+        defer { admittedWork.leave() }
 
         let nextTask = currentRecognizer.recognitionTask(with: nextRequest) { [weak self] result, error in
             self?.handleRecognitionCallback(
@@ -283,6 +314,8 @@ final class SystemSpeechRecognitionEngine: RecognitionEngine {
         }
 
         lock.lock()
+        nativeTasks.removeAll { $0.state == .completed }
+        nativeTasks.append(nextTask)
         if sessionActive,
             sessionGeneration == expectedSessionGeneration,
             taskGeneration == expectedTaskGeneration,
@@ -292,6 +325,7 @@ final class SystemSpeechRecognitionEngine: RecognitionEngine {
             lock.unlock()
         } else {
             lock.unlock()
+            nextRequest.endAudio()
             nextTask.cancel()
         }
     }
@@ -317,6 +351,9 @@ final class SystemSpeechRecognitionEngine: RecognitionEngine {
             lock.unlock()
             return
         }
+
+        admittedWork.enter()
+        defer { admittedWork.leave() }
 
         if let result {
             taskUtterances.observe(

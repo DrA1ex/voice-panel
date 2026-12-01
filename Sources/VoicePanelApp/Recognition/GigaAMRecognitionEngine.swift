@@ -19,7 +19,8 @@ final class GigaAMRecognitionEngine: RecognitionEngine, @unchecked Sendable {
     private let hallucinationGuardConfiguration: RecognitionHallucinationGuard.Configuration
     private let hallucinationGuard = RecognitionHallucinationGuard()
     private let queue = DispatchQueue(label: "VoicePanel.GigaAMRecognition", qos: .userInitiated)
-    private let lock = NSLock()
+    private let lock = NSRecursiveLock()
+    private let admittedWork = DispatchGroup()
 
     private var generation = 0
     private var active = false
@@ -53,37 +54,35 @@ final class GigaAMRecognitionEngine: RecognitionEngine, @unchecked Sendable {
     }
 
     func append(_ chunk: AudioChunk) {
-        let session: (generation: Int, sequence: Int)? = lock.performLocked {
-            guard active, !finishing else { return nil }
+        lock.performLocked {
+            guard active, !finishing else { return }
+            let workGeneration = generation
             let sequence = nextSequence
             nextSequence += 1
             pendingCount += 1
-            return (generation, sequence)
+            // Admission and enqueue share the same lock; finish cannot overtake an admitted chunk.
+            queue.async(group: admittedWork) { [weak self] in
+                self?.process(chunk, generation: workGeneration, sequence: sequence)
+            }
+            publishMetrics(chunk: chunk, processingDuration: 0)
         }
-        guard let session else { return }
-        publishMetrics(chunk: chunk, processingDuration: 0)
+    }
 
-        queue.async { [weak self] in
-            guard let self else { return }
-            let started = Date()
-            let result: Result<String, Error>
-            do {
-                let text = try self.transcribeWithRecovery(chunk)
-                result = .success(text)
-            } catch {
-                result = .failure(error)
-            }
-            let elapsed = Date().timeIntervalSince(started)
-            let remaining = self.lock.performLocked {
-                self.pendingCount = max(0, self.pendingCount - 1)
-                return self.pendingCount
-            }
-            self.publishMetrics(chunk: chunk, processingDuration: elapsed, queueDepth: remaining)
-            // A queued chunk remains part of the session after finish() has
-            // closed the input queue. Keep its result instead of discarding the
-            // final phrase just because finalization is in progress.
-            guard self.canPublishAcceptedChunk(session.generation) else { return }
-
+    private func process(_ chunk: AudioChunk, generation workGeneration: Int, sequence: Int) {
+        guard canPublishAcceptedChunk(workGeneration) else { return }
+        let started = Date()
+        let result: Result<String, Error>
+        do {
+            result = .success(try transcribeWithRecovery(chunk, generation: workGeneration))
+        } catch {
+            result = .failure(error)
+        }
+        let elapsed = Date().timeIntervalSince(started)
+        lock.performLocked {
+            guard generation == workGeneration, active else { return }
+            pendingCount = max(0, pendingCount - 1)
+            publishMetrics(chunk: chunk, processingDuration: elapsed, queueDepth: pendingCount)
+            guard generation == workGeneration, active else { return }
             switch result {
             case .success(let text):
                 if !text.isEmpty,
@@ -99,7 +98,7 @@ final class GigaAMRecognitionEngine: RecognitionEngine, @unchecked Sendable {
                         RecognitionUpdate(
                             segment: TranscriptSegmentUpdate(
                                 segmentID: chunk.id,
-                                sequence: session.sequence,
+                                sequence: sequence,
                                 stableText: text,
                                 partialText: "",
                                 kind: .segmentFinal
@@ -107,40 +106,41 @@ final class GigaAMRecognitionEngine: RecognitionEngine, @unchecked Sendable {
                             shouldDimPartialText: false
                         ))
                 }
+                guard self.generation == workGeneration, self.active else { return }
                 self.onChunkOutcome?(.completed(chunk.id))
             case .failure(let error):
+                guard self.generation == workGeneration, self.active else { return }
                 self.onChunkOutcome?(.failed(chunk.id, message: error.localizedDescription))
             }
         }
     }
 
     func finish() {
-        let sessionGeneration: Int? = lock.performLocked {
-            guard active else { return nil }
+        lock.performLocked {
+            guard active, !finishing else { return }
             finishing = true
-            return generation
-        }
-        guard let sessionGeneration else { return }
-
-        queue.async { [weak self] in
-            guard let self, self.isCurrent(sessionGeneration, allowFinishing: true) else { return }
-            let sequence = self.lock.performLocked { self.nextSequence }
-            self.onUpdate?(
-                RecognitionUpdate(
-                    segment: TranscriptSegmentUpdate(
-                        segmentID: UUID(),
-                        sequence: sequence,
-                        stableText: "",
-                        partialText: "",
-                        kind: .sessionFinal
-                    ),
-                    shouldDimPartialText: false
-                ))
-            self.lock.performLocked {
-                self.active = false
-                self.finishing = false
+            let workGeneration = generation
+            queue.async(group: admittedWork) { [weak self] in
+                guard let self else { return }
+                self.lock.performLocked {
+                    guard self.generation == workGeneration, self.active else { return }
+                    self.onUpdate?(
+                        RecognitionUpdate(
+                            segment: TranscriptSegmentUpdate(
+                                segmentID: UUID(),
+                                sequence: self.nextSequence,
+                                stableText: "",
+                                partialText: "",
+                                kind: .sessionFinal
+                            ),
+                            shouldDimPartialText: false
+                        ))
+                    guard self.generation == workGeneration, self.active else { return }
+                    self.active = false
+                    self.finishing = false
+                    self.onFinished?()
+                }
             }
-            self.onFinished?()
         }
     }
 
@@ -153,21 +153,30 @@ final class GigaAMRecognitionEngine: RecognitionEngine, @unchecked Sendable {
         }
     }
 
-    private func transcribeWithRecovery(_ chunk: AudioChunk) throws -> String {
+    func cancelAndDrain() async {
+        cancel()
+        await withCheckedContinuation { continuation in
+            admittedWork.notify(queue: .global()) { continuation.resume() }
+        }
+    }
+
+    private func transcribeWithRecovery(_ chunk: AudioChunk, generation: Int) throws -> String {
         let boundedChunks = policy.chunksBoundedToInferenceLimit(chunk)
         var texts: [String] = []
         for bounded in boundedChunks {
-            texts.append(try transcribeWithRetry(bounded))
+            guard canPublishAcceptedChunk(generation) else { throw CancellationError() }
+            texts.append(try transcribeWithRetry(bounded, generation: generation))
         }
         return TranscriptTextMerger.merge(texts)
     }
 
-    private func transcribeWithRetry(_ chunk: AudioChunk) throws -> String {
+    private func transcribeWithRetry(_ chunk: AudioChunk, generation: Int) throws -> String {
         let samples = LinearAudioResampler.resampleMono(samples: chunk.samples, from: chunk.sampleRate)
         guard !samples.isEmpty else { return "" }
 
         var lastError: Error = RecognitionEngineError.gigaAMInferenceFailed
         for _ in 0...policy.retryCount {
+            guard canPublishAcceptedChunk(generation) else { throw CancellationError() }
             do { return try runtime.transcribe(samples: samples) } catch { lastError = error }
         }
 
@@ -181,7 +190,8 @@ final class GigaAMRecognitionEngine: RecognitionEngine, @unchecked Sendable {
         guard split.count > 1 else { throw lastError }
         return try TranscriptTextMerger.merge(
             split.map { part in
-                try runtime.transcribe(samples: part.samples)
+                guard canPublishAcceptedChunk(generation) else { throw CancellationError() }
+                return try runtime.transcribe(samples: part.samples)
             })
     }
 
@@ -199,12 +209,6 @@ final class GigaAMRecognitionEngine: RecognitionEngine, @unchecked Sendable {
             ))
     }
 
-    private func isCurrent(_ expectedGeneration: Int, allowFinishing: Bool = false) -> Bool {
-        lock.performLocked {
-            generation == expectedGeneration && active && (allowFinishing || !finishing)
-        }
-    }
-
     private func canPublishAcceptedChunk(_ expectedGeneration: Int) -> Bool {
         lock.performLocked {
             RecognitionQueuedResultPolicy.shouldPublish(
@@ -215,7 +219,7 @@ final class GigaAMRecognitionEngine: RecognitionEngine, @unchecked Sendable {
     }
 }
 
-extension NSLock {
+extension NSRecursiveLock {
     fileprivate func performLocked<T>(_ body: () throws -> T) rethrows -> T {
         lock()
         defer { unlock() }

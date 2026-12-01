@@ -395,6 +395,8 @@ final class AppSettings: ObservableObject {
         static let voicePostRollDuration = "voicePostRollDurationV1"
         static let hallucinationProtectionEnabled = "hallucinationProtectionEnabledV1"
         static let finalTranscriptCleanupEnabled = "finalTranscriptCleanupEnabledV1"
+        static let removeSpeechFillersEnabled = "removeSpeechFillersEnabledV1"
+        static let spokenFormattingEnabled = "spokenFormattingEnabledV1"
         static let outputScriptEnabled = "outputScriptEnabledV1"
         static let outputScriptPath = "outputScriptPathV1"
         static let outputScriptArguments = "outputScriptArgumentsV1"
@@ -738,6 +740,21 @@ final class AppSettings: ObservableObject {
             )
             if oldValue != hallucinationProtectionEnabled { markRecognitionProfileCustom() }
         }
+    }
+
+    @Published var removeSpeechFillersEnabled: Bool {
+        didSet { defaults.set(removeSpeechFillersEnabled, forKey: Key.removeSpeechFillersEnabled) }
+    }
+
+    @Published var spokenFormattingEnabled: Bool {
+        didSet { defaults.set(spokenFormattingEnabled, forKey: Key.spokenFormattingEnabled) }
+    }
+
+    var conservativeSpeechCleanup: ConservativeSpeechCleanup {
+        ConservativeSpeechCleanup(
+            removesFillers: removeSpeechFillersEnabled,
+            formatsSpokenCommands: spokenFormattingEnabled
+        )
     }
 
     @Published var outputScriptEnabled: Bool {
@@ -1173,6 +1190,8 @@ final class AppSettings: ObservableObject {
             defaults.object(forKey: Key.voicePostRollDuration) as? Double ?? 0.15
         hallucinationProtectionEnabled =
             defaults.object(forKey: Key.hallucinationProtectionEnabled) as? Bool ?? false
+        removeSpeechFillersEnabled = defaults.object(forKey: Key.removeSpeechFillersEnabled) as? Bool ?? false
+        spokenFormattingEnabled = defaults.object(forKey: Key.spokenFormattingEnabled) as? Bool ?? false
         outputScriptEnabled = defaults.object(forKey: Key.outputScriptEnabled) as? Bool ?? false
         outputScriptPath = defaults.string(forKey: Key.outputScriptPath) ?? ""
         outputScriptArguments = defaults.string(forKey: Key.outputScriptArguments) ?? ""
@@ -1699,6 +1718,8 @@ final class AppSettings: ObservableObject {
         pauseBalancedChunkingEnabled = source.pauseBalancedChunkingEnabled
         whisperOverlapDuration = source.whisperOverlapDuration
         hallucinationProtectionEnabled = source.hallucinationProtectionEnabled
+        removeSpeechFillersEnabled = source.removeSpeechFillersEnabled
+        spokenFormattingEnabled = source.spokenFormattingEnabled
         finalTranscriptCleanupEnabled = source.finalTranscriptCleanupEnabled
         gigaAMRussianCorrectionEnabled = source.gigaAMRussianCorrectionEnabled
         whisperCustomDecodingEnabled = source.whisperCustomDecodingEnabled
