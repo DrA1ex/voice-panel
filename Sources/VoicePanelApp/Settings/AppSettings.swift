@@ -384,6 +384,7 @@ final class AppSettings: ObservableObject {
         static let recognitionVocabulary = "recognitionVocabularyV1"
         static let recognitionVocabularyReplacements = "recognitionVocabularyReplacementsV1"
         static let recognitionVocabularyReplacementsEnabled = "recognitionVocabularyReplacementsEnabledV1"
+        static let recognitionVocabularyLearningEnabled = "recognitionVocabularyLearningEnabledV1"
         static let recognitionContextEnabled = "recognitionContextEnabledV1"
         static let recognitionVocabularyEnabled = "recognitionVocabularyEnabledV1"
         static let voiceActivityDetectionMode = "voiceActivityDetectionModeV1"
@@ -396,6 +397,9 @@ final class AppSettings: ObservableObject {
         static let finalTranscriptCleanupEnabled = "finalTranscriptCleanupEnabledV1"
         static let removeSpeechFillersEnabled = "removeSpeechFillersEnabledV1"
         static let spokenFormattingEnabled = "spokenFormattingEnabledV1"
+        static let outputScriptEnabled = "outputScriptEnabledV1"
+        static let outputScriptPath = "outputScriptPathV1"
+        static let outputScriptArguments = "outputScriptArgumentsV1"
         static let gigaAMRussianCorrectionEnabled = "gigaAMRussianCorrectionEnabledV1"
         static let whisperCompatibilityDefaultsMigrated = "whisperCompatibilityDefaultsMigratedV1"
         static let gigaAMPreferredChunkDuration = "gigaAMPreferredChunkDuration"
@@ -656,6 +660,20 @@ final class AppSettings: ObservableObject {
         }
     }
 
+    @Published var recognitionVocabularyLearningEnabled: Bool {
+        didSet {
+            defaults.set(recognitionVocabularyLearningEnabled, forKey: Key.recognitionVocabularyLearningEnabled)
+        }
+    }
+
+    func saveApprovedVocabularyCorrection(_ proposal: VocabularyLearningProposal) -> Bool {
+        guard recognitionVocabularyLearningEnabled,
+            let updated = proposal.appending(to: recognitionVocabularyReplacements)
+        else { return false }
+        recognitionVocabularyReplacements = updated
+        return true
+    }
+
     @Published var recognitionContextEnabled: Bool {
         didSet {
             defaults.set(recognitionContextEnabled, forKey: Key.recognitionContextEnabled)
@@ -741,6 +759,35 @@ final class AppSettings: ObservableObject {
             removesFillers: removeSpeechFillersEnabled,
             formatsSpokenCommands: spokenFormattingEnabled
         )
+    }
+
+    @Published var outputScriptEnabled: Bool {
+        didSet { defaults.set(outputScriptEnabled, forKey: Key.outputScriptEnabled) }
+    }
+
+    @Published var outputScriptPath: String {
+        didSet {
+            if oldValue != outputScriptPath { outputScriptEnabled = false }
+            defaults.set(outputScriptPath, forKey: Key.outputScriptPath)
+        }
+    }
+
+    @Published var outputScriptArguments: String {
+        didSet {
+            if oldValue != outputScriptArguments { outputScriptEnabled = false }
+            defaults.set(outputScriptArguments, forKey: Key.outputScriptArguments)
+        }
+    }
+
+    var outputScriptConfiguration: CustomOutputTransformation.Configuration {
+        var configuration = CustomOutputTransformation.Configuration()
+        configuration.enabled = outputScriptEnabled
+        configuration.allowsExecutable = outputScriptEnabled
+        configuration.executablePath = outputScriptPath
+        configuration.arguments =
+            outputScriptArguments.isEmpty ? [] : outputScriptArguments.components(separatedBy: "\n")
+        configuration.protectedTerms = vocabularyTerms
+        return configuration
     }
 
     @Published var finalTranscriptCleanupEnabled: Bool {
@@ -1142,6 +1189,8 @@ final class AppSettings: ObservableObject {
         recognitionVocabularyReplacements = defaults.string(forKey: Key.recognitionVocabularyReplacements) ?? ""
         recognitionVocabularyReplacementsEnabled =
             defaults.object(forKey: Key.recognitionVocabularyReplacementsEnabled) as? Bool ?? false
+        recognitionVocabularyLearningEnabled =
+            defaults.object(forKey: Key.recognitionVocabularyLearningEnabled) as? Bool ?? false
         recognitionContextEnabled =
             defaults.object(forKey: Key.recognitionContextEnabled) as? Bool ?? true
         recognitionVocabularyEnabled =
@@ -1163,6 +1212,9 @@ final class AppSettings: ObservableObject {
             defaults.object(forKey: Key.hallucinationProtectionEnabled) as? Bool ?? false
         removeSpeechFillersEnabled = defaults.object(forKey: Key.removeSpeechFillersEnabled) as? Bool ?? false
         spokenFormattingEnabled = defaults.object(forKey: Key.spokenFormattingEnabled) as? Bool ?? false
+        outputScriptEnabled = defaults.object(forKey: Key.outputScriptEnabled) as? Bool ?? false
+        outputScriptPath = defaults.string(forKey: Key.outputScriptPath) ?? ""
+        outputScriptArguments = defaults.string(forKey: Key.outputScriptArguments) ?? ""
         finalTranscriptCleanupEnabled =
             defaults.object(forKey: Key.finalTranscriptCleanupEnabled) as? Bool ?? false
         gigaAMRussianCorrectionEnabled =
