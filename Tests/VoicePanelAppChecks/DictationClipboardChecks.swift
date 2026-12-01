@@ -78,11 +78,13 @@ struct DictationClipboardChecks {
         try require(board.changeCount == beforeLimit, "rejected snapshot changed clipboard")
         print("PASS native clipboard snapshot enforces a cumulative byte budget without writing")
 
+        let ordinary = NSPasteboardItem()
+        try require(ordinary.setData(Data([1, 2, 3]), forType: binaryType), "could not prepare ordinary item")
         let promised = NSPasteboardItem()
         let promiseType = NSPasteboard.PasteboardType("com.apple.pasteboard.promised-file-url")
         try require(promised.setData(Data([1]), forType: promiseType), "could not prepare promise marker")
         board.clearContents()
-        try require(board.writeObjects([limited, promised]), "could not prepare promise snapshot")
+        try require(board.writeObjects([ordinary, promised]), "could not prepare promise snapshot")
         let beforePromise = board.changeCount
         try require(DictationDeliveryService.capture(board) == nil, "promise must not be captured")
         try require(board.changeCount == beforePromise, "promise rejection changed clipboard")
