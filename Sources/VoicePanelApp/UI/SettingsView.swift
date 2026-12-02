@@ -2360,7 +2360,7 @@ struct SettingsView: View {
         importedWhisperFilesSection
         Section("Speech Cleanup") {
             Toggle("Remove unambiguous hesitation sounds", isOn: $settings.removeSpeechFillersEnabled)
-            Text("Removes hesitation sounds such as um, uh, э, эм and эээ from the final transcript.")
+            Text("Removes English hesitation sounds in English mode, and Russian sounds in Russian or Automatic mode.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Toggle("Recognize spoken formatting", isOn: $settings.spokenFormattingEnabled)
