@@ -194,6 +194,7 @@ struct WhisperBoundaryBenchmarkExecutor {
     ) async throws -> WhisperBoundaryBenchmarkExecution {
         let prepared = prepareAudio(entry: entry, sourceSamples: sourceSamples)
         let configuration = inferenceConfiguration(for: .standard)
+        let guardPolicy = RecognitionHallucinationGuard()
         var previous: (result: WhisperTranscriptionResult, chunk: AudioChunk)?
         var texts: [String] = []
         var diagnostics: [WhisperBoundaryRepairDiagnostics] = []
@@ -225,7 +226,7 @@ struct WhisperBoundaryBenchmarkExecutor {
                 languageCode,
                 configuration,
                 prompt,
-                .segments
+                hallucinationGuardConfiguration.isEnabled ? .segmentTimestamps : .segments
             )
             rawChunks.append(
                 WhisperBoundaryBenchmarkRawChunk(
@@ -234,12 +235,18 @@ struct WhisperBoundaryBenchmarkExecutor {
                     candidateText: nil
                 )
             )
+            let filtered = guardPolicy.filteringLowSignalArtifacts(
+                from: result, chunk: chunk, configuration: hallucinationGuardConfiguration
+            )
+            let accepted = guardPolicy.trimmingRepetitionTail(
+                from: filtered, configuration: hallucinationGuardConfiguration
+            )
             let reasonCode: WhisperBoundaryRepairReasonCode
             if result.text.isEmpty {
                 reasonCode = .baselineEmpty
                 previous = nil
-            } else if RecognitionHallucinationGuard().rejectionReason(
-                for: result.text,
+            } else if accepted.text.isEmpty || guardPolicy.rejectionReason(
+                for: accepted.text,
                 chunk: chunk,
                 configuration: hallucinationGuardConfiguration
             ) != nil {
@@ -247,8 +254,8 @@ struct WhisperBoundaryBenchmarkExecutor {
                 previous = nil
             } else {
                 reasonCode = .baselineOnly
-                texts.append(result.text)
-                previous = (result, chunk)
+                texts.append(accepted.text)
+                previous = accepted.text != filtered.text ? nil : (accepted, chunk)
             }
             diagnostics.append(
                 WhisperBoundaryRepairDiagnostics(
