@@ -1123,6 +1123,11 @@ final class ModelBenchmarkRunner: ObservableObject {
         )
     }
 
+    func sampleInputSelectionDidChange() {
+        guard !isRunning else { return }
+        inputWarning = nil
+    }
+
     private func validatedInputSelection(settings: AppSettings) -> UInt32 {
         let preferredDeviceID = AudioDeviceID(settings.selectedInputDeviceID)
         guard preferredDeviceID != 0,
@@ -1221,7 +1226,7 @@ final class ModelBenchmarkRunner: ObservableObject {
                     decision.usesSystemFallback
                     ? "Recording… system default input"
                     : "Recording… microphone connection restored"
-                if settings.selectedInputDeviceID != 0 { inputWarning = nil }
+                if !decision.usesSystemFallback { inputWarning = nil }
                 return
             } catch {
                 lastError = error

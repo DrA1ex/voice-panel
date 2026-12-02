@@ -1075,6 +1075,9 @@ struct SettingsView: View {
                 }
             }
             .disabled(state.phase.isRecordingRelated || modelBenchmark.isRunning)
+            .onChange(of: performanceSettings.selectedInputDeviceID) { _, _ in
+                modelBenchmark.sampleInputSelectionDidChange()
+            }
 
             Text("Sample recording uses raw microphone input, independent of macOS voice processing in General.")
                 .font(.caption)
