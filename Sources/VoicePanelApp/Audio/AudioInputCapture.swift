@@ -212,6 +212,14 @@ final class AudioInputCapture {
     }
 
     private func recycle(_ buffer: AVAudioPCMBuffer) {
+        // A retained microphone must not leave idle PCM in recycled pool slots.
+        // Clear the entire allocation, even after a short or failed render.
+        buffer.frameLength = buffer.frameCapacity
+        for audioBuffer in UnsafeMutableAudioBufferListPointer(buffer.mutableAudioBufferList) {
+            if let data = audioBuffer.mData {
+                memset(data, 0, Int(audioBuffer.mDataByteSize))
+            }
+        }
         buffersLock.lock()
         availableBuffers.append(buffer)
         buffersLock.unlock()

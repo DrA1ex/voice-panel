@@ -19,6 +19,7 @@ private final class InputFixture {
     var hardwareChannels: UInt32 = 2
     var clientFormat: AudioStreamBasicDescription?
     var deliverDuringStart = false
+    var expectClearedBuffer = false
 
     func event(_ name: String) -> OSStatus {
         events.append(name)
@@ -99,6 +100,9 @@ private final class InputFixture {
             for buffer in UnsafeMutableAudioBufferListPointer(buffers) {
                 expect(buffer.mDataByteSize == frames * 4, "Restore buffer byte counts for each render")
                 let samples = buffer.mData!.assumingMemoryBound(to: Float.self)
+                if self.expectClearedBuffer {
+                    expect((0..<Int(frames)).allSatisfy { samples[$0] == 0 }, "Recycled PCM must be cleared")
+                }
                 for index in 0..<Int(frames) { samples[index] = Float(index) / Float(frames) }
             }
             return noErr
@@ -124,6 +128,7 @@ private enum AudioInputCaptureChecks {
         try checkInputIsolationAndNativeFormats()
         try checkRenderingAndBufferReuse()
         try checkHardwareTimestampAndWarmTransition()
+        try checkRecycledPCMIsCleared()
         try checkStartupDeliveryGate()
         try checkSlowProcessingDoesNotBlockHardware()
         try checkEveryStartupFailureCleansUp()
@@ -191,6 +196,19 @@ private enum AudioInputCaptureChecks {
         capture.stop()
         expect(!capture.isRunning, "Stop clears running state")
         expect(received == [101, nil, 202], "Preserve exact hardware timestamps and invalidity through queue drain")
+    }
+
+    private static func checkRecycledPCMIsCleared() throws {
+        let fixture = InputFixture()
+        let capture = AudioInputCapture(api: fixture.api) { _, _ in }
+        try capture.start(deviceID: 42)
+        expect(fixture.deliver(frames: 4096) == noErr, "Fill a full PCM slot")
+        capture.withDrainedBuffers {}
+        fixture.expectClearedBuffer = true
+        expect(fixture.deliver(frames: 32) == noErr, "Reuse the cleared slot for a short render")
+        capture.withDrainedBuffers {}
+        expect(fixture.deliver(frames: 4096) == noErr, "No prior samples may remain past the short render")
+        capture.stop()
     }
 
     private static func checkStartupDeliveryGate() throws {
