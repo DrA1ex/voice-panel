@@ -134,6 +134,45 @@ let recognitionHallucinationGuardChecks: [CheckCase] = [
         let mismatched = artifactResult([segment], text: "другая речь")
         try expectEqual(policy.trimmingRepetitionTail(from: mismatched, configuration: enabled), mismatched)
     },
+    CheckCase(name: "Whisper lexical IDs exclude timestamps and require exact reconstructed bytes") {
+        let policy = RecognitionHallucinationGuard()
+        let enabled = RecognitionHallucinationGuard.Configuration(isEnabled: true)
+        let prefix = "cafe\u{301}."
+        let prefixToken = WhisperTokenEvidence(
+            text: prefix, startTime: nil, endTime: nil, probability: 0.9, lexicalTokenID: 1)
+        let control = WhisperTokenEvidence(text: "[timestamp]", startTime: nil, endTime: nil, probability: 0.9)
+        let repeated = Array(repeating: [
+            WhisperTokenEvidence(text: " long", startTime: nil, endTime: nil, probability: 0.9, lexicalTokenID: 2),
+            WhisperTokenEvidence(text: "word", startTime: nil, endTime: nil, probability: 0.9, lexicalTokenID: 3),
+        ], count: 32).flatMap { $0 }
+        let lexical = [prefixToken] + repeated
+        let segment = WhisperSegmentEvidence(
+            text: lexical.map(\.text).joined(), startTime: 0, endTime: 2, noSpeechProbability: 0,
+            tokens: [control] + lexical + [control])
+        let source = artifactResult([segment])
+        try expectEqual(Array(policy.trimmingRepetitionTail(from: source, configuration: enabled).text.utf8),
+            Array((prefix + " longword").utf8))
+        // Same normalized Unicode meaning but different UTF-8 bytes: never
+        // reconstruct a transcript from incompatible source evidence.
+        let mismatch = artifactResult([segment], text: "café." + repeated.map(\.text).joined())
+        try expectEqual(policy.trimmingRepetitionTail(from: mismatch, configuration: enabled), mismatch)
+    },
+    CheckCase(name: "Whisper artifact filtering preserves exact retained technical text") {
+        let policy = RecognitionHallucinationGuard()
+        let enabled = RecognitionHallucinationGuard.Configuration(isEnabled: true)
+        let prefix = "cafe\u{301} /tmp/file!"
+        let real = artifactSegment(prefix, start: 0, end: 1)
+        let fake = artifactSegment(" Thank you.", start: 1, end: 3)
+        let audio = artifactChunk(Array(repeating: 0.1, count: 100) + Array(repeating: 0, count: 200))
+        let source = artifactResult([real, fake], text: prefix + fake.text)
+        try expectEqual(Array(policy.filteringLowSignalArtifacts(
+            from: source, chunk: audio, configuration: enabled).text.utf8), Array(prefix.utf8))
+        for edited in ["café /tmp/file! Thank you.", "cafe\u{301} /tmp/file? Thank you."] {
+            let mismatch = artifactResult([real, fake], text: edited)
+            try expectEqual(policy.filteringLowSignalArtifacts(from: mismatch, chunk: audio, configuration: enabled),
+                mismatch)
+        }
+    },
     CheckCase(name: "Hallucination guard detects standalone gratitude and Russian subtitle credits over quiet audio") {
         let guardPolicy = RecognitionHallucinationGuard()
         let quiet = artifactChunk(Array(repeating: 0.0001, count: 300))

@@ -83,18 +83,29 @@ public struct RecognitionHallucinationGuard: Sendable {
         return String(text[..<words[cutoff].startIndex]).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Whisper exposes token text, not the decoder's token-id stream. Use
-    /// that evidence only if its concatenation reproduces the transcript;
-    /// otherwise apply the same conservative test to whole words.
+    /// Prefer actual lexical token IDs over token text, excluding native
+    /// timestamp/control tokens. Verify the complete byte-exact transcript
+    /// before using either form of evidence; otherwise fall back to words.
     public func trimmingRepetitionTail(
         from result: WhisperTranscriptionResult, configuration: Configuration
     ) -> WhisperTranscriptionResult {
         guard configuration.isEnabled else { return result }
+        let lexical = result.tokens.filter { $0.lexicalTokenID != nil }
+        let lexicalPieces = lexical.map(\.text)
+        let lexicalIDs = lexical.compactMap(\.lexicalTokenID)
         let pieces = result.tokens.map(\.text)
         let normalized = TranscriptTextNormalizer.normalize(result.text)
         let trimmed: String
-        if !pieces.isEmpty, pieces.allSatisfy({ !$0.isEmpty }),
-            TranscriptTextNormalizer.normalize(pieces.joined()) == normalized,
+        if !lexicalIDs.isEmpty, lexicalPieces.allSatisfy({ !$0.isEmpty }),
+            TranscriptTextNormalizer.normalize(lexicalPieces.joined()).utf8.elementsEqual(normalized.utf8)
+        {
+            if let cutoff = repetitionCutoff(lexicalIDs) {
+                trimmed = TranscriptTextNormalizer.normalize(lexicalPieces.prefix(cutoff).joined())
+            } else {
+                trimmed = trimmingRepetitionTail(from: result.text, configuration: configuration)
+            }
+        } else if !pieces.isEmpty, pieces.allSatisfy({ !$0.isEmpty }),
+            TranscriptTextNormalizer.normalize(pieces.joined()).utf8.elementsEqual(normalized.utf8),
             let cutoff = repetitionCutoff(pieces)
         {
             trimmed = TranscriptTextNormalizer.normalize(pieces.prefix(cutoff).joined())
@@ -152,9 +163,18 @@ public struct RecognitionHallucinationGuard: Sendable {
                 inferenceDuration: result.inferenceDuration
             )
         }
-        // Repair results may carry baseline evidence for different text. Do
-        // not rebuild those transcripts from unrelated segment metadata.
-        guard tokens(result.segments.map(\.text).joined(separator: " ")) == tokens(result.text) else {
+        // Repair results may carry baseline evidence for different text.
+        // Match native concatenation (or legacy space-joined evidence) at
+        // exact UTF-8 identity after the same spacing normalization as ASR.
+        let segmentTexts = result.segments.map(\.text)
+        let separator: String
+        if TranscriptTextNormalizer.normalize(segmentTexts.joined()).utf8.elementsEqual(result.text.utf8) {
+            separator = ""
+        } else if TranscriptTextNormalizer.normalize(segmentTexts.joined(separator: " "))
+            .utf8.elementsEqual(result.text.utf8)
+        {
+            separator = " "
+        } else {
             return result
         }
         let retained = result.segments.filter { segment in
@@ -180,7 +200,7 @@ public struct RecognitionHallucinationGuard: Sendable {
         }
         guard retained.count != result.segments.count else { return result }
         return WhisperTranscriptionResult(
-            text: retained.map(\.text).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines),
+            text: TranscriptTextNormalizer.normalize(retained.map(\.text).joined(separator: separator)),
             segments: retained, detectedLanguage: result.detectedLanguage,
             inferenceDuration: result.inferenceDuration
         )
