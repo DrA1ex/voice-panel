@@ -2,6 +2,21 @@ import Foundation
 import VoicePanelCore
 
 let recognitionHallucinationGuardChecks: [CheckCase] = [
+    CheckCase(name: "Digital silence skips decoding only when enabled and unambiguously silent") {
+        let policy = RecognitionHallucinationGuard()
+        let enabled = RecognitionHallucinationGuard.Configuration(isEnabled: true)
+        let step: Float = 1.0 / 32_767.0
+        for samples: [Float] in [[0, 0], [0, step, -step]] {
+            let chunk = artifactChunk(samples)
+            try expect(policy.shouldSkipDecoding(chunk, configuration: enabled))
+            try expect(!policy.shouldSkipDecoding(chunk, configuration: .disabled))
+        }
+        for samples: [Float] in [[], [0.001], [0, step * 2], [0, .nan], [0, .infinity], [0, 0.1]] {
+            try expect(!policy.shouldSkipDecoding(artifactChunk(samples), configuration: enabled))
+        }
+        try expect(!policy.shouldSkipDecoding(
+            AudioChunk(samples: [0], sampleRate: 0, boundaryReason: .stopped), configuration: enabled))
+    },
     CheckCase(name: "Hallucination guard is disabled by default") {
         let chunk = AudioChunk(
             samples: Array(repeating: 0.1, count: 100),

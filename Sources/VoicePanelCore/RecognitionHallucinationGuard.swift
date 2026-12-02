@@ -16,6 +16,17 @@ public struct RecognitionHallucinationGuard: Sendable {
 
     public init() {}
 
+    /// Hex also avoids decoding digital silence, even without a neural VAD.
+    /// One 16-bit PCM quantization step is not speech; anything louder or
+    /// invalid fails open. Never use the much higher speech threshold here.
+    public func shouldSkipDecoding(_ chunk: AudioChunk, configuration: Configuration) -> Bool {
+        guard configuration.isEnabled, chunk.sampleRate.isFinite, chunk.sampleRate > 0,
+            !chunk.samples.isEmpty
+        else { return false }
+        let onePCMStep: Float = 1.0 / 32_767.0
+        return chunk.samples.allSatisfy { $0.isFinite && abs($0) <= onePCMStep }
+    }
+
     /// Returns a conservative rejection reason for patterns that are very
     /// unlikely to be a faithful transcript. The feature is opt-in because a
     /// user may intentionally dictate repetitive text.

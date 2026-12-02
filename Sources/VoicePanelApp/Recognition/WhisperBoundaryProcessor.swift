@@ -100,6 +100,20 @@ actor WhisperBoundaryProcessor {
 
     func process(chunk: AudioChunk, sequence: Int) async -> WhisperProcessedChunk {
         let expectedGeneration = generation
+        if !Task.isCancelled,
+            hallucinationGuard.shouldSkipDecoding(chunk, configuration: hallucinationGuardConfiguration)
+        {
+            state.recordEmptyOutput()
+            return WhisperProcessedChunk(
+                baseline: nil,
+                revisions: [],
+                diagnostics: diagnostics(
+                    attempted: false, accepted: false, reason: .baselineEmpty,
+                    inferenceCount: 0, inferenceDuration: 0
+                ),
+                failure: nil
+            )
+        }
         let previous = state.contextualRetrySource
         let metadataLevel = baselineMetadataLevel
         let baselineStarted = monotonicNow()

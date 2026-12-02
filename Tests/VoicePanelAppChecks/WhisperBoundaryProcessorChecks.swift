@@ -1048,7 +1048,7 @@ private func checkLowSignalArtifactsPreserveRealSpeechAndRejectedEvidence() asyn
     try require(accepted.revisions.first?.segmentID == source.id, "filtered final lost draft alignment")
     let rejected = await processor.process(
         chunk: AudioChunk(
-            samples: Array(repeating: 0, count: 300),
+            samples: Array(repeating: 0.0001, count: 300),
             sampleRate: 100, boundaryReason: .stopped), sequence: 1)
     try require(rejected.revisions.isEmpty, "silent gratitude was published")
     try require(rejected.failure == nil, "hallucination rejection became an inference failure")
@@ -1059,6 +1059,38 @@ private func checkLowSignalArtifactsPreserveRealSpeechAndRejectedEvidence() asyn
     try require(
         requests.allSatisfy { $0.metadataLevel == .segmentTimestamps },
         "hallucination guard did not request native segment boundaries")
+}
+
+private func checkDigitalSilenceSkipsInferenceAndClearsContinuity() async throws {
+    let first = evidenceResult("first genuine phrase")
+    let next = evidenceResult("next genuine phrase")
+    let recorder = InferenceRecorder([.success(first), .success(next)])
+    let processor = WhisperBoundaryProcessor(
+        configuration: configuration(strategy: .contextualRetry), languageCode: "en",
+        hallucinationGuardConfiguration: .init(isEnabled: true),
+        transcribe: { samples, language, configuration, prompt, metadata in
+            try await recorder.transcribe(
+                samples: samples, languageCode: language, configuration: configuration,
+                initialPrompt: prompt, metadataLevel: metadata)
+        })
+    _ = await processor.process(chunk: chunk(boundaryReason: .maximumDuration), sequence: 0)
+    let silent = chunk(samples: Array(repeating: 0, count: 16_000), boundaryReason: .maximumDuration)
+    let skipped = await processor.process(chunk: silent, sequence: 1)
+    try require(skipped.baseline == nil && skipped.revisions.isEmpty, "silence fabricated a transcript")
+    try require(skipped.failure == nil, "silence became an inference failure")
+    try require(skipped.diagnostics.inferenceCount == 0, "silence counted as an inference")
+    try require(skipped.diagnostics.reasonCode == .baselineEmpty, "silence diagnostic was not empty")
+    let accepted = await processor.process(chunk: chunk(boundaryReason: .stopped), sequence: 2)
+    try require(accepted.revisions.map(\.text) == [next.text], "silence contaminated the next result")
+    let requests = await recorder.requests
+    try require(requests.count == 2, "silence invoked the decoder or retained context")
+
+    let disabledRecorder = InferenceRecorder([.success(first)])
+    let disabled = makeProcessor(configuration: configuration(strategy: .standard), recorder: disabledRecorder)
+    let decoded = await disabled.process(chunk: silent, sequence: 0)
+    try require(decoded.revisions.map(\.text) == [first.text], "disabled guard changed inference")
+    let disabledRequests = await disabledRecorder.requests
+    try require(disabledRequests.count == 1, "disabled guard skipped a decode")
 }
 
 private func checkRepetitionTrimPreservesPrefixAndBreaksRepairContinuity() async throws {
@@ -1101,6 +1133,7 @@ private struct WhisperBoundaryProcessorChecksMain {
     static func main() async {
         do {
             try await checkLowSignalArtifactsPreserveRealSpeechAndRejectedEvidence()
+            try await checkDigitalSilenceSkipsInferenceAndClearsContinuity()
             try await checkRepetitionTrimPreservesPrefixAndBreaksRepairContinuity()
             try await checkStandardUsesOneIndependentBaseline()
             try await checkContextualRetryIsGatedAndRevisesSameSegment()
