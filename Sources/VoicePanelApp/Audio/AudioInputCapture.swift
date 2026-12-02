@@ -1,5 +1,6 @@
 import AVFoundation
 import AudioToolbox
+import Darwin
 
 enum AudioInputCaptureError: LocalizedError {
     case coreAudio(operation: String, status: OSStatus)
