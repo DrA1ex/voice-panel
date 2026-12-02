@@ -169,7 +169,8 @@ private func checkSequentialRevisionsAndExplicitEvidence() async throws {
 }
 
 private func checkLegacyGuardRejectsAndResetsContinuity() async throws {
-    let rejected = benchmarkResult("loop loop loop loop loop")
+    // This is a true rate violation, not a short intentional repetition.
+    let rejected = benchmarkResult(String(repeating: "abcdefghij ", count: 20))
     let accepted = benchmarkResult("second accepted phrase has enough context")
     let final = benchmarkResult("third accepted phrase")
     let recorder = BenchmarkInferenceRecorder([
@@ -203,6 +204,26 @@ private func checkLegacyGuardRejectsAndResetsContinuity() async throws {
         execution.explicitReport.chunks.first?.baselineText == rejected.text,
         "explicit report discarded rejected raw evidence"
     )
+}
+
+private func checkLegacyGuardRetainsShortRepetitionAndTrimsLongLoop() async throws {
+    let repeated = benchmarkResult("keep prefix " + Array(repeating: "loop", count: 64).joined(separator: " "))
+    let accepted = benchmarkResult("second accepted phrase has enough context")
+    let final = benchmarkResult("yes yes yes yes yes")
+    let recorder = BenchmarkInferenceRecorder([.success(repeated), .success(accepted), .success(final)])
+    let execution = try await makeExecutor(recorder: recorder, hallucinationProtection: true).execute(
+        entry: segmentedEntry(variant: .legacyContext),
+        samples: Array(repeating: 0.5, count: 88_000)
+    )
+    let requests = await recorder.requests
+    try require(execution.transcript.contains("keep prefix loop"), "legacy discarded valid prefix")
+    try require(!execution.transcript.contains("loop loop"), "legacy leaked a long loop")
+    try require(execution.transcript.contains(final.text), "legacy discarded intentional repetition")
+    try require(execution.pipelineSummary?.rejectedResultCount == 0, "trim counted as rejection")
+    try require(requests.count == 3, "unexpected inference count")
+    try require(requests[1].prompt == "Static Context", "trimmed loop retained continuity")
+    try require(requests.allSatisfy { $0.metadataLevel == .segmentTimestamps }, "missing guard timestamps")
+    try require(execution.explicitReport.chunks.first?.baselineText == repeated.text, "raw evidence lost")
 }
 
 private func checkContinuousFallbackAndExecutedDurations() async throws {
@@ -305,6 +326,7 @@ private struct WhisperBoundaryBenchmarkExecutorChecksMain {
             }
             do {
                 try await checkLegacyGuardRejectsAndResetsContinuity()
+                try await checkLegacyGuardRetainsShortRepetitionAndTrimsLongLoop()
             } catch {
                 throw BenchmarkCheckFailure.failed("legacy guard: \(error)")
             }

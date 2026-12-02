@@ -667,16 +667,32 @@ private func checkBoundaryBridgeGuardUsesBridgeDurationForPlausibleCandidate() a
         ),
         sequence: 0
     )
-    let output = await processor.process(
-        chunk: chunk(
-            samples: Array(repeating: 0.2, count: 21),
-            sampleRate: 100,
-            boundaryReason: .stopped,
-            speechRange: 0..<1,
-            speechEvidenceAnalyzed: true
-        ),
-        sequence: 1
+    // The short current baseline must itself pass the guard. The bridge
+    // candidate is much longer, and must be assessed against bridge PCM.
+    let shortChunk = chunk(
+        samples: Array(repeating: 0.2, count: 50),
+        sampleRate: 100,
+        boundaryReason: .stopped,
+        speechRange: 0..<35,
+        speechEvidenceAnalyzed: true
     )
+    let guardConfiguration = RecognitionHallucinationGuard.Configuration(isEnabled: true)
+    let hallucinationGuard = RecognitionHallucinationGuard()
+    try require(
+        hallucinationGuard.rejectionReason(for: current.text, chunk: shortChunk, configuration: guardConfiguration)
+            == nil,
+        "short baseline is not plausible"
+    )
+    try require(
+        hallucinationGuard.rejectionReason(
+            for: timedBridgeResult().text, chunk: shortChunk, configuration: guardConfiguration
+        ) != nil,
+        "fixture would not detect a guard using current rather than bridge duration"
+    )
+    let output = await processor.process(chunk: shortChunk, sequence: 1)
+    let requests = await recorder.requests
+    try require(requests.count == 3, "plausible bridge candidate was not decoded")
+    try require(requests.last?.samples.count == 380, "unexpected plausible bridge audio duration")
 
     try require(output.diagnostics.accepted, "short current chunk falsely rejected bridge-length text")
     try require(output.revisions.count == 2, "plausible bridge candidate did not revise both segments")
