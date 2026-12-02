@@ -87,9 +87,15 @@ public struct ConservativeSpeechCleanup: Sendable {
             switch command {
             case .punctuation(let symbol):
                 if result.last == "," { result.removeLast() }
-                guard let last = result.last, !last.isWhitespace, !last.isPunctuation else { return text }
                 let next = text[cursor...].first(where: { !$0.isWhitespace })
-                guard !last.isNumber || next?.isNumber != true else { return text }
+                if let last = result.last {
+                    guard !last.isWhitespace,
+                        !last.isPunctuation || last == "\"" || last == "»" || last == ")",
+                        !last.isNumber || next?.isNumber != true
+                    else { return text }
+                } else if next != nil {
+                    return text
+                }
                 result += symbol
             case .line(let breaks):
                 if result.last == "," || result.last == ";" { result.removeLast() }
@@ -116,13 +122,18 @@ public struct ConservativeSpeechCleanup: Sendable {
                 // Punctuation after the closing command belongs outside the quote.
                 cursor = commandRange.upperBound
             case .join(let symbol):
-                guard let last = result.last, last.isLetter || last.isNumber else { return text }
                 skipHorizontalSpace(in: text, cursor: &cursor)
-                guard cursor < text.endIndex, text[cursor].isLetter || text[cursor].isNumber else { return text }
+                // A standalone symbol is useful too; otherwise keep the
+                // conservative requirement for two word/number neighbors.
+                if !result.isEmpty || cursor < text.endIndex {
+                    guard let last = result.last, last.isLetter || last.isNumber,
+                        cursor < text.endIndex, text[cursor].isLetter || text[cursor].isNumber
+                    else { return text }
+                }
                 result += symbol
             case .prefix(let symbol):
                 skipHorizontalSpace(in: text, cursor: &cursor)
-                guard cursor < text.endIndex, text[cursor].isLetter || text[cursor].isNumber else { return text }
+                guard cursor == text.endIndex || text[cursor].isLetter || text[cursor].isNumber else { return text }
                 if !result.isEmpty, result.last != "\n" { result += " " }
                 result += symbol
             }

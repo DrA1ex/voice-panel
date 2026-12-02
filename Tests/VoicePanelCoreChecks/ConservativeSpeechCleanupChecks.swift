@@ -85,7 +85,12 @@ let conservativeSpeechCleanupChecks: [CheckCase] = [
             cleanup.process("диктовка маркер списка Один диктовка пункт списка Два"),
             "- Один\n- Два"
         )
-        try expectEqual(cleanup.process("Нужны запятая и новая строка."), "Нужны запятая и новая строка.")
+        // Opt-in natural commands intentionally interpret ordinary mentions too.
+        try expectEqual(cleanup.process("Нужны запятая и новая строка."), "Нужны, и\n")
+        try expectEqual(
+            ConservativeSpeechCleanup().process("Нужны запятая и новая строка."),
+            "Нужны запятая и новая строка."
+        )
         try expectEqual(cleanup.process("1 диктовка, точка. 2"), "1 диктовка, точка. 2")
     },
     CheckCase(name: "explicit list") {
@@ -147,6 +152,11 @@ let conservativeSpeechCleanupChecks: [CheckCase] = [
         let cleanup = ConservativeSpeechCleanup(formatsSpokenCommands: true)
         try expectEqual(cleanup.process("Он сказал открыть кавычки привет закрыть кавычки."), "Он сказал «привет».")
         try expectEqual(cleanup.process("He said open quote hi close quote."), "He said \"hi\".")
+        try expectEqual(
+            cleanup.process("Он сказал открыть кавычки привет закрыть кавычки точка"), "Он сказал «привет».")
+        try expectEqual(cleanup.process("подчёркивание"), "_")
+        try expectEqual(cleanup.process("запятая"), ",")
+        try expectEqual(cleanup.process("хештег"), "#")
         try expectEqual(cleanup.process("Открыть кавычки привет"), "Открыть кавычки привет")
         try expectEqual(cleanup.process("my underscore variable"), "my_variable")
         try expectEqual(cleanup.process("тест дефис файл"), "тест-файл")
