@@ -1,4 +1,5 @@
 import AVFoundation
+import Darwin
 import Foundation
 import Speech
 import VoicePanelCore
@@ -147,20 +148,46 @@ final class SystemSpeechRecognitionEngine: RecognitionEngine {
 
     func append(_ buffer: AVAudioPCMBuffer) {
         lock.performLocked {
-            guard sessionActive, !isCancelled else { return }
-            request?.append(buffer)
+            guard sessionActive, !isCancelled, let request,
+                let ownedBuffer = Self.copyForSpeech(buffer)
+            else { return }
+            request.append(ownedBuffer)
         }
     }
 
     func append(_ buffer: AVAudioPCMBuffer, captureTimeRange: Range<TimeInterval>) {
         lock.performLocked {
-            guard sessionActive, !isCancelled, let request else { return }
-            let duration = Double(buffer.frameLength) / buffer.format.sampleRate
+            guard sessionActive, !isCancelled, let request,
+                let ownedBuffer = Self.copyForSpeech(buffer)
+            else { return }
+            let duration = Double(ownedBuffer.frameLength) / ownedBuffer.format.sampleRate
             guard duration > 0 else { return }
             taskAudioRanges.append((taskAudioDuration..<(taskAudioDuration + duration), captureTimeRange))
             taskAudioDuration += duration
-            request.append(buffer)
+            request.append(ownedBuffer)
         }
+    }
+
+    /// Raw capture recycles and clears its PCM pool when the callback returns.
+    /// Speech may consume an appended object asynchronously; transfer an
+    /// independent buffer instead of letting it observe recycled storage.
+    private static func copyForSpeech(_ source: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+        guard source.frameLength > 0,
+            let copy = AVAudioPCMBuffer(pcmFormat: source.format, frameCapacity: source.frameLength)
+        else { return nil }
+        copy.frameLength = source.frameLength
+        let sourceBuffers = UnsafeMutableAudioBufferListPointer(source.mutableAudioBufferList)
+        let destinationBuffers = UnsafeMutableAudioBufferListPointer(copy.mutableAudioBufferList)
+        guard sourceBuffers.count == destinationBuffers.count else { return nil }
+        for index in 0..<sourceBuffers.count {
+            let from = sourceBuffers[index]
+            let to = destinationBuffers[index]
+            guard let sourceData = from.mData, let destinationData = to.mData,
+                from.mDataByteSize <= to.mDataByteSize
+            else { return nil }
+            memcpy(destinationData, sourceData, Int(from.mDataByteSize))
+        }
+        return copy
     }
 
     func finishCurrentSegment() {

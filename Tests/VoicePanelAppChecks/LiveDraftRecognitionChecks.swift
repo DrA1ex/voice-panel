@@ -57,6 +57,7 @@ private enum LiveDraftRecognitionChecks {
     @MainActor
     static func main() async throws {
         try await checkDrainWaitsForRetiredSpeechAndFinalEngine()
+        try await checkSpeechOwnsAppendedPCM()
         try await checkRetrospectiveDraftReplacement()
         try await checkSuppressedSilenceTiming()
         try await checkUntimedInterimResults()
@@ -156,6 +157,33 @@ private enum LiveDraftRecognitionChecks {
         racing.cancel()
         print(
             "Live draft checks passed: request handoff, stale callbacks, recovery, 122 chunks, and standalone Speech.")
+    }
+
+    @MainActor
+    private static func checkSpeechOwnsAppendedPCM() async throws {
+        for timed in [false, true] {
+            SpeechStub.reset()
+            let engine = SystemSpeechRecognitionEngine()
+            try await engine.startDraft(localeIdentifier: "en-US")
+            let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 2)!
+            let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 32)!
+            buffer.frameLength = 16
+            buffer.floatChannelData![0].update(repeating: 0.25, count: 16)
+            buffer.floatChannelData![1].update(repeating: -0.5, count: 16)
+            if timed {
+                engine.append(buffer, captureTimeRange: 0..<0.001)
+            } else {
+                engine.append(buffer)
+            }
+            let received = SpeechStub.requests[0].lastAppendedBuffer
+            try require(received != nil && received !== buffer, "Speech must own separate PCM storage")
+            buffer.floatChannelData![0].update(repeating: 0, count: 16)
+            buffer.floatChannelData![1].update(repeating: 0, count: 16)
+            try require(received?.frameLength == 16, "Preserve the valid frame count")
+            try require(received?.floatChannelData?[0][15] == 0.25, "Pool clearing must not erase channel one")
+            try require(received?.floatChannelData?[1][15] == -0.5, "Preserve the second channel")
+            engine.cancel()
+        }
     }
 
     @MainActor

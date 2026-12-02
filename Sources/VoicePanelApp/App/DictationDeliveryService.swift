@@ -107,6 +107,17 @@ final class DictationDeliveryService {
         return writeText(text) != nil
     }
 
+    @discardableResult
+    func requestAccessibilityIfNeeded(explicitRetry: Bool = false) -> Bool {
+        let trusted = AXIsProcessTrusted()
+        if !trusted, explicitRetry || !requestedAccessibility {
+            requestedAccessibility = true
+            let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+            _ = AXIsProcessTrustedWithOptions(options)
+        }
+        return trusted
+    }
+
     /// Copy remains the fallback for an unavailable target or denied permission.
     private func pasteNow(_ text: String, to target: DictationTarget?, restore: Bool) -> DictationDeliveryOutcome {
         guard !text.isEmpty else { return .failed }
@@ -118,12 +129,7 @@ final class DictationDeliveryService {
         {
             return DictationDeliveryOutcome(copied: copyNow(text))
         }
-        let trusted = AXIsProcessTrusted()
-        if !trusted, !requestedAccessibility {
-            requestedAccessibility = true
-            let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-            _ = AXIsProcessTrustedWithOptions(options)
-        }
+        let trusted = requestAccessibilityIfNeeded()
         guard target.permitsPaste(to: Self.foregroundTarget(), trusted: trusted),
             let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true),
             let up = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false)

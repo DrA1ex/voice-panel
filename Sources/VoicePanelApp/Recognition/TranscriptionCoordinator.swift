@@ -512,7 +512,6 @@ final class TranscriptionCoordinator {
 
                 try await engine.requestAuthorization()
                 try Task.checkCancellation()
-                self.state.hasLiveDraftText = engine.providesLiveDraft
                 self.state.recognitionUsesAudioChunks = engine.audioInputMode != .continuousBuffers
                 try await engine.start(localeIdentifier: self.settings.activeLanguageIdentifier)
                 try Task.checkCancellation()
@@ -520,6 +519,7 @@ final class TranscriptionCoordinator {
                     await engine.cancelAndDrain()
                     return
                 }
+                self.state.hasLiveDraftText = engine.providesLiveDraft
 
                 self.state.updatePreparation(
                     status: "Preparing voice detection…",
@@ -2509,6 +2509,10 @@ final class TranscriptionCoordinator {
                 }
             }
         )
+    }
+
+    func requestPasteAccessibility(explicitRetry: Bool = false) {
+        dictationDelivery.requestAccessibilityIfNeeded(explicitRetry: explicitRetry)
     }
 
     func pasteLastDictation() {

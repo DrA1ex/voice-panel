@@ -754,7 +754,9 @@ final class AudioCaptureService: @unchecked Sendable {
             self.consume(item.0, atHostTime: item.1.isHostTimeValid ? item.1.hostTime : nil)
         }
         do {
-            let setupError = VPConfigureVoiceProcessing(engine, resolvedDeviceID) { [weak self] buffer, time in
+            var pinnedOutputDeviceID: AudioDeviceID = 0
+            let setupError = VPConfigureVoiceProcessing(engine, resolvedDeviceID, &pinnedOutputDeviceID) {
+                [weak self] buffer, time in
                 guard let self else { return }
                 gate.deliver(
                     (buffer, time),
@@ -769,7 +771,7 @@ final class AudioCaptureService: @unchecked Sendable {
             processingLock.performLocked {
                 liveness.start(at: ProcessInfo.processInfo.systemUptime)
             }
-            if let error = VPStartVoiceProcessing(engine, resolvedDeviceID) {
+            if let error = VPStartVoiceProcessing(engine, resolvedDeviceID, pinnedOutputDeviceID) {
                 throw AudioCaptureError.voiceProcessingFailed(error as String)
             }
 
@@ -785,7 +787,10 @@ final class AudioCaptureService: @unchecked Sendable {
                 activeRequestedDeviceSelection = selectedDeviceID
                 activeResolvedDeviceSelection = resolvedDeviceID
             }
-            DiagnosticLogger.shared.info("Voice-processed microphone opened")
+            DiagnosticLogger.shared.info(
+                "Voice-processed microphone opened",
+                metadata: ["pinnedOutput": pinnedOutputDeviceID == 0 ? "system" : String(pinnedOutputDeviceID)]
+            )
             return resolvedDeviceID
         } catch {
             gate.discard()
