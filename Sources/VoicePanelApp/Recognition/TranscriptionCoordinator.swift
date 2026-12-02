@@ -2733,7 +2733,9 @@ final class TranscriptionCoordinator {
                 }
             }
 
+            let beforeSpeechCleanup = finalText
             finalText = speechCleanup.process(finalText)
+            let speechCleanupChanged = beforeSpeechCleanup != finalText
             guard !Task.isCancelled,
                 self.operationID == finalizationOperationID,
                 self.recognitionState.phase == .finalizing
@@ -2814,6 +2816,9 @@ final class TranscriptionCoordinator {
                 "failedChunks": String(self.recognitionState.pendingRecognitionWork.failedChunkCount),
                 "segments": String(self.recognitionState.transcriptSession.segments.count),
                 "cleanupEnabled": String(cleanupConfiguration.isEnabled),
+                "spokenFormattingEnabled": String(speechCleanup.formatsSpokenCommands),
+                "hesitationRemovalEnabled": String(speechCleanup.removesFillers),
+                "speechCleanupChanged": String(speechCleanupChanged),
                 "removedSegments": String(cleanup.removedSegmentCount),
                 "stitchedBoundaries": String(cleanup.stitchedBoundaryCount),
                 "russianCorrectionEnabled": String(shouldRunRussianCorrection),

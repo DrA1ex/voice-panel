@@ -148,7 +148,7 @@ microphone tests use global settings.
 
 ## Vocabulary replacements and formatting
 
-In Advanced → Vocabulary Replacements, add, edit or remove pairs of recognized phrases and canonical replacements. Existing mappings and learned corrections use the same local storage format. Spoken formatting is opt-in and accepts natural English and Russian commands: `comma`, `new line`, `open quote`, `close quote`, `запятая`, `точка`, `новая строка`, `новый абзац`, `пункт списка`, `открыть кавычки`, `закрыть кавычки`, `подчёркивание`. The old prefixes remain accepted. Ordinary mentions of command words may be converted when enabled; quoted input, code-like text and ambiguous numeric punctuation remain protected.
+In Advanced → Vocabulary Replacements, add, edit or remove pairs of recognized phrases and canonical replacements. Existing mappings and learned corrections use the same local storage format. Spoken formatting is opt-in and accepts natural English and Russian commands: `comma`, `new line`, `open quote`, `close quote`, `запятая`, `точка`, `новая строка`, `новый абзац`, `пункт списка`, `открыть кавычки`, `закрыть кавычки`, `подчёркивание`. The old prefixes remain accepted. Ordinary mentions of command words may be converted when enabled; quoted input, code-like text and ambiguous numeric punctuation remain protected. The final model's automatic punctuation beside a spoken punctuation command is replaced by the command. Optional hesitation removal recognizes standalone and stretched sounds such as `um`, `uh`, `э`, `эм` and `эээ` even without commas. A filler-only result produces no text. Both passes run on the final transcript, not the Apple Speech draft.
 
 ## History
 

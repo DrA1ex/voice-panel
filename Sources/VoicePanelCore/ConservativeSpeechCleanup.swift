@@ -16,6 +16,7 @@ public struct ConservativeSpeechCleanup: Sendable {
         var result = raw
         if removesFillers {
             result = Self.removeFillers(result)
+            if result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return result }
         }
         if formatsSpokenCommands {
             result = Self.formatCommands(result)
@@ -24,11 +25,44 @@ public struct ConservativeSpeechCleanup: Sendable {
     }
 
     private static func removeFillers(_ text: String) -> String {
-        // Only comma-marked hesitation sounds; no generic words or repeated-word deletion.
-        let initial = #"^(?:(?:[Uu]m|[Uu]h|[Ee]rm|[Ээ]м|[Ээ]-э),[ \t]+)+(?=\p{L})"#
-        let internalFiller = #"(?<=,)[ \t]+(?:um|uh|erm|эм|э-э),(?=[ \t]+\p{L})"#
-        let withoutInitial = text.replacingOccurrences(of: initial, with: "", options: .regularExpression)
-        return withoutInitial.replacingOccurrences(of: internalFiller, with: "", options: .regularExpression)
+        // Whole hesitation tokens, including unpunctuated and stretched sounds.
+        // Keep uppercase acronyms, ordinary words, and meaningful repetitions.
+        let sounds = #"[Uu]m+|[Uu]h+|[Ee]rm|[Ээ]м+(?:-м+)*|[Ээ]+(?:-э+)*|[Мм]м+(?:-м+)*|[Мм](?:-м+)+|м"#
+        guard let regex = try? NSRegularExpression(pattern: #"(?<!\S)("# + sounds + #")([,.;!?…]*)(?=\s|$)"#)
+        else { return text }
+        var result = ""
+        var cursor = text.startIndex
+        for match in regex.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+            guard let range = Range(match.range, in: text), range.lowerBound >= cursor,
+                let soundRange = Range(match.range(at: 1), in: text),
+                let punctuationRange = Range(match.range(at: 2), in: text)
+            else { return text }
+            result += text[cursor..<range.lowerBound]
+            cursor = range.upperBound
+            let preceding = result.last(where: { !$0.isWhitespace })
+            // A single Cyrillic м can be a unit or an abbreviation.
+            if text[soundRange] == "м", let preceding,
+                preceding.isNumber || (!",;.!?…".contains(preceding) && punctuationRange.isEmpty)
+            {
+                result += text[range]
+                continue
+            }
+            if preceding == nil {
+                trimHorizontalSpace(&result)
+                skipHorizontalSpace(in: text, cursor: &cursor)
+            } else if let ending = text[punctuationRange].last, ".!?…".contains(ending) {
+                trimHorizontalSpace(&result)
+                if result.last == "," { result.removeLast() }
+                if let last = result.last, !last.isPunctuation { result.append(ending) }
+            } else if text[cursor...].allSatisfy(\.isWhitespace) {
+                trimHorizontalSpace(&result)
+                if result.last == "," { result.removeLast() }
+            } else {
+                skipHorizontalSpace(in: text, cursor: &cursor)
+            }
+        }
+        result += text[cursor...]
+        return result
     }
 
     private enum Command: Equatable, Sendable {
@@ -65,7 +99,10 @@ public struct ConservativeSpeechCleanup: Sendable {
     private static func formatCommands(_ text: String) -> String {
         // Opt-in natural commands; old explicit prefixes remain aliases.
         let alternatives = commands.keys.sorted { $0.count > $1.count }
-            .map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|")
+            .map { key in
+                key.split(separator: " ").map { NSRegularExpression.escapedPattern(for: String($0)) }
+                    .joined(separator: #",?[ \t]+"#)
+            }.joined(separator: "|")
         guard
             let regex = try? NSRegularExpression(
                 pattern: #"(?<!\S)(?:(?:dictation|диктовка)[:,]?[ \t]+)?((?:"#
@@ -80,15 +117,23 @@ public struct ConservativeSpeechCleanup: Sendable {
         var expectedClosingQuote: String?
         for match in matches {
             guard let range = Range(match.range, in: text), range.lowerBound >= cursor,
-                let commandRange = Range(match.range(at: 1), in: text),
-                let command = commands[String(text[commandRange]).lowercased()]
+                let commandRange = Range(match.range(at: 1), in: text)
             else { return text }
+            let key = String(text[commandRange]).lowercased()
+                .replacingOccurrences(of: #",?[ \t]+"#, with: " ", options: .regularExpression)
+            guard let command = commands[key] else { return text }
             result += text[cursor..<range.lowerBound]
             trimHorizontalSpace(&result)
             cursor = range.upperBound
             switch command {
             case .punctuation(let symbol):
-                if result.last == "," { result.removeLast() }
+                // The final model often punctuates the preceding sentence
+                // before emitting the spoken command as words. The command
+                // takes precedence over that adjacent automatic punctuation.
+                while let last = result.last, ",.;:!?…".contains(last) {
+                    result.removeLast()
+                    trimHorizontalSpace(&result)
+                }
                 let next = text[cursor...].first(where: { !$0.isWhitespace })
                 if let last = result.last {
                     guard !last.isWhitespace,

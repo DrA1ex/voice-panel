@@ -164,12 +164,37 @@ let conservativeSpeechCleanupChecks: [CheckCase] = [
         try expectEqual(cleanup.process("путь /tmp запятая"), "путь /tmp запятая")
         try expectEqual(cleanup.process("Слово точка с запятой другое"), "Слово; другое")
     },
-    CheckCase(name: "filler-only text unchanged") {
+    CheckCase(name: "Filler-only speech produces no transcript") {
         let cleanup = ConservativeSpeechCleanup(removesFillers: true, formatsSpokenCommands: true)
-        try expectEqual(
-            cleanup.process("um,"),
-            "um,"
-        )
+        for text in ["um,", "Эм.", "э, м", "м", "Эээ эмм"] {
+            try expectEqual(cleanup.process(text), "")
+        }
+        try expectEqual(ConservativeSpeechCleanup().process("Эм."), "Эм.")
+    },
+    CheckCase(name: "Unpunctuated and stretched hesitation sounds are removed") {
+        let cleanup = ConservativeSpeechCleanup(removesFillers: true, formatsSpokenCommands: true)
+        try expectEqual(cleanup.process("Привет э мир"), "Привет мир")
+        try expectEqual(cleanup.process("Эээ эмм проверка"), "проверка")
+        try expectEqual(cleanup.process("Привет, э, м, как дела"), "Привет, как дела")
+        try expectEqual(cleanup.process("Привет эм. Дальше"), "Привет. Дальше")
+        try expectEqual(cleanup.process("Привет, эм."), "Привет.")
+        try expectEqual(cleanup.process("Привет эм"), "Привет")
+        try expectEqual(cleanup.process("Qwen эээ SwiftUI"), "Qwen SwiftUI")
+        try expectEqual(cleanup.process("5 м, потом 10 м высоты"), "5 м, потом 10 м высоты")
+        try expectEqual(cleanup.process("эмблема эмитент эмулятор москва"), "эмблема эмитент эмулятор москва")
+        try expectEqual(cleanup.process("Ну как бы да"), "Ну как бы да")
+        try expectEqual(cleanup.process("Привет эм восклицательный знак"), "Привет!")
+    },
+    CheckCase(name: "Final model punctuation must not block a spoken command") {
+        let cleanup = ConservativeSpeechCleanup(formatsSpokenCommands: true)
+        try expectEqual(cleanup.process("Привет. Восклицательный знак."), "Привет!")
+        try expectEqual(cleanup.process("Привет! Восклицательный знак!"), "Привет!")
+        try expectEqual(cleanup.process("Привет восклицательный, знак."), "Привет!")
+        try expectEqual(cleanup.process("Привет восклицательный  знак"), "Привет!")
+        try expectEqual(cleanup.process("Восклицательный знак."), "!")
+        try expectEqual(cleanup.process("Привет. Запятая мир."), "Привет, мир.")
+        try expectEqual(cleanup.process("Hello. Exclamation mark."), "Hello!")
+        try expectEqual(cleanup.process("1. запятая 2"), "1. запятая 2")
     },
     CheckCase(name: "technical symbols fail closed") {
         let cleanup = ConservativeSpeechCleanup(removesFillers: true, formatsSpokenCommands: true)
