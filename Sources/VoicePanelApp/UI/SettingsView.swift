@@ -4375,7 +4375,7 @@ struct SettingsView: View {
                 }
             }
             Text(
-                "Conservative protection rejects repetition loops and implausibly long words or phrases from very short speech fragments."
+                "Conservative protection rejects loops and implausibly long words in short speech fragments."
             )
             .font(.caption)
             .foregroundStyle(.secondary)
