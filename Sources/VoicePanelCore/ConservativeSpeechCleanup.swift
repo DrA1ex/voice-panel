@@ -175,8 +175,9 @@ public struct ConservativeSpeechCleanup: Sendable {
                     + alternatives + #"))(?![\p{L}\p{N}_'’\-])"#, options: .caseInsensitive
             )
         else { return text }
-        let matches = regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match
-            -> (range: Range<String.Index>, command: Command)? in
+        let matches = regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap {
+            match
+                -> (range: Range<String.Index>, command: Command)? in
             guard let range = Range(match.range, in: text),
                 let words = Range(match.range(at: 1), in: text)
             else { return nil }
@@ -255,11 +256,12 @@ public struct ConservativeSpeechCleanup: Sendable {
                 emittedFloor = result.count
             case .openQuote(let symbol):
                 let closing = symbol == "«" ? "»" : "\""
-                guard let closeIndex = matches.indices.dropFirst(index + 1).first(where: {
-                    if case .closeQuote(let value) = matches[$0].command { return value == closing }
-                    if case .openQuote = matches[$0].command { return true }
-                    return false
-                }), matches[closeIndex].command == .closeQuote(closing),
+                guard
+                    let closeIndex = matches.indices.dropFirst(index + 1).first(where: {
+                        if case .closeQuote(let value) = matches[$0].command { return value == closing }
+                        if case .openQuote = matches[$0].command { return true }
+                        return false
+                    }), matches[closeIndex].command == .closeQuote(closing),
                     text[range.upperBound..<matches[closeIndex].range.lowerBound].contains(where: {
                         $0.isLetter || $0.isNumber
                     })
