@@ -705,14 +705,17 @@ private func checkBoundaryBridgeGuardRejectsRateAgainstActualBridgeDuration() as
             )
         }
     )
-    _ = await processor.process(
+    // Keep the previous baseline plausible under the short-speech guard,
+    // while the bridge remains short enough to reject the candidate.
+    let previousOutput = await processor.process(
         chunk: chunk(
-            samples: [0.1],
+            samples: Array(repeating: 0.1, count: 5),
             sampleRate: 10,
             boundaryReason: .maximumDuration
         ),
         sequence: 0
     )
+    try require(previousOutput.revisions.map(\.text) == [previous.text], "previous baseline was rejected")
     let output = await processor.process(
         chunk: chunk(
             samples: Array(repeating: 0.2, count: 100),
@@ -722,6 +725,9 @@ private func checkBoundaryBridgeGuardRejectsRateAgainstActualBridgeDuration() as
         sequence: 1
     )
 
+    let requests = await recorder.requests
+    try require(requests.count == 3, "bridge candidate was not decoded")
+    try require(requests.last?.samples.count == 40, "unexpected bridge audio duration")
     try require(
         output.diagnostics.reasonCode == .candidateRejectedHallucination,
         "long current chunk hid an implausible text rate for the shorter bridge"
