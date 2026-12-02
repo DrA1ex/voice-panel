@@ -17,6 +17,23 @@ let recognitionHallucinationGuardChecks: [CheckCase] = [
         try expect(!policy.shouldSkipDecoding(
             AudioChunk(samples: [0], sampleRate: 0, boundaryReason: .stopped), configuration: enabled))
     },
+    CheckCase(name: "Independent offline fragments preserve real speech before merging") {
+        let policy = RecognitionHallucinationGuard()
+        let enabled = RecognitionHallucinationGuard.Configuration(isEnabled: true)
+        let loud = artifactChunk(Array(repeating: 0.1, count: 100))
+        let quiet = artifactChunk(Array(repeating: 0.0001, count: 100))
+        let real = "Проверяем Qwen."
+        let artifact = "Thank you."
+        let parts = [
+            policy.filteringIndependentText(real, chunk: loud, configuration: enabled),
+            policy.filteringIndependentText(artifact, chunk: quiet, configuration: enabled),
+        ]
+        try expectEqual(TranscriptTextMerger.merge(parts), real)
+        try expectEqual(policy.filteringIndependentText(artifact, chunk: loud, configuration: enabled), artifact)
+        try expectEqual(policy.filteringIndependentText(artifact, chunk: quiet, configuration: .disabled), artifact)
+        let loop = "keep " + Array(repeating: "hello", count: 64).joined(separator: " ")
+        try expectEqual(policy.filteringIndependentText(loop, chunk: loud, configuration: enabled), "keep hello")
+    },
     CheckCase(name: "Hallucination guard is disabled by default") {
         let chunk = AudioChunk(
             samples: Array(repeating: 0.1, count: 100),

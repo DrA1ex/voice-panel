@@ -84,19 +84,8 @@ final class GigaAMRecognitionEngine: RecognitionEngine, @unchecked Sendable {
             publishMetrics(chunk: chunk, processingDuration: elapsed, queueDepth: pendingCount)
             guard generation == workGeneration, active else { return }
             switch result {
-            case .success(let rawText):
-                let text = self.hallucinationGuard.trimmingRepetitionTail(
-                    from: rawText, configuration: self.hallucinationGuardConfiguration
-                )
-                if !text.isEmpty,
-                    let reason = self.hallucinationGuard.rejectionReason(
-                        for: text,
-                        chunk: chunk,
-                        configuration: self.hallucinationGuardConfiguration
-                    )
-                {
-                    _ = reason
-                } else if !text.isEmpty {
+            case .success(let text):
+                if !text.isEmpty {
                     self.onUpdate?(
                         RecognitionUpdate(
                             segment: TranscriptSegmentUpdate(
@@ -183,7 +172,14 @@ final class GigaAMRecognitionEngine: RecognitionEngine, @unchecked Sendable {
         var lastError: Error = RecognitionEngineError.gigaAMInferenceFailed
         for _ in 0...policy.retryCount {
             guard canPublishAcceptedChunk(generation) else { throw CancellationError() }
-            do { return try runtime.transcribe(samples: samples) } catch { lastError = error }
+            do {
+                let text = try runtime.transcribe(samples: samples)
+                return hallucinationGuard.filteringIndependentText(
+                    text, chunk: chunk, configuration: hallucinationGuardConfiguration
+                )
+            } catch {
+                lastError = error
+            }
         }
 
         let split = policy.split(
@@ -200,7 +196,10 @@ final class GigaAMRecognitionEngine: RecognitionEngine, @unchecked Sendable {
                 if hallucinationGuard.shouldSkipDecoding(part, configuration: hallucinationGuardConfiguration) {
                     return ""
                 }
-                return try runtime.transcribe(samples: part.samples)
+                let text = try runtime.transcribe(samples: part.samples)
+                return hallucinationGuard.filteringIndependentText(
+                    text, chunk: part, configuration: hallucinationGuardConfiguration
+                )
             })
     }
 

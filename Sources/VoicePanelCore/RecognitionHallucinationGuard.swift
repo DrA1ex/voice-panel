@@ -73,6 +73,15 @@ public struct RecognitionHallucinationGuard: Sendable {
         return nil
     }
 
+    /// Screen an independently decoded offline fragment before merging it
+    /// with other fragments. A rejected quiet tail cannot erase valid speech.
+    public func filteringIndependentText(
+        _ text: String, chunk: AudioChunk, configuration: Configuration
+    ) -> String {
+        let trimmed = trimmingRepetitionTail(from: text, configuration: configuration)
+        return rejectionReason(for: trimmed, chunk: chunk, configuration: configuration) == nil ? trimmed : ""
+    }
+
     /// Post-decode equivalent of a conservative repetition stop: preserve
     /// the non-repeating prefix and one copy of the loop. Never trim a
     /// mid-sentence repetition followed by other words.
