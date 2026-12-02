@@ -202,6 +202,16 @@ struct WhisperBoundaryBenchmarkExecutor {
 
         for (sequence, chunk) in prepared.chunks.enumerated() {
             try Task.checkCancellation()
+            if guardPolicy.shouldSkipDecoding(chunk, configuration: hallucinationGuardConfiguration) {
+                previous = nil
+                diagnostics.append(
+                    WhisperBoundaryRepairDiagnostics(
+                        strategy: .contextualRetry, attempted: false, accepted: false, reasonCode: .baselineEmpty,
+                        inferenceCount: 0, inferenceDuration: 0,
+                        changedBoundaryWordCounts: .init(baseline: 0, replacement: 0)
+                    ))
+                continue
+            }
             let usedContext = previous?.chunk.boundaryReason == .maximumDuration
             let prompt: String
             if let previous, usedContext {

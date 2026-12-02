@@ -172,6 +172,9 @@ final class LocalONNXRecognitionEngine: RecognitionEngine, @unchecked Sendable {
     }
 
     private func transcribeWithRetry(_ chunk: AudioChunk, generation: Int) throws -> String {
+        if hallucinationGuard.shouldSkipDecoding(chunk, configuration: hallucinationGuardConfiguration) {
+            return ""
+        }
         let samples = LinearAudioResampler.resampleMono(samples: chunk.samples, from: chunk.sampleRate)
         guard !samples.isEmpty else { return "" }
 
@@ -192,6 +195,9 @@ final class LocalONNXRecognitionEngine: RecognitionEngine, @unchecked Sendable {
         return try TranscriptTextMerger.merge(
             split.map { part in
                 guard canPublishAcceptedChunk(generation) else { throw CancellationError() }
+                if hallucinationGuard.shouldSkipDecoding(part, configuration: hallucinationGuardConfiguration) {
+                    return ""
+                }
                 return try runtime.transcribe(samples: part.samples)
             })
     }
