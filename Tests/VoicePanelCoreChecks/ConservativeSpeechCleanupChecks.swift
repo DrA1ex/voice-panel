@@ -286,6 +286,52 @@ let conservativeSpeechCleanupChecks: [CheckCase] = [
             try expectEqual(Array(cleanup.process(input).utf8), Array(expected.utf8), input)
         }
     },
+    CheckCase(name: "Spoken parentheses and adjacent commands share final formatting") {
+        let cleanup = ConservativeSpeechCleanup(formatsSpokenCommands: true)
+        for (input, expected) in [
+            ("Это открыть скобку тест закрыть скобку точка", "Это (тест)."),
+            ("Say open parenthesis one comma two close parenthesis period", "Say (one, two)."),
+            ("Открыть круглую скобку /tmp/файл закрыть круглую скобку", "(/tmp/файл)"),
+            ("One. Open parenthesis, two, close parenthesis. Three.", "One. (two). Three."),
+            ("Open parenthesis without a closing command", "Open parenthesis without a closing command"),
+            ("Close parenthesis alone", "Close parenthesis alone"),
+            ("продолжение многоточие", "продолжение…"),
+            ("new line", "\n"),
+            ("новый абзац", "\n\n"),
+            ("new line Next new line", "\nNext\n"),
+        ] {
+            try expectEqual(cleanup.process(input), expected, input)
+        }
+    },
+    CheckCase(name: "Filler-only speech is distinct from commands, empty input and meaningful text") {
+        let cleanup = ConservativeSpeechCleanup(removesFillers: true, formatsSpokenCommands: true, languageCode: "ru")
+        for text in ["Эм.", "э, м", "Эээ эмм", "Эм\n\n"] {
+            try expect(cleanup.isFillerOnly(text), text)
+        }
+        for text in ["", " ", "5 м", "Эм, Qwen", "новая строка", "\"эм\""] {
+            try expect(!cleanup.isFillerOnly(text), text)
+        }
+        try expect(!ConservativeSpeechCleanup().isFillerOnly("Эм."))
+        let en = ConservativeSpeechCleanup(removesFillers: true, languageCode: "en")
+        try expect(en.isFillerOnly("Um, uh..."))
+        try expect(!en.isFillerOnly("UM"))
+        try expect(!ConservativeSpeechCleanup(removesFillers: true, languageCode: "auto").isFillerOnly("um"))
+    },
+    CheckCase(name: "Opt-in spoken boundary line breaks survive output normalization") {
+        try expectEqual(ConservativeSpeechCleanup.deliveryText("\nHello\n\n", preservesLineBreaks: true), "\nHello\n\n")
+        try expectEqual(ConservativeSpeechCleanup.deliveryText("\nHello\n\n", preservesLineBreaks: false), "Hello")
+        try expectEqual(ConservativeSpeechCleanup.deliveryText("\n", preservesLineBreaks: true), "\n")
+        try expectEqual(ConservativeSpeechCleanup.deliveryText(" ", preservesLineBreaks: true), "")
+    },
+    CheckCase(name: "Vocabulary replacements follow spoken cleanup without reinterpreting canonical terms") {
+        let cleanup = ConservativeSpeechCleanup(removesFillers: true, formatsSpokenCommands: true, languageCode: "ru")
+        let dictionary = PronunciationDictionary("кью вен => Qwen\nзамена => comma", enabled: true)
+        try expectEqual(
+            dictionary.replacing(in: cleanup.process("Эм, кью вен запятая замена восклицательный знак")),
+            "Qwen, comma!"
+        )
+        try expectEqual(dictionary.replacing(in: cleanup.process("кью вен новая строка")), "Qwen\n")
+    },
     CheckCase(name: "adjacent line and list commands") {
         let cleanup = ConservativeSpeechCleanup(removesFillers: false, formatsSpokenCommands: true)
         try expectEqual(

@@ -22,7 +22,8 @@ public struct ConservativeSpeechCleanup: Sendable {
         if formatsSpokenCommands {
             result = Self.formatCommands(result)
         }
-        guard !result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return raw }
+        // A standalone spoken line/paragraph command is intentional output.
+        guard !result.isEmpty else { return raw }
         guard !protected.spans.isEmpty else { return result }
         // Both existing processors leave this marker untouched. Restore the
         // original bytes, not normalized or reconstructed tokens.
@@ -38,6 +39,19 @@ public struct ConservativeSpeechCleanup: Sendable {
             }
         }
         return index == protected.spans.count ? restored : raw
+    }
+
+    /// Used before neural correction and recovery checkpointing. Do not
+    /// turn an actual filler-only utterance into a synthetic transcript.
+    public func isFillerOnly(_ raw: String) -> Bool {
+        guard removesFillers, !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        let cleanup = ConservativeSpeechCleanup(removesFillers: true, languageCode: languageCode)
+        return cleanup.process(raw).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Keep spoken boundary line breaks only in the opt-in formatting mode.
+    public static func deliveryText(_ text: String, preservesLineBreaks: Bool) -> String {
+        text.trimmingCharacters(in: preservesLineBreaks ? .whitespaces : .whitespacesAndNewlines)
     }
 
     private static let protectedMarker: Character = "\u{E000}"
@@ -233,6 +247,13 @@ public struct ConservativeSpeechCleanup: Sendable {
         "new paragraph": .line("\n\n"), "новый абзац": .line("\n\n"),
         "bullet": .bullet, "пункт списка": .bullet, "маркер списка": .bullet,
         "open quote": .openQuote("\""), "close quote": .closeQuote("\""),
+        "open parenthesis": .openQuote("("), "close parenthesis": .closeQuote(")"),
+        "open parentheses": .openQuote("("), "close parentheses": .closeQuote(")"),
+        "left parenthesis": .openQuote("("), "right parenthesis": .closeQuote(")"),
+        "открыть скобку": .openQuote("("), "закрыть скобку": .closeQuote(")"),
+        "открыть круглую скобку": .openQuote("("), "закрыть круглую скобку": .closeQuote(")"),
+        "открывающая скобка": .openQuote("("), "закрывающая скобка": .closeQuote(")"),
+        "ellipsis": .punctuation("…"), "многоточие": .punctuation("…"),
         "quote": .openQuote("\""), "unquote": .closeQuote("\""),
         "открыть кавычки": .openQuote("«"), "закрыть кавычки": .closeQuote("»"),
         "открывающие кавычки": .openQuote("«"), "закрывающие кавычки": .closeQuote("»"),
@@ -291,7 +312,9 @@ public struct ConservativeSpeechCleanup: Sendable {
             let original = result
             cursor = range.upperBound
             let isClosing = closingQuoteIndex == index
-            if closingQuoteIndex != nil && !isClosing {
+            if let closingQuoteIndex, !isClosing,
+                matches[closingQuoteIndex].command != .closeQuote(")")
+            {
                 result += text[range]
                 continue
             }
@@ -346,7 +369,7 @@ public struct ConservativeSpeechCleanup: Sendable {
                 result += "- "
                 emittedFloor = result.count
             case .openQuote(let symbol):
-                let closing = symbol == "«" ? "»" : "\""
+                let closing = symbol == "(" ? ")" : (symbol == "«" ? "»" : "\"")
                 guard
                     let closeIndex = matches.indices.dropFirst(index + 1).first(where: {
                         if case .closeQuote(let value) = matches[$0].command { return value == closing }

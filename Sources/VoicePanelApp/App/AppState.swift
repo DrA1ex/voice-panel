@@ -92,6 +92,7 @@ final class AppState: ObservableObject {
     private(set) var transcriptSession = TranscriptSession()
     @Published private(set) var transcriptPresentation = TranscriptPresentation()
     @Published var editableText = ""
+    private var preservesResultLineBreaks = false
     @Published private(set) var preOutputScriptText: String?
     @Published private var vocabularyLearning = VocabularyLearningSession()
     var canReviewVocabularyCorrection: Bool { preOutputScriptText == nil && vocabularyLearning.hasBaseline }
@@ -194,6 +195,7 @@ final class AppState: ObservableObject {
         transcriptPresentation = TranscriptPresentation()
         recordingControlSource = source
         editableText = ""
+        preservesResultLineBreaks = false
         preOutputScriptText = nil
         emittedChunkCount = 0
         transcriptBoundaryMetadata.reset()
@@ -265,6 +267,7 @@ final class AppState: ObservableObject {
         dimmedDraftSegmentIDs.removeAll(keepingCapacity: true)
         transcriptPresentation = TranscriptPresentation()
         editableText = ""
+        preservesResultLineBreaks = false
         preOutputScriptText = nil
         shouldDimPartialText = false
         hasLiveDraftText = false
@@ -478,7 +481,8 @@ final class AppState: ObservableObject {
     func finalizeResult(
         finalizedSegmentsOnly: Bool = false,
         processedText: String? = nil,
-        preOutputScriptText: String? = nil
+        preOutputScriptText: String? = nil,
+        preservesSpokenLineBreaks: Bool = false
     ) {
         clearVocabularyLearning()
         clearPreparation()
@@ -488,7 +492,8 @@ final class AppState: ObservableObject {
             ?? (finalizedSegmentsOnly
                 ? transcriptSession.finalizedText
                 : transcriptSession.combinedText)
-        let text = sourceText.trimmingCharacters(in: .whitespacesAndNewlines)
+        preservesResultLineBreaks = preservesSpokenLineBreaks
+        let text = ConservativeSpeechCleanup.deliveryText(sourceText, preservesLineBreaks: preservesResultLineBreaks)
         editableText = text
         self.preOutputScriptText = preOutputScriptText
         shouldDimPartialText = false
@@ -525,6 +530,10 @@ final class AppState: ObservableObject {
         ResultDeliverySnapshot(phase: phase, editableText: editableText, preOutputScriptText: preOutputScriptText)
     }
 
+    var resultTextForDelivery: String {
+        ConservativeSpeechCleanup.deliveryText(editableText, preservesLineBreaks: preservesResultLineBreaks)
+    }
+
     // Unreviewed script output must not become the persisted transcript.
     var resultTextForHistory: String { preOutputScriptText ?? editableText }
 
@@ -543,9 +552,9 @@ final class AppState: ObservableObject {
 
     func beginVocabularyLearning(sessionID: UUID, enabled: Bool) {
         clearVocabularyLearning()
-        guard phase == .result, preOutputScriptText == nil, pendingRecognitionWork.failedChunkCount == 0 else {
-            return
-        }
+        guard phase == .result, preOutputScriptText == nil, pendingRecognitionWork.failedChunkCount == 0,
+            !editableText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { return }
         vocabularyLearning.begin(sessionID: sessionID, presentedText: editableText, enabled: enabled)
         if vocabularyLearning.hasBaseline { vocabularyLearningID = sessionID }
     }

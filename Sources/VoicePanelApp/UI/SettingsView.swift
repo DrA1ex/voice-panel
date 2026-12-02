@@ -2365,14 +2365,14 @@ struct SettingsView: View {
                 .foregroundStyle(.secondary)
             Toggle("Recognize spoken formatting", isOn: $settings.spokenFormattingEnabled)
             Text(
-                "Say formatting commands naturally, without a prefix. Ordinary mentions of command words may also be converted. Quoted and code-like text is left unchanged."
+                "Say formatting commands naturally, without a prefix. Ordinary mentions of command words may also be converted. Literal quoted and technical spans are protected."
             )
             .font(.caption)
             .foregroundStyle(.secondary)
             Text(
-                "EN: comma, period, question mark, new line, new paragraph, open quote, close quote, colon, underscore. "
+                "EN: comma, period, question mark, new line, new paragraph, open quote, close quote, open parenthesis, close parenthesis. "
                     + "RU: запятая, точка, вопросительный знак, новая строка, новый абзац, "
-                    + "открыть кавычки, закрыть кавычки, двоеточие, подчёркивание, пункт списка."
+                    + "открыть кавычки, закрыть кавычки, открыть скобку, закрыть скобку, двоеточие, подчёркивание, пункт списка."
             )
             .font(.caption)
             .foregroundStyle(.secondary)
