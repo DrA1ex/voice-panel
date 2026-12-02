@@ -401,7 +401,7 @@ struct SettingsView: View {
     private var generalSection: some View {
         Section("Microphone") {
             Picker("Input device", selection: $settings.selectedInputDeviceID) {
-                Text("Follow system default").tag(UInt32(0))
+                Text("Automatic (avoid Bluetooth microphones)").tag(UInt32(0))
                 ForEach(devices) { device in Text(device.name).tag(UInt32(device.id)) }
                 if settings.selectedInputDeviceID != 0,
                     !devices.contains(where: { UInt32($0.id) == settings.selectedInputDeviceID })
@@ -428,7 +428,7 @@ struct SettingsView: View {
                         || modelBenchmark.isRunning
                 )
             Text(
-                "Uses system voice processing and allows Voice Isolation where supported. VoicePanel uses raw input if the processed microphone cannot start. May change Bluetooth routing or playback volume."
+                "Uses Apple Voice Isolation where supported. Bluetooth playback uses raw capture instead, without changing your output device. A failed route remains raw until the route changes or you toggle this setting."
             )
             .font(.caption)
             .foregroundStyle(.secondary)
@@ -1065,7 +1065,7 @@ struct SettingsView: View {
             .controlSize(.small)
         } else {
             Picker("Microphone", selection: $performanceSettings.selectedInputDeviceID) {
-                Text("Follow system default").tag(UInt32(0))
+                Text("Automatic (avoid Bluetooth microphones)").tag(UInt32(0))
                 ForEach(devices) { device in
                     Text(device.name).tag(UInt32(device.id))
                 }
@@ -2823,7 +2823,8 @@ struct SettingsView: View {
 
     private func inputDeviceTitle(for configuration: AppSettings) -> String {
         if configuration.selectedInputDeviceID == 0 {
-            return "System default"
+            let snapshot = AudioInputDeviceManager.snapshot()
+            return snapshot.devices.first(where: { $0.id == snapshot.defaultDeviceID })?.name ?? "Automatic"
         }
         return devices.first(where: {
             UInt32($0.id) == configuration.selectedInputDeviceID
