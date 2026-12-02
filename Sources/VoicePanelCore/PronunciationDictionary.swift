@@ -2,29 +2,46 @@ import Foundation
 
 /// Explicit aliases only; no phonetic guessing or iterative replacements.
 public struct PronunciationDictionary: Sendable {
-    private struct Rule: Sendable {
-        let alias: String
-        let canonical: String
+    /// A valid editable mapping, using the existing persisted line format.
+    public struct Mapping: Equatable, Sendable {
+        public let alias: String
+        public let canonical: String
+
+        public init?(alias: String, canonical: String) {
+            let alias = alias.trimmingCharacters(in: .whitespacesAndNewlines)
+            let canonical = canonical.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !alias.isEmpty, !canonical.isEmpty, !alias.contains("=>"), !canonical.contains("=>"),
+                !alias.contains(where: \.isNewline), !canonical.contains(where: \.isNewline)
+            else { return nil }
+            self.alias = alias
+            self.canonical = canonical
+        }
+
+        public init?(line: String) {
+            let parts = line.components(separatedBy: "=>")
+            guard parts.count == 2 else { return nil }
+            self.init(alias: parts[0], canonical: parts[1])
+        }
+
+        public var line: String { alias + " => " + canonical }
     }
 
-    private let rules: [Rule]
+    private let rules: [Mapping]
 
     public init(_ text: String, enabled: Bool) {
         guard enabled else {
             rules = []
             return
         }
-        var candidates: [String: Rule] = [:]
+        var candidates: [String: Mapping] = [:]
         var conflicts = Set<String>()
         for line in text.components(separatedBy: .newlines) {
-            let parts = line.components(separatedBy: "=>")
-                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else { continue }
-            let key = parts[0].folding(options: .caseInsensitive, locale: nil)
-            if let previous = candidates[key], previous.canonical != parts[1] {
+            guard let mapping = Mapping(line: line) else { continue }
+            let key = mapping.alias.folding(options: .caseInsensitive, locale: nil)
+            if let previous = candidates[key], previous.canonical != mapping.canonical {
                 conflicts.insert(key)
             } else {
-                candidates[key] = Rule(alias: parts[0], canonical: parts[1])
+                candidates[key] = mapping
             }
         }
         rules = candidates.filter { !conflicts.contains($0.key) }.values.sorted {

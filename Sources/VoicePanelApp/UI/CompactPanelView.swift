@@ -943,10 +943,15 @@ struct CompactPanelView: View {
         terminalWashExpanded = false
         terminalContentVisible = false
         DispatchQueue.main.async {
-            withAnimation(.easeOut(duration: 0.52)) {
+            guard isTerminalState, terminalAnimationScheduled else { return }
+            withAnimation(.easeOut(duration: settings.panelTransitionDuration(0.52))) {
                 terminalWashExpanded = true
             }
-            withAnimation(.spring(response: 0.40, dampingFraction: 0.72).delay(0.14)) {
+            let contentAnimation: Animation =
+                settings.fastPanelAnimations
+                ? .easeOut(duration: 0.05)
+                : .spring(response: 0.40, dampingFraction: 0.72).delay(0.14)
+            withAnimation(contentAnimation) {
                 terminalContentVisible = true
             }
         }

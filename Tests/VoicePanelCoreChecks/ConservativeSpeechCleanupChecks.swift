@@ -71,6 +71,23 @@ let conservativeSpeechCleanupChecks: [CheckCase] = [
             "Привет, мир!"
         )
     },
+    CheckCase(name: "Russian commands accept ASR punctuation and natural line aliases") {
+        let cleanup = ConservativeSpeechCleanup(removesFillers: false, formatsSpokenCommands: true)
+        try expectEqual(
+            cleanup.process("Привет диктовка, запятая, мир диктовка: точка."),
+            "Привет, мир."
+        )
+        try expectEqual(
+            cleanup.process("Первый диктовка перенос строки второй диктовка новый абзац. Третий"),
+            "Первый\nвторой\n\nТретий"
+        )
+        try expectEqual(
+            cleanup.process("диктовка маркер списка Один диктовка пункт списка Два"),
+            "- Один\n- Два"
+        )
+        try expectEqual(cleanup.process("Нужны запятая и новая строка."), "Нужны запятая и новая строка.")
+        try expectEqual(cleanup.process("1 диктовка, точка. 2"), "1 диктовка, точка. 2")
+    },
     CheckCase(name: "explicit list") {
         let cleanup = ConservativeSpeechCleanup(removesFillers: false, formatsSpokenCommands: true)
         try expectEqual(

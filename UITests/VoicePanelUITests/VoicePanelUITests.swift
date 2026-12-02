@@ -105,6 +105,23 @@ final class VoicePanelUITests: XCTestCase {
             releaseTail.click()
             XCTAssertTrue(reveal(identifier: "workflow.release-tail-controls").exists)
 
+            let bundleID = reveal(identifier: "workflow.application-bundle-id", requireHittable: true)
+            XCTAssertTrue(bundleID.isEnabled)
+            bundleID.click()
+            bundleID.typeText("com.apple.TextEdit")
+            let addProfile = reveal(identifier: "workflow.application-add", requireHittable: true)
+            XCTAssertTrue(addProfile.isEnabled)
+            addProfile.click()
+            let removeProfile = reveal(identifier: "workflow.application-remove.com.apple.TextEdit", maxScrolls: 4)
+            XCTAssertTrue(removeProfile.exists, "Adding a profile must create an editable row")
+            removeProfile.click()
+            XCTAssertTrue(waitForDisappearance(removeProfile, timeout: 2))
+
+            let position = reveal(identifier: "workflow.panel-position", maxScrolls: 8, requireHittable: true)
+            position.click()
+            app.menuItems["Below menu bar"].click()
+            XCTAssertTrue(reveal(identifier: "workflow.fast-panel-animations", maxScrolls: 3).exists)
+
             let windowTheme = reveal(identifier: "appearance.window-theme", maxScrolls: 8)
             let panelTheme = reveal(identifier: "appearance.panel-theme", maxScrolls: 2)
             XCTAssertTrue(windowTheme.exists)

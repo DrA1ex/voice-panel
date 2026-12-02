@@ -13,6 +13,7 @@ final class CompactPanelController {
     private var restoresAfterSystemPrompt = false
     private var levelBeforeSystemPrompt: NSWindow.Level?
     private var systemPromptGeneration = 0
+    private var visibilityGeneration = 0
 
     init(
         state: AppState,
@@ -103,16 +104,17 @@ final class CompactPanelController {
     }
 
     func show() {
+        visibilityGeneration += 1
         let targetFrame = targetFrameForCurrentScreen()
         var startFrame = targetFrame
-        startFrame.origin.y -= 16
+        startFrame.origin.y += settings.panelPositionPreset == .screenTop ? 16 : -16
         panel.setFrame(startFrame, display: false)
         panel.alphaValue = 0
         panel.orderFrontRegardless()
         updateDisplayLinkActivity()
 
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.18
+            context.duration = settings.panelTransitionDuration(0.18)
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
             panel.animator().setFrame(targetFrame, display: true)
             panel.animator().alphaValue = 1
@@ -121,11 +123,14 @@ final class CompactPanelController {
 
     func hide() {
         guard panel.isVisible else { return }
+        visibilityGeneration += 1
+        let generation = visibilityGeneration
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.12
+            context.duration = settings.panelTransitionDuration(0.12)
             panel.animator().alphaValue = 0
         } completionHandler: { [weak panel = self.panel] in
             MainActor.assumeIsolated {
+                guard self.visibilityGeneration == generation else { return }
                 panel?.orderOut(nil)
                 self.displayLink.isActive = false
             }
@@ -195,7 +200,7 @@ final class CompactPanelController {
                 )
             }
             NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.16
+                context.duration = settings.panelTransitionDuration(0.16)
                 panel.animator().setFrame(targetFrame, display: true)
             }
         } else {
@@ -232,6 +237,8 @@ final class CompactPanelController {
             originY = visible.minY + 12 - AppSettings.PanelSizePreset.visualEffectInset
         case .center:
             originY = visible.midY - size.height / 2
+        case .screenTop:
+            originY = visible.maxY - 12 + AppSettings.PanelSizePreset.visualEffectInset - size.height
         }
         return NSRect(
             x: visible.midX - size.width / 2,
