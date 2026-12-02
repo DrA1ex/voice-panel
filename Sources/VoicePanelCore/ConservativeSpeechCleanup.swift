@@ -13,17 +13,108 @@ public struct ConservativeSpeechCleanup: Sendable {
 
     public func process(_ raw: String) -> String {
         guard removesFillers || formatsSpokenCommands else { return raw }
-        // Fail closed on quoted text, paths, email addresses and code-like syntax.
-        guard !raw.contains(where: { "\"'«»“”‘’`/\\=+*_[{}]<>@#".contains($0) }) else { return raw }
-        var result = raw
+        guard let protected = Self.protect(raw) else { return raw }
+        var result = protected.text
         if removesFillers {
             result = Self.removeFillers(result, languageCode: languageCode)
-            if result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return result }
+            if result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "" }
         }
         if formatsSpokenCommands {
             result = Self.formatCommands(result)
         }
-        return result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? raw : result
+        guard !result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return raw }
+        guard !protected.spans.isEmpty else { return result }
+        // Both existing processors leave this marker untouched. Restore the
+        // original bytes, not normalized or reconstructed tokens.
+        var restored = ""
+        var index = 0
+        for character in result {
+            if character == Self.protectedMarker {
+                guard index < protected.spans.count else { return raw }
+                restored += protected.spans[index]
+                index += 1
+            } else {
+                restored.append(character)
+            }
+        }
+        return index == protected.spans.count ? restored : raw
+    }
+
+    private static let protectedMarker: Character = "\u{E000}"
+
+    private static func protect(_ text: String) -> (text: String, spans: [String])? {
+        guard !text.contains(protectedMarker), !text.contains(#"\""#), !text.contains(#"\'"#) else { return nil }
+        let whole = NSRange(text.startIndex..., in: text)
+        let quotePattern =
+            #"```[\s\S]*?```|`[^`]*`|"[^"\n]*"|«[^»\n]*»|“[^”\n]*”|‘[^’\n]*’|"#
+            + #"(?<![\p{L}\p{M}\p{N}])'[^'\n]*'(?![\p{L}\p{M}\p{N}])"#
+        guard let quoteRegex = try? NSRegularExpression(pattern: quotePattern) else { return nil }
+        let quotes = quoteRegex.matches(in: text, range: whole).compactMap { Range($0.range, in: text) }
+        // Unbalanced quoting or an isolated code operator may introduce a
+        // larger literal expression. In that case retain the existing fallback.
+        var quoteIndex = 0
+        for index in text.indices {
+            while quoteIndex < quotes.count, quotes[quoteIndex].upperBound <= index { quoteIndex += 1 }
+            if quoteIndex < quotes.count, quotes[quoteIndex].contains(index) { continue }
+            let character = text[index]
+            if "\"«»“”‘`".contains(character) { return nil }
+            if character == "'" || character == "’" {
+                guard index > text.startIndex, text[text.index(before: index)].isLetter else { return nil }
+            }
+        }
+
+        var ranges = quotes
+        quoteIndex = 0
+        let syntax = "/\\=+*_[{}]<>@#"
+        let outerPunctuation = CharacterSet(charactersIn: ".,;:!?()\"'«»“”‘’…")
+        for token in text.split(whereSeparator: \.isWhitespace) {
+            let range = token.startIndex..<token.endIndex
+            while quoteIndex < quotes.count, quotes[quoteIndex].upperBound <= range.lowerBound { quoteIndex += 1 }
+            let insideQuote = quoteIndex < quotes.count && quotes[quoteIndex].overlaps(range)
+            let trimmed = token.trimmingCharacters(in: outerPunctuation)
+            if !insideQuote, trimmed.count == 1, let character = trimmed.first, syntax.contains(character) {
+                return nil
+            }
+            if token.allSatisfy({ $0.isNumber || ".,".contains($0) }) { continue }
+            let mixedCase = trimmed.contains(where: \.isLowercase) && trimmed.dropFirst().contains(where: \.isUppercase)
+            let technical =
+                token.contains(where: { syntax.contains($0) })
+                || trimmed.contains(where: { ".:".contains($0) })
+                || (token.hasPrefix(".") && trimmed.contains(where: \.isLetter))
+                || mixedCase
+            if technical {
+                // For identifiers without path/URL syntax, trailing sentence
+                // punctuation is not part of the name and stays visible to ASR cleanup.
+                var end = range.upperBound
+                if !token.contains(where: { "/\\@#<>=".contains($0) }) {
+                    while end > range.lowerBound, ",;.!?…".contains(text[text.index(before: end)]) {
+                        end = text.index(before: end)
+                    }
+                }
+                if range.lowerBound < end { ranges.append(range.lowerBound..<end) }
+            }
+        }
+        guard !ranges.isEmpty else { return (text, []) }
+        ranges.sort { $0.lowerBound < $1.lowerBound }
+        var merged: [Range<String.Index>] = []
+        for range in ranges {
+            if let last = merged.last, last.overlaps(range) {
+                merged[merged.count - 1] = last.lowerBound..<max(last.upperBound, range.upperBound)
+            } else {
+                merged.append(range)
+            }
+        }
+        var masked = ""
+        var spans: [String] = []
+        var cursor = text.startIndex
+        for range in merged {
+            masked += text[cursor..<range.lowerBound]
+            masked.append(protectedMarker)
+            spans.append(String(text[range]))
+            cursor = range.upperBound
+        }
+        masked += text[cursor...]
+        return (masked, spans)
     }
 
     private static func removeFillers(_ text: String, languageCode: String?) -> String {
@@ -39,7 +130,7 @@ public struct ConservativeSpeechCleanup: Sendable {
         case nil: sounds = #"[Uu]m+|[Uu]h+|[Ee]rm|"# + russian
         default: return text
         }
-        let pattern = #"(?<![\p{L}\p{N}_'’\-])("# + sounds + #")(?![\p{L}\p{N}_'’\-])"#
+        let pattern = #"(?<![\p{L}\p{M}\p{N}_'’\-])("# + sounds + #")(?![\p{L}\p{M}\p{N}_'’\-])"#
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return text }
         var result = ""
         var cursor = text.startIndex
@@ -171,8 +262,8 @@ public struct ConservativeSpeechCleanup: Sendable {
             }.joined(separator: "|")
         guard
             let regex = try? NSRegularExpression(
-                pattern: #"(?<![\p{L}\p{N}_'’\-])(?:(?:dictation|диктовка)[:,]?[ \t]+)?((?:"#
-                    + alternatives + #"))(?![\p{L}\p{N}_'’\-])"#, options: .caseInsensitive
+                pattern: #"(?<![\p{L}\p{M}\p{N}_'’\-])(?:(?:dictation|диктовка)[:,]?[ \t]+)?((?:"#
+                    + alternatives + #"))(?![\p{L}\p{M}\p{N}_'’\-])"#, options: .caseInsensitive
             )
         else { return text }
         let matches = regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap {
@@ -263,7 +354,7 @@ public struct ConservativeSpeechCleanup: Sendable {
                         return false
                     }), matches[closeIndex].command == .closeQuote(closing),
                     text[range.upperBound..<matches[closeIndex].range.lowerBound].contains(where: {
-                        $0.isLetter || $0.isNumber
+                        $0.isLetter || $0.isNumber || $0 == protectedMarker
                     })
                 else {
                     preserveCommand()
@@ -284,7 +375,11 @@ public struct ConservativeSpeechCleanup: Sendable {
                 emittedFloor = result.count
                 closingQuoteIndex = nil
                 skipSuffix("")
-                if cursor < text.endIndex, text[cursor].isLetter || text[cursor].isNumber { result += " " }
+                if cursor < text.endIndex,
+                    text[cursor].isLetter || text[cursor].isNumber || text[cursor] == protectedMarker
+                {
+                    result += " "
+                }
             case .join(let symbol):
                 trimModelPunctuation(",")
                 skipSuffix(",.")

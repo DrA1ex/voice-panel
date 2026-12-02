@@ -36,11 +36,11 @@ let conservativeSpeechCleanupChecks: [CheckCase] = [
             "Сохранить 12.5 и 001."
         )
     },
-    CheckCase(name: "paths untouched") {
+    CheckCase(name: "paths remain intact while surrounding fillers are removed") {
         let cleanup = ConservativeSpeechCleanup(removesFillers: true, formatsSpokenCommands: true)
         try expectEqual(
             cleanup.process("Эм, /tmp/voice-panel.swift"),
-            "Эм, /tmp/voice-panel.swift"
+            "/tmp/voice-panel.swift"
         )
     },
     CheckCase(name: "code untouched") {
@@ -161,12 +161,12 @@ let conservativeSpeechCleanupChecks: [CheckCase] = [
         try expectEqual(cleanup.process("my underscore variable"), "my_variable")
         try expectEqual(cleanup.process("тест дефис файл"), "тест-файл")
         try expectEqual(cleanup.process("хештег релиз"), "#релиз")
-        try expectEqual(cleanup.process("путь /tmp запятая"), "путь /tmp запятая")
+        try expectEqual(cleanup.process("путь /tmp запятая"), "путь /tmp,")
         try expectEqual(cleanup.process("Слово точка с запятой другое"), "Слово; другое")
     },
     CheckCase(name: "Filler-only speech produces no transcript") {
         let cleanup = ConservativeSpeechCleanup(removesFillers: true, formatsSpokenCommands: true)
-        for text in ["um,", "Эм.", "э, м", "м", "Эээ эмм"] {
+        for text in ["um,", "Эм.", "э, м", "м", "Эээ эмм", "Um\n", "Эм\n\n"] {
             try expectEqual(cleanup.process(text), "")
         }
         try expectEqual(ConservativeSpeechCleanup().process("Эм."), "Эм.")
@@ -196,11 +196,11 @@ let conservativeSpeechCleanupChecks: [CheckCase] = [
         try expectEqual(cleanup.process("Hello. Exclamation mark."), "Hello!")
         try expectEqual(cleanup.process("1. запятая 2"), "1. запятая 2")
     },
-    CheckCase(name: "technical symbols fail closed") {
+    CheckCase(name: "technical symbols permit surrounding spoken formatting") {
         let cleanup = ConservativeSpeechCleanup(removesFillers: true, formatsSpokenCommands: true)
         try expectEqual(
             cleanup.process("Check 4K and C++ dictation period"),
-            "Check 4K and C++ dictation period"
+            "Check 4K and C++."
         )
     },
     CheckCase(name: "backtick code untouched") {
@@ -263,6 +263,27 @@ let conservativeSpeechCleanupChecks: [CheckCase] = [
             ("a new liner", "a new liner"),
         ] {
             try expectEqual(cleanup.process(input), expected, input)
+        }
+    },
+    CheckCase(name: "Protected spans preserve original bytes without blocking surrounding commands") {
+        let cleanup = ConservativeSpeechCleanup(removesFillers: true, formatsSpokenCommands: true, languageCode: "ru")
+        let decomposed = "cafe\u{301}_file"
+        for (input, expected) in [
+            ("Эм, открой /tmp/файл восклицательный знак", "Открой /tmp/файл!"),
+            ("visit https://example.com/a_b comma then stop", "visit https://example.com/a_b, then stop"),
+            ("say \"comma\" comma then go", "say \"comma\", then go"),
+            ("quote /tmp unquote", "\"/tmp\""),
+            ("quote hello unquote C++", "\"hello\" C++"),
+            ("Check " + decomposed + " comma yes", "Check " + decomposed + ", yes"),
+            ("Check C++. Exclamation mark.", "Check C++!"),
+            ("Check SwiftUI. Exclamation mark.", "Check SwiftUI!"),
+            ("5.5 м, потом 10 м высоты", "5.5 м, потом 10 м высоты"),
+            ("1.2 period 3", "1.2 period 3"),
+            ("comma\u{301} then go", "comma\u{301} then go"),
+            ("Say \"comma", "Say \"comma"),
+            ("a / comma b", "a / comma b"),
+        ] {
+            try expectEqual(Array(cleanup.process(input).utf8), Array(expected.utf8), input)
         }
     },
     CheckCase(name: "adjacent line and list commands") {
