@@ -1250,7 +1250,7 @@ grep -Fq 'state.finishRecognitionEngine()' "$COORDINATOR_FILE" \
     || fail "engine completion must reconcile stale pending UI bookkeeping"
 grep -Fq 'callbackCondition.wait()' "$ROOT_DIR/Sources/VoicePanelApp/Audio/AudioCaptureService.swift" \
     || fail "Stop must drain in-flight audio callbacks before closing the recognition queue"
-grep -Fq 'suspendAudioEnginePreservingPipeline()' "$ROOT_DIR/Sources/VoicePanelApp/Audio/AudioCaptureService.swift" \
+grep -Fq 'suspendAudioInputPreservingPipeline()' "$ROOT_DIR/Sources/VoicePanelApp/Audio/AudioCaptureService.swift" \
     || fail "input-device handoff must drain callbacks without resetting captured audio"
 grep -Fq 'chunkPipeline.inputChanged()' "$ROOT_DIR/Sources/VoicePanelApp/Audio/AudioCaptureService.swift" \
     || fail "input-device handoff must flush the current recognition tail"
