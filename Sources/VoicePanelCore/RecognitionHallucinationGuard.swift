@@ -45,6 +45,10 @@ public struct RecognitionHallucinationGuard: Sendable {
             return "too much text for a very short speech fragment"
         }
 
+        if hasImplausibleShortSpeechRate(text, duration: speechDuration) {
+            return "implausibly long word or phrase for a very short speech fragment"
+        }
+
         let nonWhitespaceCount = text.filter { !$0.isWhitespace }.count
         if speechDuration > 0, nonWhitespaceCount >= 24,
             Double(nonWhitespaceCount) / speechDuration > 55
@@ -97,12 +101,19 @@ public struct RecognitionHallucinationGuard: Sendable {
             return result
         }
         let retained = result.segments.filter { segment in
-            guard isKnownArtifact(tokens(segment.text)),
-                chunk.sampleRate.isFinite, chunk.sampleRate > 0,
+            guard chunk.sampleRate.isFinite, chunk.sampleRate > 0,
                 segment.startTime.isFinite, segment.endTime.isFinite,
                 segment.startTime >= 0, segment.endTime > segment.startTime,
                 segment.startTime < chunk.duration
             else { return true }
+            let knownArtifact = isKnownArtifact(tokens(segment.text))
+            // Timestamped hallucinations need not match a known phrase. Only
+            // use the short-rate rule for a complete in-bounds interval, and
+            // require low acoustic signal throughout that interval below.
+            let implausibleRate =
+                segment.endTime <= chunk.duration
+                && hasImplausibleShortSpeechRate(segment.text, duration: segment.endTime - segment.startTime)
+            guard knownArtifact || implausibleRate else { return true }
             let lower = Int((segment.startTime * chunk.sampleRate).rounded(.down))
             let upper = Int((min(segment.endTime, chunk.duration) * chunk.sampleRate).rounded(.up))
             return !isLowSignal(
@@ -125,9 +136,18 @@ public struct RecognitionHallucinationGuard: Sendable {
     ) -> String? {
         let filtered = filteringLowSignalArtifacts(from: result, chunk: chunk, configuration: configuration)
         if filtered.text != result.text || filtered.segments.count != result.segments.count {
-            return "typical hallucination phrase over low-level audio"
+            return "unsupported transcript segment over low-level audio"
         }
         return rejectionReason(for: result.text, chunk: chunk, configuration: configuration)
+    }
+
+    private func hasImplausibleShortSpeechRate(_ text: String, duration: TimeInterval) -> Bool {
+        // Catch long single-word hallucinations without requiring five tokens
+        // or 24 characters. Keep the threshold deliberately high; do not
+        // infer a language mismatch or reject ordinary short technical terms.
+        guard duration.isFinite, duration > 0, duration <= 0.35 else { return false }
+        let letters = text.filter(\.isLetter).count
+        return letters >= 12 && Double(letters) / duration > 80
     }
 
     private func tokens(_ text: String) -> [String] {

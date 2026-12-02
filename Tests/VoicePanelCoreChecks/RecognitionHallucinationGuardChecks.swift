@@ -31,6 +31,44 @@ let recognitionHallucinationGuardChecks: [CheckCase] = [
             try expectEqual(reason, nil)
         }
     },
+    CheckCase(name: "Short hesitation cannot support a long hallucinated word") {
+        let policy = RecognitionHallucinationGuard()
+        let chunk = AudioChunk(
+            samples: Array(repeating: 0.1, count: 100),
+            sampleRate: 100, boundaryReason: .stopped,
+            speechRange: 20..<30, speechEvidenceAnalyzed: true)
+        let enabled = RecognitionHallucinationGuard.Configuration(isEnabled: true)
+        try expect(
+            policy.rejectionReason(for: "internationalization", chunk: chunk, configuration: enabled) != nil,
+            "a long word cannot fit in a 100 ms speech fragment")
+        try expectEqual(policy.rejectionReason(for: "Qwen", chunk: chunk, configuration: enabled), nil)
+        try expectEqual(
+            policy.rejectionReason(for: "internationalization", chunk: chunk, configuration: .disabled), nil)
+        try expectEqual(
+            policy.rejectionReason(
+                for: "Проверяем internationalization", chunk: artifactChunk(Array(repeating: 0.1, count: 300)),
+                configuration: enabled), nil)
+    },
+    CheckCase(name: "Whisper removes an implausibly dense quiet tail independently") {
+        let real = artifactSegment("Проверяем запись.", start: 0, end: 1)
+        let fake = artifactSegment("internationalization", start: 1, end: 1.1)
+        let result = artifactResult([real, fake])
+        let policy = RecognitionHallucinationGuard()
+        let enabled = RecognitionHallucinationGuard.Configuration(isEnabled: true)
+        let quietTail = artifactChunk(Array(repeating: 0.1, count: 100) + Array(repeating: 0.0001, count: 100))
+        let filtered = policy.filteringLowSignalArtifacts(from: result, chunk: quietTail, configuration: enabled)
+        try expectEqual(filtered.text, real.text)
+        try expectEqual(filtered.segments, [real])
+        try expectEqual(
+            policy.filteringLowSignalArtifacts(
+                from: result, chunk: artifactChunk(Array(repeating: 0.1, count: 200)), configuration: enabled), result)
+        try expectEqual(
+            policy.filteringLowSignalArtifacts(from: result, chunk: quietTail, configuration: .disabled), result)
+        let outOfBounds = artifactResult([real, artifactSegment("internationalization", start: 1.9, end: 2.01)])
+        try expectEqual(
+            policy.filteringLowSignalArtifacts(
+                from: outOfBounds, chunk: quietTail, configuration: enabled), outOfBounds)
+    },
     CheckCase(name: "Hallucination guard rejects repeated token loops") {
         let chunk = AudioChunk(
             samples: Array(repeating: 0.1, count: 500),
