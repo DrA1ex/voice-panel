@@ -75,12 +75,47 @@ let recognitionHallucinationGuardChecks: [CheckCase] = [
             sampleRate: 100,
             boundaryReason: .silence
         )
-        let reason = RecognitionHallucinationGuard().rejectionReason(
-            for: "hello hello hello hello hello hello",
-            chunk: chunk,
-            configuration: .init(isEnabled: true)
-        )
-        try expect(reason != nil, "a long repeated token loop should be rejected")
+        let policy = RecognitionHallucinationGuard()
+        let enabled = RecognitionHallucinationGuard.Configuration(isEnabled: true)
+        let repeated = Array(repeating: "hello", count: 64).joined(separator: " ")
+        try expect(policy.rejectionReason(for: repeated, chunk: chunk, configuration: enabled) != nil,
+            "a long repeated token loop should be rejected if it cannot be trimmed")
+        try expectEqual(policy.trimmingRepetitionTail(from: repeated, configuration: enabled), "hello")
+        try expectEqual(
+            policy.rejectionReason(for: "hello hello hello hello hello hello", chunk: chunk, configuration: enabled),
+            nil)
+    },
+    CheckCase(name: "Hex-inspired repetition threshold preserves prefix and one copy") {
+        let policy = RecognitionHallucinationGuard()
+        let enabled = RecognitionHallucinationGuard.Configuration(isEnabled: true)
+        for (size, copies) in [(1, 64), (2, 32), (4, 16), (8, 8), (20, 8), (30, 7), (48, 4), (128, 4)] {
+            let block = (0..<size).map { "word\($0)" }.joined(separator: " ")
+            let before = "Проверка. " + Array(repeating: block, count: copies - 1).joined(separator: " ")
+            let loop = "Проверка. " + Array(repeating: block, count: copies).joined(separator: " ")
+            try expectEqual(policy.trimmingRepetitionTail(from: before, configuration: enabled), before)
+            try expectEqual(policy.trimmingRepetitionTail(from: loop, configuration: enabled), "Проверка. " + block)
+            try expectEqual(policy.trimmingRepetitionTail(from: loop + " continue", configuration: enabled),
+                loop + " continue")
+            try expectEqual(policy.trimmingRepetitionTail(from: loop, configuration: .disabled), loop)
+        }
+        let no = "нет, нет, нет, нет, нет, нет"
+        try expectEqual(policy.trimmingRepetitionTail(from: no, configuration: enabled), no)
+    },
+    CheckCase(name: "Whisper uses verified subword evidence and discards stale timings after trim") {
+        let policy = RecognitionHallucinationGuard()
+        let enabled = RecognitionHallucinationGuard.Configuration(isEnabled: true)
+        let pieces = ["Проверка."] + Array(repeating: [" long", "word"], count: 32).flatMap { $0 }
+        let segment = WhisperSegmentEvidence(
+            text: pieces.joined(), startTime: 0, endTime: 2, noSpeechProbability: 0,
+            tokens: pieces.map { WhisperTokenEvidence(text: $0, startTime: nil, endTime: nil, probability: 0.9) })
+        let source = artifactResult([segment])
+        let trimmed = policy.trimmingRepetitionTail(from: source, configuration: enabled)
+        try expectEqual(trimmed.text, "Проверка. longword")
+        try expectEqual(trimmed.segments, [])
+        try expectEqual(trimmed.detectedLanguage, source.detectedLanguage)
+        try expectEqual(policy.trimmingRepetitionTail(from: source, configuration: .disabled), source)
+        let mismatched = artifactResult([segment], text: "другая речь")
+        try expectEqual(policy.trimmingRepetitionTail(from: mismatched, configuration: enabled), mismatched)
     },
     CheckCase(name: "Hallucination guard detects standalone gratitude and Russian subtitle credits over quiet audio") {
         let guardPolicy = RecognitionHallucinationGuard()
@@ -88,7 +123,8 @@ let recognitionHallucinationGuardChecks: [CheckCase] = [
         for text in [
             "Thank you.", "THANK YOU!", "Спасибо за просмотр!",
             "Субтитры подготовил Иван Иванов", "Редактор субтитров А. Синецкая",
-            "Корректор А. Егорова",
+            "Корректор А. Егорова", "Продолжение следует...", "Субтитры делал DimaTorzok",
+            "Субтитры создавались сообществом Amara.org",
         ] {
             try expect(
                 guardPolicy.rejectionReason(for: text, chunk: quiet, configuration: .init(isEnabled: true)) != nil,

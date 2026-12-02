@@ -84,7 +84,10 @@ final class GigaAMRecognitionEngine: RecognitionEngine, @unchecked Sendable {
             publishMetrics(chunk: chunk, processingDuration: elapsed, queueDepth: pendingCount)
             guard generation == workGeneration, active else { return }
             switch result {
-            case .success(let text):
+            case .success(let rawText):
+                let text = self.hallucinationGuard.trimmingRepetitionTail(
+                    from: rawText, configuration: self.hallucinationGuardConfiguration
+                )
                 if !text.isEmpty,
                     let reason = self.hallucinationGuard.rejectionReason(
                         for: text,

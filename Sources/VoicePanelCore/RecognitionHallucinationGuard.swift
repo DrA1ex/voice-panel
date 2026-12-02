@@ -56,24 +56,70 @@ public struct RecognitionHallucinationGuard: Sendable {
             return "implausible text rate"
         }
 
-        if longestIdenticalTokenRun(normalized) >= 5 {
-            return "repeated token loop"
+        if trimmingRepetitionTail(from: text, configuration: configuration) != text {
+            return "repeated output tail"
         }
+        return nil
+    }
 
-        let maximumPatternLength = min(3, normalized.count / 4)
-        if maximumPatternLength >= 1 {
-            for patternLength in 1...maximumPatternLength {
-                let pattern = Array(normalized.prefix(patternLength))
-                var matched = 0
-                while matched + patternLength <= normalized.count,
-                    Array(normalized[matched..<(matched + patternLength)]) == pattern
-                {
-                    matched += patternLength
-                }
-                if matched >= 8, Double(matched) / Double(normalized.count) >= 0.8 {
-                    return "repeated phrase loop"
-                }
+    /// Post-decode equivalent of a conservative repetition stop: preserve
+    /// the non-repeating prefix and one copy of the loop. Never trim a
+    /// mid-sentence repetition followed by other words.
+    public func trimmingRepetitionTail(from text: String, configuration: Configuration) -> String {
+        guard configuration.isEnabled else { return text }
+        let words = text.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+        guard let cutoff = repetitionCutoff(words.map { $0.lowercased() }) else { return text }
+        return String(text[..<words[cutoff].startIndex]).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Whisper exposes token text, not the decoder's token-id stream. Use
+    /// that evidence only if its concatenation reproduces the transcript;
+    /// otherwise apply the same conservative test to whole words.
+    public func trimmingRepetitionTail(
+        from result: WhisperTranscriptionResult, configuration: Configuration
+    ) -> WhisperTranscriptionResult {
+        guard configuration.isEnabled else { return result }
+        let pieces = result.tokens.map(\.text)
+        let normalized = TranscriptTextNormalizer.normalize(result.text)
+        let trimmed: String
+        if !pieces.isEmpty, pieces.allSatisfy({ !$0.isEmpty }),
+            TranscriptTextNormalizer.normalize(pieces.joined()) == normalized,
+            let cutoff = repetitionCutoff(pieces)
+        {
+            trimmed = TranscriptTextNormalizer.normalize(pieces.prefix(cutoff).joined())
+        } else {
+            trimmed = trimmingRepetitionTail(from: result.text, configuration: configuration)
+        }
+        guard trimmed != result.text else { return result }
+        // Do not attach stale timestamps or token evidence to truncated text.
+        return WhisperTranscriptionResult(
+            text: trimmed, segments: [], detectedLanguage: result.detectedLanguage,
+            inferenceDuration: result.inferenceDuration
+        )
+    }
+
+    private func repetitionCutoff<Unit: Equatable>(_ units: [Unit]) -> Int? {
+        // Reference: transcribe.cpp 762cd9f, repetition guard stop bar.
+        // Eight copies, at least 64 units, tapering to four copies for
+        // long blocks. No weaker budget-stop bar: our engines don't expose
+        // reliable decoder budget/EOS status to this post-decode filter.
+        let maximumBlock = min(128, units.count / 4)
+        guard maximumBlock > 0 else { return nil }
+        for block in 1...maximumBlock {
+            let span = min(max(8 * block, 64), 192)
+            let copies = max(4, (span + block - 1) / block)
+            let required = copies * block
+            guard required <= units.count else { continue }
+            let start = units.count - required
+            guard (start + block..<units.count).allSatisfy({ units[$0] == units[$0 - block] })
+            else { continue }
+            var end = units.count
+            while end >= 2 * block,
+                units[(end - block)..<end].elementsEqual(units[(end - 2 * block)..<(end - block)])
+            {
+                end -= block
             }
+            return end
         }
         return nil
     }
@@ -138,6 +184,9 @@ public struct RecognitionHallucinationGuard: Sendable {
         if filtered.text != result.text || filtered.segments.count != result.segments.count {
             return "unsupported transcript segment over low-level audio"
         }
+        if trimmingRepetitionTail(from: result, configuration: configuration).text != result.text {
+            return "repeated output tail"
+        }
         return rejectionReason(for: result.text, chunk: chunk, configuration: configuration)
     }
 
@@ -158,13 +207,16 @@ public struct RecognitionHallucinationGuard: Sendable {
         let phrase = words.joined(separator: " ")
         if [
             "thank you", "thanks", "thanks for watching", "thank you for watching",
-            "спасибо", "спасибо за просмотр", "спасибо за внимание",
+            "спасибо", "спасибо за просмотр", "спасибо за внимание", "продолжение следует",
+            "subtitles by the amara org community",
         ].contains(phrase) {
             return true
         }
         return phrase.hasPrefix("субтитры подготовил ")
             || phrase.hasPrefix("субтитры подготовила ")
             || phrase.hasPrefix("субтитры сделал ")
+            || phrase.hasPrefix("субтитры делал ")
+            || phrase.hasPrefix("субтитры создавались сообществом ")
             || phrase.hasPrefix("субтитры создал ")
             || phrase.hasPrefix("редактор субтитров ")
             || phrase.hasPrefix("корректор ")
@@ -194,21 +246,5 @@ public struct RecognitionHallucinationGuard: Sendable {
             start = end
         }
         return true
-    }
-
-    private func longestIdenticalTokenRun(_ tokens: [String]) -> Int {
-        var longest = 0
-        var current = 0
-        var previous: String?
-        for token in tokens {
-            if token == previous {
-                current += 1
-            } else {
-                previous = token
-                current = 1
-            }
-            longest = max(longest, current)
-        }
-        return longest
     }
 }

@@ -52,11 +52,15 @@ struct WhisperBenchmarkPassAccumulator {
         appliesPresentationHallucinationGuard: Bool,
         hallucinationGuardConfiguration: RecognitionHallucinationGuard.Configuration
     ) -> WhisperBenchmarkChunkRecognitionState {
-        let text = classified.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawText = classified.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = appliesPresentationHallucinationGuard
+            ? RecognitionHallucinationGuard().trimmingRepetitionTail(
+                from: rawText, configuration: hallucinationGuardConfiguration)
+            : rawText
         if let rejectionReason = classified.rejectionReason {
             clearContinuity()
             rejectedResultCount += 1
-            return .rejected(text: text, reason: rejectionReason.rawValue)
+            return .rejected(text: rawText, reason: rejectionReason.rawValue)
         }
         if text.isEmpty {
             clearContinuity()

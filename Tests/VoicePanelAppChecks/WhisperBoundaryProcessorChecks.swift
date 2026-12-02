@@ -1037,11 +1037,45 @@ private func checkLowSignalArtifactsPreserveRealSpeechAndRejectedEvidence() asyn
         "hallucination guard did not request native segment boundaries")
 }
 
+private func checkRepetitionTrimPreservesPrefixAndBreaksRepairContinuity() async throws {
+    let repeated = "Проверка. " + Array(repeating: "hello", count: 64).joined(separator: " ")
+    let raw = evidenceResult(repeated)
+    let next = evidenceResult("Next independent sentence")
+    let recorder = InferenceRecorder([.success(raw), .success(next)])
+    let processor = WhisperBoundaryProcessor(
+        configuration: configuration(strategy: .contextualRetry),
+        languageCode: "ru",
+        hallucinationGuardConfiguration: .init(isEnabled: true),
+        transcribe: { samples, language, configuration, prompt, metadata in
+            try await recorder.transcribe(
+                samples: samples, languageCode: language,
+                configuration: configuration, initialPrompt: prompt, metadataLevel: metadata)
+        })
+    let output = await processor.process(
+        chunk: chunk(boundaryReason: .maximumDuration), sequence: 0)
+    try require(output.revisions.map(\.text) == ["Проверка. hello"], "repetition discarded the useful prefix")
+    try require(output.trimmedRepetition, "repetition trim was not reported")
+    try require(output.baseline?.segments.isEmpty == true, "trim kept unrelated timing evidence")
+    let nextOutput = await processor.process(chunk: chunk(boundaryReason: .stopped), sequence: 1)
+    try require(nextOutput.revisions.map(\.text) == [next.text], "next chunk did not remain independent")
+    let calls = await recorder.requests
+    try require(calls.count == 2, "trimmed loop contaminated boundary repair")
+
+    var accumulator = WhisperBenchmarkPassAccumulator()
+    let state = accumulator.consume(
+        WhisperBenchmarkChunkClassification(text: repeated),
+        chunk: chunk(boundaryReason: .stopped),
+        appliesPresentationHallucinationGuard: true,
+        hallucinationGuardConfiguration: .init(isEnabled: true))
+    try require(state == .accepted("Проверка. hello"), "benchmark did not preserve the useful prefix")
+}
+
 @main
 private struct WhisperBoundaryProcessorChecksMain {
     static func main() async {
         do {
             try await checkLowSignalArtifactsPreserveRealSpeechAndRejectedEvidence()
+            try await checkRepetitionTrimPreservesPrefixAndBreaksRepairContinuity()
             try await checkStandardUsesOneIndependentBaseline()
             try await checkContextualRetryIsGatedAndRevisesSameSegment()
             try await checkRejectedAndFailedAlternativesReturnExactBaseline()
