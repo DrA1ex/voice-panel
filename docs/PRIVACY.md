@@ -53,6 +53,21 @@ For verified PCM WAV benchmark fixtures, the export may also contain the
 source file's SHA-256 checksum. Verification reads the same bounded in-memory
 bytes used for decoding and does not create an audio copy on disk.
 
+Both **Keep microphone open between dictations** and its optional pre-press
+buffer are off by default. When enabled, the existing microphone can remain
+open for 10 seconds after a normal raw recording stop when voice processing is not requested (checked by the 250 ms
+liveness timer). Without the second opt-in, idle PCM is discarded immediately.
+With pre-press buffering enabled, a bounded in-memory ring retains recent PCM
+and only up to 200 ms before the next accepted hot-key press is included in
+recognition, plus any buffered audio after the press. The ring is cleared on
+expiry, cancellation, input change, sleep/wake, permission loss, disable, and
+quit. Idle ring PCM is never sent to debug-recording or history-audio callbacks
+or written to disk. Ring-adopted audio is recognition-only, including audio
+buffered after the press but before capture ownership transfers. Debug WAV and
+encrypted history retry audio may therefore omit the opening of a warm
+recording. Delayed live buffers are also sliced at the request time before recording callbacks; text produced from explicitly included pre-press audio is
+handled like other dictated text.
+
 **Save microphone recordings for debugging** is off by default. If enabled in
 the audio debugging section of History settings, each microphone recording is
 saved as a continuous 16 kHz mono WAV, including pauses, under:

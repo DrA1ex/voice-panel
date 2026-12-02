@@ -231,7 +231,7 @@ final class ModelBenchmarkRunner: ObservableObject {
     private let inputDeviceMonitor = AudioInputDeviceMonitor()
     private var recordedSamples: [Float] = []
     private var sourceAudioSHA256: String?
-    private let benchmarkOperation = BenchmarkOperation()
+    private let benchmarkOperation: BenchmarkOperation
     private var inputReconnectTask: Task<Void, Never>?
     private var inputRecoveryID = UUID()
     private var sampleRecordingSettings: AppSettings?
@@ -249,7 +249,11 @@ final class ModelBenchmarkRunner: ObservableObject {
         !recordedSamples.isEmpty
     }
 
-    init(monitorsAudioInputDevices: Bool = true) {
+    init(coordinator: TranscriptionCoordinator, monitorsAudioInputDevices: Bool = true) {
+        benchmarkOperation = BenchmarkOperation(
+            acquire: { coordinator.beginBenchmarkAdmission() },
+            release: { coordinator.endBenchmarkAdmission($0) }
+        )
         guard monitorsAudioInputDevices else { return }
         inputDeviceMonitor.onChange = { [weak self] event in
             Task { @MainActor in
@@ -264,7 +268,7 @@ final class ModelBenchmarkRunner: ObservableObject {
         environment: RecognitionValidationEnvironment
     ) {
         guard !isRunning, !benchmarkOperation.isActive else { return }
-        cancel()
+        guard reserveOperation() else { return }
 
         let selectedDeviceID = validatedInputSelection(settings: settings)
         let vadConfiguration = settings.makeVADConfiguration()
@@ -308,7 +312,6 @@ final class ModelBenchmarkRunner: ObservableObject {
                 self.showsDeterminateProgress = false
                 self.sampleRecordingSettings = nil
                 self.inputReconnectTask?.cancel()
-                self.inputReconnectTask = nil
             } catch is CancellationError {
                 if self.runID == currentRunID {
                     self.resetAfterCancellation()
@@ -327,7 +330,6 @@ final class ModelBenchmarkRunner: ObservableObject {
                     self.errorMessage = error.localizedDescription
                     self.sampleRecordingSettings = nil
                     self.inputReconnectTask?.cancel()
-                    self.inputReconnectTask = nil
                 }
             }
         }
@@ -335,7 +337,7 @@ final class ModelBenchmarkRunner: ObservableObject {
 
     func importSample(at url: URL) {
         guard !isRunning, !benchmarkOperation.isActive else { return }
-        cancel()
+        guard reserveOperation() else { return }
 
         let currentRunID = UUID()
         runID = currentRunID
@@ -398,7 +400,7 @@ final class ModelBenchmarkRunner: ObservableObject {
         guard hasRecordedSample, !isRunning, !benchmarkOperation.isActive,
             settings.recognitionBackend == .whisper
         else { return }
-        cancel()
+        guard reserveOperation() else { return }
 
         let samples = recordedSamples
         let currentRunID = UUID()
@@ -544,7 +546,7 @@ final class ModelBenchmarkRunner: ObservableObject {
         guard !isRunning, !benchmarkOperation.isActive,
             settings.recognitionBackend != .appleSpeech
         else { return }
-        cancel()
+        guard reserveOperation() else { return }
 
         let finalization = RecognitionBenchmarkFinalization(
             pipelineValidation: mode == .pipelineValidation,
@@ -991,7 +993,6 @@ final class ModelBenchmarkRunner: ObservableObject {
         stopRecordingRequested = false
         benchmarkOperation.cancel()
         inputReconnectTask?.cancel()
-        inputReconnectTask = nil
         sampleRecordingSettings = nil
         capture.stop(flushFinalChunk: false)
         capture.onAudioBuffer = nil
@@ -1001,6 +1002,15 @@ final class ModelBenchmarkRunner: ObservableObject {
         } else {
             isRunning = false
         }
+    }
+
+    private func reserveOperation() -> Bool {
+        guard benchmarkOperation.reserve() else {
+            errorMessage = "Another recognition operation is active. Try again after it completes."
+            return false
+        }
+        stopSamplePlayback(updateStatus: false)
+        return true
     }
 
     private func startOperation(
@@ -1016,8 +1026,18 @@ final class ModelBenchmarkRunner: ObservableObject {
                 self.isRunning = false
             },
             operation: { [weak self] in
-                guard let self, self.runID == currentRunID, !Task.isCancelled else { return }
-                await operation()
+                guard let self else { return }
+                if self.runID == currentRunID, !Task.isCancelled {
+                    await operation()
+                }
+                self.inputReconnectTask?.cancel()
+                await self.inputReconnectTask?.value
+                self.inputReconnectTask = nil
+                self.sampleRecordingSettings = nil
+                if self.capture.hasActiveSession {
+                    self.capture.stop(flushFinalChunk: false)
+                }
+                self.capture.onAudioBuffer = nil
             }
         )
     }

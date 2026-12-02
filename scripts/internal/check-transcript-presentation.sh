@@ -17,6 +17,7 @@ CORE_OBJECTS=("$CORE_BIN_DIR"/VoicePanelCore.build/*.swift.o)
     -I "$CORE_BIN_DIR/Modules" \
     "$ROOT_DIR/Sources/VoicePanelApp/Recognition/RecognitionEngine.swift" \
     "$ROOT_DIR/Sources/VoicePanelApp/App/AppState.swift" \
+    "$ROOT_DIR/Sources/VoicePanelApp/App/LocalTranscriptionService.swift" \
     "$ROOT_DIR/Sources/VoicePanelApp/UI/WindowDisplayLinkDriver.swift" \
     "$ROOT_DIR/Sources/VoicePanelApp/UI/TranscriptScrollCoordinator.swift" \
     "$ROOT_DIR/Sources/VoicePanelApp/UI/TranscriptTextViewport.swift" \

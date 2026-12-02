@@ -102,6 +102,10 @@ private struct TranscriptPresentationChecks {
     static func main() async throws {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.prohibited)
+        try checkExclusiveRecognitionAdmission()
+        try checkAdmissionBeforeCaptureHandoff()
+        try checkPrivateLocalImportResult()
+        try await checkLocalServiceAdmission()
         try checkDraftAndFinalLifetime()
         try checkCallbackOrderingAndReset()
         try checkContinuousFinalAcknowledgement()
@@ -116,7 +120,7 @@ private struct TranscriptPresentationChecks {
         try checkVocabularyLearningLifetime()
         try checkScriptVocabularyIsolation()
         try checkQueuedResultDeliverySnapshot()
-        print("All 14 native transcript presentation checks passed.")
+        print("All 18 native transcript presentation checks passed.")
     }
 
     @MainActor
@@ -286,6 +290,226 @@ private struct TranscriptPresentationChecks {
         state.editableText = "Try SwiftUI today"
         try require(state.requestVocabularyReview(enabled: true)?.canonical == "SwiftUI", "Next session lost learning")
         print("PASS  Script review and restoration cannot produce vocabulary mappings")
+    }
+
+    @MainActor
+    private static func checkExclusiveRecognitionAdmission() throws {
+        let state = AppState()
+        for phase: AppState.Phase in [.preparing, .listening, .stopping, .finalizing, .monitoring] {
+            state.phase = phase
+            try require(state.reserveRecognitionAdmission() == nil, "admitted during active recognition")
+        }
+        guard let cleanup = state.reserveRecognitionAdmission(forCleanup: true) else {
+            throw PresentationCheckFailure.failed("active operation could not retain cleanup admission")
+        }
+        state.phase = .failed
+        try require(!state.canStartRecording, "failure presentation released native cleanup")
+        try require(state.releaseRecognitionAdmission(cleanup), "drained cleanup could not release")
+        state.phase = .monitoring
+        try require(state.reserveRecognitionAdmission() == nil, "admitted during microphone test")
+        state.phase = .idle
+        guard let first = state.reserveRecognitionAdmission() else {
+            throw PresentationCheckFailure.failed("idle owner could not reserve recognition")
+        }
+        try require(!state.canStartRecording, "recording enabled while another owner held admission")
+        try require(state.reserveRecognitionAdmission() == nil, "admitted a concurrent operation")
+        state.phase = .cancelled
+        state.resetForNewSession()
+        state.phase = .idle
+        try require(!state.canStartRecording, "UI reset released live admission")
+        try require(!state.releaseRecognitionAdmission(UUID()), "unrelated ID released recognition")
+        try require(state.releaseRecognitionAdmission(first), "matching owner could not release")
+        guard let second = state.reserveRecognitionAdmission() else {
+            throw PresentationCheckFailure.failed("drained owner did not permit next operation")
+        }
+        try require(!state.releaseRecognitionAdmission(first), "stale completion released new owner")
+        try require(state.releaseRecognitionAdmission(second), "second owner could not release")
+        try require(state.canStartRecording, "recording was not restored after release")
+    }
+
+    @MainActor
+    private static func checkAdmissionBeforeCaptureHandoff() throws {
+        let state = AppState()
+        var closeCount = 0
+        var tokenAtClose: UUID?
+        func closeIdleCapture() {
+            closeCount += 1
+            tokenAtClose = state.exclusiveRecognitionAdmission
+        }
+        for phase: AppState.Phase in [.preparing, .listening, .monitoring, .stopping, .finalizing] {
+            state.phase = phase
+            try require(
+                state.reserveRecognitionAdmission(onAdmitted: closeIdleCapture) == nil,
+                "active recognition admitted a capture handoff"
+            )
+        }
+        try require(closeCount == 0, "rejected admission closed idle capture")
+        state.phase = .idle
+        guard let token = state.reserveRecognitionAdmission(onAdmitted: closeIdleCapture) else {
+            throw PresentationCheckFailure.failed("idle capture handoff was not admitted")
+        }
+        try require(closeCount == 1, "admitted handoff did not synchronously close once")
+        try require(tokenAtClose == token, "capture closed before exclusive admission was held")
+        try require(!state.canStartRecording, "independent capture could start without exclusivity")
+        try require(
+            state.reserveRecognitionAdmission(onAdmitted: closeIdleCapture) == nil,
+            "busy capture handoff admitted a second operation"
+        )
+        try require(closeCount == 1, "busy reservation closed capture again")
+        try require(state.releaseRecognitionAdmission(token), "completed handoff could not release")
+        guard let next = state.reserveRecognitionAdmission(onAdmitted: closeIdleCapture) else {
+            throw PresentationCheckFailure.failed("next handoff rejected after drain")
+        }
+        try require(closeCount == 2 && tokenAtClose == next, "next handoff did not close under its own token")
+        try require(!state.releaseRecognitionAdmission(token), "stale completion released next handoff")
+        try require(state.releaseRecognitionAdmission(next), "next completed handoff could not release")
+        print("PASS  Capture handoff follows successful exclusive recognition admission")
+    }
+
+    @MainActor
+    private static func checkPrivateLocalImportResult() throws {
+        let visible = AppState()
+        visible.finalizeResult(processedText: "previous rewritten", preOutputScriptText: "previous original")
+        visible.restorePreOutputScriptText()
+        visible.phase = .idle
+        visible.discardTranscriptContent()
+        visible.editableText = "previous unrelated transcript"
+        let previousDeliverySnapshot = visible.resultDeliverySnapshot
+        guard let admission = visible.reserveRecognitionAdmission() else {
+            throw PresentationCheckFailure.failed("could not reserve local import")
+        }
+        var outcomes: [LocalTranscriptionOutcome] = []
+        let session = LocalFileTranscriptionSession(
+            id: UUID(), admissionID: admission, completion: { outcomes.append($0) }
+        )
+        session.state.phase = .finalizing
+        session.state.applyRecognitionUpdate(update(id: UUID(), sequence: 0, text: "private audio text"))
+        try require(session.state.combinedTranscript == "private audio text", "private result was lost")
+        try require(visible.combinedTranscript.isEmpty, "local text appeared in public state")
+        try require(session.beginTermination(.completed("private audio text")), "termination was not started")
+        try require(session.state.combinedTranscript.isEmpty, "private working transcript was retained")
+        try require(outcomes.isEmpty, "completion escaped before drain")
+        try require(!visible.canStartRecording, "termination released the recognition lease")
+        try require(!session.beginTermination(.cancelled), "cancellation started another drain")
+        session.completeAfterDrain(releasing: visible)
+        session.completeAfterDrain(releasing: visible)
+        try require(visible.canStartRecording, "drained lease did not release")
+        try require(!session.beginTermination(.failed), "completed request restarted termination")
+        try require(outcomes == [.cancelled], "cancelled private result escaped or completed twice")
+
+        guard let nextAdmission = visible.reserveRecognitionAdmission() else {
+            throw PresentationCheckFailure.failed("next local import was blocked after drain")
+        }
+        let next = LocalFileTranscriptionSession(
+            id: UUID(), admissionID: nextAdmission, completion: { outcomes.append($0) }
+        )
+        try require(next.beginTermination(.completed("new private result")), "new completion was rejected")
+        session.completeAfterDrain(releasing: visible)
+        try require(!visible.canStartRecording, "stale result released the new admission")
+        next.completeAfterDrain(releasing: visible)
+        try require(outcomes == [.cancelled, .completed("new private result")], "new result was not delivered once")
+        try require(visible.combinedTranscript.isEmpty, "successful local result leaked into public state")
+        try require(visible.resultTextForHistory == "previous unrelated transcript", "private result reached history")
+        try require(
+            visible.resultDeliverySnapshot == previousDeliverySnapshot,
+            "private completion changed the previous byte-exact delivery snapshot"
+        )
+        try require(visible.preOutputScriptText == nil, "private result exposed script review")
+        try require(!visible.canReviewVocabularyCorrection, "private result exposed a learning baseline")
+        try require(visible.requestVocabularyReview(enabled: true) == nil, "private result proposed vocabulary")
+    }
+
+    @MainActor
+    private static func checkLocalServiceAdmission() async throws {
+        // Real private Unix socket and production service adapter, with a
+        // controllable owner in place of native ASR. No real user socket or
+        // audio file is touched.
+        let directory = URL(fileURLWithPath: "/tmp/vp-service-\(UUID().uuidString.prefix(12))", isDirectory: true)
+        let location = LocalTranscriptionSocketLocation(directory: directory)
+        let fixture = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data([1]).write(to: fixture)
+        defer { try? FileManager.default.removeItem(at: fixture) }
+        let visible = AppState()
+        var ownerID: UUID?
+        var admission: UUID?
+        var completion: LocalTranscriptionService.Completion?
+        var starts = 0
+        var cancellations = 0
+        let service = try LocalTranscriptionService(
+            location: location,
+            canStart: { visible.canStartRecording },
+            start: { id, _, finish in
+                guard let token = visible.reserveRecognitionAdmission() else { return false }
+                ownerID = id
+                admission = token
+                completion = finish
+                starts += 1
+                return true
+            },
+            cancel: { id in
+                if ownerID == id { cancellations += 1 }
+            }
+        )
+        defer { service.stop() }
+        let token = try LocalTranscriptionSocketClient.credential(at: location)
+        let first = UUID()
+        let second = UUID()
+        func exchange(_ command: LocalTranscriptionCommand, id: UUID) async throws -> LocalTranscriptionResponse {
+            let request = LocalTranscriptionRequest(
+                credential: token, command: command, requestID: id,
+                filePath: command == .submit ? fixture.path : nil
+            )
+            return try await Task.detached {
+                try LocalTranscriptionSocketClient.exchange(request, at: location)
+            }.value
+        }
+
+        visible.phase = .listening
+        let busy = try await exchange(.submit, id: first)
+        try require(busy.status == .busy && starts == 0, "external request preempted dictation")
+        visible.phase = .idle
+        let accepted = try await exchange(.submit, id: first)
+        try require(accepted.status == .accepted && starts == 1, "idle request not admitted")
+        let wrongCancel = try await exchange(.cancel, id: second)
+        try require(wrongCancel.status == .notFound && cancellations == 0, "wrong ID cancelled active owner")
+        let cancel = try await exchange(.cancel, id: first)
+        let repeatCancel = try await exchange(.cancel, id: first)
+        try require(cancel.status == .cancelling && repeatCancel.status == .cancelling, "cancel lost pending state")
+        try require(cancellations == 1, "native cancellation requested more than once")
+        let stillBusy = try await exchange(.submit, id: second)
+        try require(stillBusy.status == .busy && !visible.canStartRecording, "cancel released live admission")
+
+        guard let firstAdmission = admission, let firstCompletion = completion else {
+            throw PresentationCheckFailure.failed("fake owner lost active request")
+        }
+        try require(visible.releaseRecognitionAdmission(firstAdmission), "first drain did not release owner")
+        firstCompletion(.completed("private late result"))
+        let cancelled = try await exchange(.status, id: first)
+        try require(cancelled.status == .cancelled && cancelled.text == nil, "cancelled text escaped over socket")
+
+        let next = try await exchange(.submit, id: second)
+        try require(next.status == .accepted && starts == 2, "next request was not admitted after drain")
+        guard let secondAdmission = admission, let secondCompletion = completion else {
+            throw PresentationCheckFailure.failed("fake owner lost second request")
+        }
+        service.stop()
+        try require(cancellations == 2 && !visible.canStartRecording, "service stop released live owner")
+        try require(visible.releaseRecognitionAdmission(secondAdmission), "stopped owner did not drain")
+        secondCompletion(.completed("private stopped result"))
+        try require(visible.combinedTranscript.isEmpty, "service result was published to UI")
+
+        let deadline = Date().addingTimeInterval(4)
+        while Date() < deadline {
+            if !FileManager.default.fileExists(atPath: location.socket.path),
+                !FileManager.default.fileExists(atPath: location.credential.path)
+            {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try require(!FileManager.default.fileExists(atPath: location.socket.path), "service left its listener behind")
+        try require(!FileManager.default.fileExists(atPath: location.credential.path), "service leaked credential")
+        try FileManager.default.removeItem(at: directory)
     }
 
     @MainActor

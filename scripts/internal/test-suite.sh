@@ -38,6 +38,7 @@ fi
 "$CORE_CHECKS_BIN"
 "$ROOT_DIR/scripts/internal/typecheck-diagnostics.sh"
 "$ROOT_DIR/scripts/internal/typecheck-whisper-bridge.sh"
+"$ROOT_DIR/scripts/internal/typecheck-whisper-file-import.sh"
 bash "$ROOT_DIR/scripts/internal/check-asr-benchmark.sh"
 "$ROOT_DIR/scripts/internal/typecheck-gigaam-bridge.sh"
 "$ROOT_DIR/scripts/internal/typecheck-local-onnx-bridge.sh"
