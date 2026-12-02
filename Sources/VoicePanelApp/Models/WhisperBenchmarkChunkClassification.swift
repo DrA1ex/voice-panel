@@ -56,7 +56,8 @@ struct WhisperBenchmarkPassAccumulator {
         hallucinationGuardConfiguration: RecognitionHallucinationGuard.Configuration
     ) -> WhisperBenchmarkChunkRecognitionState {
         let rawText = classified.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let text = appliesPresentationHallucinationGuard
+        let text =
+            appliesPresentationHallucinationGuard
             ? RecognitionHallucinationGuard().trimmingRepetitionTail(
                 from: rawText, configuration: hallucinationGuardConfiguration)
             : rawText

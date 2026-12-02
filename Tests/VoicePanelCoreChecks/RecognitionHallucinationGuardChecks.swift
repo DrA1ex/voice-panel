@@ -78,7 +78,8 @@ let recognitionHallucinationGuardChecks: [CheckCase] = [
         let policy = RecognitionHallucinationGuard()
         let enabled = RecognitionHallucinationGuard.Configuration(isEnabled: true)
         let repeated = Array(repeating: "hello", count: 64).joined(separator: " ")
-        try expect(policy.rejectionReason(for: repeated, chunk: chunk, configuration: enabled) != nil,
+        try expect(
+            policy.rejectionReason(for: repeated, chunk: chunk, configuration: enabled) != nil,
             "a long repeated token loop should be rejected if it cannot be trimmed")
         try expectEqual(policy.trimmingRepetitionTail(from: repeated, configuration: enabled), "hello")
         try expectEqual(
@@ -94,7 +95,8 @@ let recognitionHallucinationGuardChecks: [CheckCase] = [
             let loop = "Проверка. " + Array(repeating: block, count: copies).joined(separator: " ")
             try expectEqual(policy.trimmingRepetitionTail(from: before, configuration: enabled), before)
             try expectEqual(policy.trimmingRepetitionTail(from: loop, configuration: enabled), "Проверка. " + block)
-            try expectEqual(policy.trimmingRepetitionTail(from: loop + " continue", configuration: enabled),
+            try expectEqual(
+                policy.trimmingRepetitionTail(from: loop + " continue", configuration: enabled),
                 loop + " continue")
             try expectEqual(policy.trimmingRepetitionTail(from: loop, configuration: .disabled), loop)
         }
