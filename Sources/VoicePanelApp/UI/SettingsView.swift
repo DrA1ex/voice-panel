@@ -1075,6 +1075,13 @@ struct SettingsView: View {
                 }
             }
             .disabled(state.phase.isRecordingRelated || modelBenchmark.isRunning)
+            .onChange(of: performanceSettings.selectedInputDeviceID) { _, _ in
+                modelBenchmark.sampleInputSelectionDidChange()
+            }
+
+            Text("Sample recording uses raw microphone input, independent of macOS voice processing in General.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
 
             Button("Record Sample · 30 s max") {
                 beginPerformanceSampleRecording()
@@ -3597,11 +3604,22 @@ struct SettingsView: View {
                     Text(behavior.title).tag(behavior)
                 }
             }
+            .onChange(of: settings.hotKeyCompletionBehavior) { _, behavior in
+                if behavior.usesPaste { coordinator.requestPasteAccessibility() }
+            }
             Toggle("Paste last dictation (⌃⌥⇧V)", isOn: $settings.pasteLastEnabled)
-                .onChange(of: settings.pasteLastEnabled) { _, _ in onHotKeyChanged() }
+                .onChange(of: settings.pasteLastEnabled) { _, enabled in
+                    onHotKeyChanged()
+                    if enabled { coordinator.requestPasteAccessibility() }
+                }
             Picker("Menu recording", selection: $settings.menuCompletionBehavior) {
                 ForEach(AppSettings.MenuCompletionBehavior.allCases) { behavior in
                     Text(behavior.title).tag(behavior)
+                }
+            }
+            if settings.requiresPasteAccessibility {
+                Button("Grant Accessibility Access…") {
+                    coordinator.requestPasteAccessibility(explicitRetry: true)
                 }
             }
             Text(
@@ -3610,6 +3628,12 @@ struct SettingsView: View {
             )
             .font(.caption)
             .foregroundStyle(.secondary)
+        }
+        .onAppear {
+            if settings.requiresPasteAccessibility { coordinator.requestPasteAccessibility() }
+        }
+        .onChange(of: settings.requiresPasteAccessibility) { _, required in
+            if required { coordinator.requestPasteAccessibility() }
         }
     }
 

@@ -273,6 +273,8 @@ final class AppSettings: ObservableObject {
         case paste
         case pasteAndRestore
 
+        var usesPaste: Bool { self == .paste || self == .pasteAndRestore }
+
         var id: String { rawValue }
 
         var title: String {
@@ -283,6 +285,14 @@ final class AppSettings: ObservableObject {
             case .pasteAndRestore: return "Paste & restore clipboard"
             }
         }
+    }
+
+    var requiresPasteAccessibility: Bool {
+        pasteLastEnabled
+            || hotKeyCompletionBehavior.usesPaste
+            || applicationDictationProfiles.values.contains {
+                $0.hotKeyCompletion.flatMap(HotKeyCompletionBehavior.init(rawValue:))?.usesPaste == true
+            }
     }
 
     enum MenuCompletionBehavior: String, CaseIterable, Identifiable {

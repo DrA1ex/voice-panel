@@ -177,4 +177,4 @@ for personal information.
 
 ## Experimental microphone processing
 
-**macOS voice processing (experimental)** is off by default. It enables the system's duplex voice-processing unit independently of ASR and can expose Voice Isolation where supported. If the selected processed input cannot start, VoicePanel falls back to raw input for that session. Other audio volume and Bluetooth routing may change.
+**macOS voice processing (experimental)** is off by default. It enables the system's duplex voice-processing unit independently of ASR and can expose Voice Isolation where supported. If the selected processed input cannot start, VoicePanel falls back to raw input for that session. Other audio volume and Bluetooth routing may change. When using the built-in microphone with Bluetooth playback, VoicePanel attempts to keep its silent processing output on a built-in audio device, without changing the system playback selection. If the required routes cannot be confirmed, the recording falls back to raw input. Performance Testing sample capture continues to use raw input.

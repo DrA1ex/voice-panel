@@ -12,7 +12,11 @@ public final class SFSpeechAudioBufferRecognitionRequest {
     public private(set) var ended = false
     public private(set) var appendedBuffers = 0
     public init() {}
-    public func append(_ buffer: AVAudioPCMBuffer) { appendedBuffers += 1 }
+    public private(set) var lastAppendedBuffer: AVAudioPCMBuffer?
+    public func append(_ buffer: AVAudioPCMBuffer) {
+        appendedBuffers += 1
+        lastAppendedBuffer = buffer
+    }
     public func endAudio() { ended = true }
 }
 

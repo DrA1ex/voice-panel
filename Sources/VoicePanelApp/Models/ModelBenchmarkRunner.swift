@@ -270,6 +270,7 @@ final class ModelBenchmarkRunner: ObservableObject {
         guard !isRunning, !benchmarkOperation.isActive else { return }
         guard reserveOperation() else { return }
 
+        inputWarning = nil
         let selectedDeviceID = validatedInputSelection(settings: settings)
         let vadConfiguration = settings.makeVADConfiguration()
         sampleRecordingSettings = settings
@@ -1044,6 +1045,7 @@ final class ModelBenchmarkRunner: ObservableObject {
 
     func discardSample() {
         cancel()
+        inputWarning = nil
         recordedSamples.removeAll(keepingCapacity: false)
         sourceAudioSHA256 = nil
         recordedSampleDuration = 0
@@ -1121,6 +1123,11 @@ final class ModelBenchmarkRunner: ObservableObject {
         )
     }
 
+    func sampleInputSelectionDidChange() {
+        guard !isRunning else { return }
+        inputWarning = nil
+    }
+
     private func validatedInputSelection(settings: AppSettings) -> UInt32 {
         let preferredDeviceID = AudioDeviceID(settings.selectedInputDeviceID)
         guard preferredDeviceID != 0,
@@ -1129,7 +1136,7 @@ final class ModelBenchmarkRunner: ObservableObject {
 
         settings.selectedInputDeviceID = 0
         inputWarning =
-            "The selected microphone was disconnected. The sample recorder switched to the system default input."
+            "The selected microphone is unavailable. The sample recorder will try the system default input."
         return 0
     }
 
@@ -1219,6 +1226,7 @@ final class ModelBenchmarkRunner: ObservableObject {
                     decision.usesSystemFallback
                     ? "Recording… system default input"
                     : "Recording… microphone connection restored"
+                if !decision.usesSystemFallback { inputWarning = nil }
                 return
             } catch {
                 lastError = error
