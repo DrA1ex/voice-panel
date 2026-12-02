@@ -1,5 +1,6 @@
 import CoreAudio
 import Foundation
+import VoicePanelCore
 
 struct AudioInputDevice: Identifiable, Hashable, Sendable {
     let id: AudioDeviceID
@@ -17,6 +18,7 @@ struct AudioInputDeviceSnapshot: Sendable {
 
 enum AudioInputDeviceChangeEvent: Equatable, Sendable {
     case defaultInputChanged(AudioDeviceID?)
+    case defaultOutputChanged
     case deviceListChanged
 }
 
@@ -89,10 +91,48 @@ enum AudioInputDeviceManager {
         return status == noErr && deviceID != 0 ? deviceID : nil
     }
 
+    static func defaultOutputDeviceID() -> AudioDeviceID? {
+        readUInt32(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice)
+            .flatMap { $0 == 0 ? nil : $0 }
+    }
+
+    static func isBluetooth(_ device: AudioDeviceID) -> Bool {
+        let transport = readUInt32(device, kAudioDevicePropertyTransportType)
+        return transport == kAudioDeviceTransportTypeBluetooth || transport == kAudioDeviceTransportTypeBluetoothLE
+    }
+
+    static func voiceProcessingRoute(input: AudioDeviceID) -> AudioInputProcessingPolicy.Route {
+        let output = defaultOutputDeviceID()
+        return .init(input: input, output: output, bluetoothOutput: output.map(isBluetooth) ?? false)
+    }
+
+    private static func readUInt32(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) -> UInt32? {
+        var address = AudioObjectPropertyAddress(
+            mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var value: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        let status = AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value)
+        return status == noErr && size == UInt32(MemoryLayout<UInt32>.size) ? value : nil
+    }
+
     static func snapshot() -> AudioInputDeviceSnapshot {
-        AudioInputDeviceSnapshot(
-            devices: inputDevices(),
-            defaultDeviceID: defaultInputDeviceID()
+        let devices = inputDevices()
+        let systemDefault = defaultInputDeviceID()
+        guard let systemDefault, isBluetooth(systemDefault) else {
+            return AudioInputDeviceSnapshot(devices: devices, defaultDeviceID: systemDefault)
+        }
+        let transports = devices.map { (id: $0.id, kind: readUInt32($0.id, kAudioDevicePropertyTransportType)) }
+        let builtIn = transports.filter { $0.kind == kAudioDeviceTransportTypeBuiltIn }.map(\.id)
+        let otherHardware = transports.filter {
+            $0.kind == kAudioDeviceTransportTypeUSB
+                || $0.kind == kAudioDeviceTransportTypeThunderbolt
+                || $0.kind == kAudioDeviceTransportTypePCI
+        }.map(\.id)
+        return AudioInputDeviceSnapshot(
+            devices: devices,
+            defaultDeviceID: AudioInputRecoveryPolicy.automaticDefault(
+                systemDefault: systemDefault, bluetoothIDs: [systemDefault],
+                builtInIDs: builtIn, otherHardwareIDs: otherHardware)
         )
     }
 
@@ -107,8 +147,9 @@ enum AudioInputDeviceManager {
             }
             return requestedDeviceID
         }
-        guard let defaultDeviceID = defaultInputDeviceID(),
-            isInputDeviceAvailable(defaultDeviceID)
+        let snapshot = snapshot()
+        guard let defaultDeviceID = snapshot.defaultDeviceID,
+            snapshot.availableDeviceIDs.contains(defaultDeviceID)
         else {
             throw AudioCaptureError.noDefaultInputDevice
         }
@@ -188,8 +229,17 @@ final class AudioInputDeviceMonitor: @unchecked Sendable {
         mScope: kAudioObjectPropertyScopeGlobal,
         mElement: kAudioObjectPropertyElementMain
     )
+    private var outputAddress = AudioObjectPropertyAddress(
+        mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+        mScope: kAudioObjectPropertyScopeGlobal,
+        mElement: kAudioObjectPropertyElementMain
+    )
     private var observesDefault = false
     private var observesDevices = false
+    private var observesOutput = false
+    private lazy var outputListener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+        self?.publish(.defaultOutputChanged)
+    }
 
     private lazy var defaultListener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
         self?.publish(.defaultInputChanged(AudioInputDeviceManager.defaultInputDeviceID()))
@@ -203,7 +253,10 @@ final class AudioInputDeviceMonitor: @unchecked Sendable {
     }
 
     func start() {
-        guard !observesDefault, !observesDevices else { return }
+        guard !observesDefault, !observesDevices, !observesOutput else { return }
+        observesOutput = AudioObjectAddPropertyListenerBlock(
+            systemObject, &outputAddress, queue, outputListener
+        ) == noErr
         observesDefault =
             AudioObjectAddPropertyListenerBlock(
                 systemObject,
@@ -221,6 +274,10 @@ final class AudioInputDeviceMonitor: @unchecked Sendable {
     }
 
     func stop() {
+        if observesOutput {
+            AudioObjectRemovePropertyListenerBlock(systemObject, &outputAddress, queue, outputListener)
+            observesOutput = false
+        }
         if observesDefault {
             AudioObjectRemovePropertyListenerBlock(
                 systemObject,

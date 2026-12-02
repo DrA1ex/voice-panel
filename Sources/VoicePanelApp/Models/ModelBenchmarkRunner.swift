@@ -1144,6 +1144,7 @@ final class ModelBenchmarkRunner: ObservableObject {
         guard sampleRecordingSettings != nil else { return }
         let change: AudioInputTopologyChange
         switch event {
+        case .defaultOutputChanged: return
         case .defaultInputChanged:
             change = .defaultInputChanged
         case .deviceListChanged:

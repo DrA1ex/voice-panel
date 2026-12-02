@@ -199,7 +199,11 @@ final class TranscriptionCoordinator {
             }
             .store(in: &cancellables)
         settings.$voiceProcessingEnabled.dropFirst()
-            .sink { [weak self] _ in self?.audioCapture.closeLingeringMicrophone() }
+            .sink { [weak self] _ in
+                self?.audioCapture.closeLingeringMicrophone()
+                self?.audioCapture.resetVoiceProcessingFailure()
+                self?.state.inputDeviceWarning = nil
+            }
             .store(in: &cancellables)
         settings.$microphoneLingerEnabled.dropFirst()
             .sink { [weak self] _ in self?.audioCapture.closeLingeringMicrophone() }
@@ -208,7 +212,10 @@ final class TranscriptionCoordinator {
             .sink { [weak self] _ in self?.audioCapture.closeLingeringMicrophone() }
             .store(in: &cancellables)
         settings.$selectedInputDeviceID.dropFirst()
-            .sink { [weak self] _ in self?.audioCapture.closeLingeringMicrophone() }
+            .sink { [weak self] _ in
+                self?.audioCapture.closeLingeringMicrophone()
+                self?.audioCapture.resetVoiceProcessingFailure()
+            }
             .store(in: &cancellables)
         let workspaceNotifications = NSWorkspace.shared.notificationCenter
         workspaceNotifications.publisher(for: NSWorkspace.willSleepNotification)
@@ -476,6 +483,9 @@ final class TranscriptionCoordinator {
                     requestedAt: requestedAt,
                     includePrePressAudio: initiator == .hotKeyHold && self.settings.microphonePrePressEnabled
                 )
+                if let warning = self.audioCapture.currentVoiceProcessingWarning {
+                    self.state.inputDeviceWarning = warning
+                }
                 self.recordingStartedAt = Date()
                 self.onShowCompactPanel?()
                 self.state.updatePreparation(
@@ -2064,6 +2074,9 @@ final class TranscriptionCoordinator {
                     suppressSilenceInRecognizer: false,
                     voiceProcessingEnabled: self.settings.voiceProcessingEnabled
                 )
+                if let warning = self.audioCapture.currentVoiceProcessingWarning {
+                    self.state.inputDeviceWarning = warning
+                }
                 self.state.phase = .monitoring
                 self.state.statusMessage = "Input test"
             } catch is CancellationError {
@@ -2133,8 +2146,19 @@ final class TranscriptionCoordinator {
     }
 
     private func audioInputDeviceDidChange(_ event: AudioInputDeviceChangeEvent) {
+        if event == .defaultOutputChanged {
+            // Raw capture does not use output at all. Only hand off a running
+            // processed graph when a Bluetooth playback route is selected.
+            guard audioCapture.isUsingVoiceProcessing,
+                AudioInputDeviceManager.defaultOutputDeviceID().map(AudioInputDeviceManager.isBluetooth) == true
+            else { return }
+            scheduleInputRecovery(
+                change: .deviceListChanged, reason: "Bluetooth playback selected", forceReconnect: true)
+            return
+        }
         audioCapture.closeLingeringMicrophone()
         switch event {
+        case .defaultOutputChanged: return
         case .defaultInputChanged(let defaultDeviceID):
             scheduleInputRecovery(
                 change: .defaultInputChanged,
@@ -2338,7 +2362,9 @@ final class TranscriptionCoordinator {
                 // any input. Only complete the handoff after a real PCM buffer.
                 closeCurrentInputTail = false
                 try await waitForInputBuffer(expectedOperationID: expectedOperationID)
-                if !decision.usesSystemFallback {
+                if let warning = audioCapture.currentVoiceProcessingWarning {
+                    state.inputDeviceWarning = warning
+                } else if !decision.usesSystemFallback {
                     state.inputDeviceWarning = nil
                 }
                 restoreStatusAfterInputReconnect(usingFallback: decision.usesSystemFallback)

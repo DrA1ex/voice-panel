@@ -123,6 +123,9 @@ final class AudioCaptureService: @unchecked Sendable {
     private var running = false
     private var sessionInputMode = AudioInputProcessingPolicy.SessionMode.raw
     private var usingVoiceProcessing = false
+    private var voiceProcessingFailureMemory = AudioInputProcessingPolicy.FailureMemory()
+    private var voiceProcessingRoute: AudioInputProcessingPolicy.Route?
+    private var voiceProcessingWarning: String?
     private var lingerPolicy = MicrophoneLingerPolicy()
     private var prePressBuffer = MicrophonePrePressBuffer<AVAudioPCMBuffer>()
     private var includedPrePressDuration: TimeInterval = 0
@@ -225,6 +228,21 @@ final class AudioCaptureService: @unchecked Sendable {
         }
     }
 
+    var isUsingVoiceProcessing: Bool {
+        processingLock.performLocked { usingVoiceProcessing }
+    }
+
+    var currentVoiceProcessingWarning: String? {
+        processingLock.performLocked { voiceProcessingWarning }
+    }
+
+    func resetVoiceProcessingFailure() {
+        processingLock.performLocked {
+            voiceProcessingFailureMemory.reset()
+            voiceProcessingWarning = nil
+        }
+    }
+
     var currentDeviceSelection: AudioDeviceID? {
         processingLock.performLocked { activeRequestedDeviceSelection }
     }
@@ -263,6 +281,7 @@ final class AudioCaptureService: @unchecked Sendable {
         processingLock.performLocked {
             receivedSessionAudio = false
             sessionInputMode = .init(requestsVoiceProcessing: voiceProcessingEnabled)
+            voiceProcessingWarning = nil
             configureActivePipelineLocked(
                 vadConfiguration: vadConfiguration,
                 segmenterConfiguration: segmenterConfiguration,
@@ -317,6 +336,7 @@ final class AudioCaptureService: @unchecked Sendable {
         processingLock.performLocked {
             receivedSessionAudio = false
             sessionInputMode = .init(requestsVoiceProcessing: voiceProcessingEnabled)
+            voiceProcessingWarning = nil
             resetCaptureBuffersLocked()
             resetPreparationBuffersLocked()
             preparationVADConfiguration = vadConfiguration
@@ -553,6 +573,8 @@ final class AudioCaptureService: @unchecked Sendable {
                 liveness.status(at: ProcessInfo.processInfo.systemUptime) == .stalled
             {
                 sessionInputMode.fallBackToRaw()
+                if let route = voiceProcessingRoute { voiceProcessingFailureMemory.rememberFailure(on: route) }
+                voiceProcessingWarning = "Voice processing stopped delivering audio; using raw microphone input."
                 DiagnosticLogger.shared.warning("Processed input stalled; using raw input for this session")
             }
             return (mode: captureMode, wasProcessed: usingVoiceProcessing)
@@ -684,17 +706,30 @@ final class AudioCaptureService: @unchecked Sendable {
     @discardableResult
     private func startAudioInput(selectedDeviceID: AudioDeviceID) throws -> AudioDeviceID {
         let resolvedDeviceID = try AudioInputDeviceManager.resolveInputDeviceID(selectedDeviceID)
-        processingLock.performLocked { reusedCaptureRequestedAt = nil }
+        let route = AudioInputDeviceManager.voiceProcessingRoute(input: resolvedDeviceID)
+        let blockReason = processingLock.performLocked {
+            reusedCaptureRequestedAt = nil
+            voiceProcessingRoute = route
+            return voiceProcessingFailureMemory.blockReason(for: route)
+        }
         return try AudioInputProcessingPolicy.start(
             preferProcessed: processingLock.performLocked { sessionInputMode.prefersProcessed },
             processed: {
-                try startProcessedAudioEngine(selectedDeviceID: selectedDeviceID, resolvedDeviceID: resolvedDeviceID)
+                if let blockReason {
+                    throw AudioCaptureError.voiceProcessingFailed(blockReason)
+                }
+                return try startProcessedAudioEngine(selectedDeviceID: selectedDeviceID, resolvedDeviceID: resolvedDeviceID)
             },
             raw: {
                 try startRawAudioInput(selectedDeviceID: selectedDeviceID, resolvedDeviceID: resolvedDeviceID)
             },
             onFallback: { error in
-                processingLock.performLocked { sessionInputMode.fallBackToRaw() }
+                processingLock.performLocked {
+                    sessionInputMode.fallBackToRaw()
+                    if blockReason == nil { voiceProcessingFailureMemory.rememberFailure(on: route) }
+                    voiceProcessingWarning = blockReason
+                        ?? "Voice processing could not start; using raw microphone input. Toggle Voice Processing to retry."
+                }
                 DiagnosticLogger.shared.warning(
                     "Voice processing unavailable; using raw input",
                     metadata: ["error": error.localizedDescription]
@@ -754,9 +789,7 @@ final class AudioCaptureService: @unchecked Sendable {
             self.consume(item.0, atHostTime: item.1.isHostTimeValid ? item.1.hostTime : nil)
         }
         do {
-            var pinnedOutputDeviceID: AudioDeviceID = 0
-            let setupError = VPConfigureVoiceProcessing(engine, resolvedDeviceID, &pinnedOutputDeviceID) {
-                [weak self] buffer, time in
+            let setupError = VPConfigureVoiceProcessing(engine, resolvedDeviceID) { [weak self] buffer, time in
                 guard let self else { return }
                 gate.deliver(
                     (buffer, time),
@@ -771,7 +804,7 @@ final class AudioCaptureService: @unchecked Sendable {
             processingLock.performLocked {
                 liveness.start(at: ProcessInfo.processInfo.systemUptime)
             }
-            if let error = VPStartVoiceProcessing(engine, resolvedDeviceID, pinnedOutputDeviceID) {
+            if let error = VPStartVoiceProcessing(engine, resolvedDeviceID) {
                 throw AudioCaptureError.voiceProcessingFailed(error as String)
             }
 
@@ -787,10 +820,7 @@ final class AudioCaptureService: @unchecked Sendable {
                 activeRequestedDeviceSelection = selectedDeviceID
                 activeResolvedDeviceSelection = resolvedDeviceID
             }
-            DiagnosticLogger.shared.info(
-                "Voice-processed microphone opened",
-                metadata: ["pinnedOutput": pinnedOutputDeviceID == 0 ? "system" : String(pinnedOutputDeviceID)]
-            )
+            DiagnosticLogger.shared.info("Voice-processed microphone opened")
             return resolvedDeviceID
         } catch {
             gate.discard()
