@@ -254,9 +254,10 @@ final class AudioInputDeviceMonitor: @unchecked Sendable {
 
     func start() {
         guard !observesDefault, !observesDevices, !observesOutput else { return }
-        observesOutput = AudioObjectAddPropertyListenerBlock(
-            systemObject, &outputAddress, queue, outputListener
-        ) == noErr
+        observesOutput =
+            AudioObjectAddPropertyListenerBlock(
+                systemObject, &outputAddress, queue, outputListener
+            ) == noErr
         observesDefault =
             AudioObjectAddPropertyListenerBlock(
                 systemObject,

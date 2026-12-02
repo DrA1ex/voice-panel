@@ -66,10 +66,12 @@ public struct ConservativeSpeechCleanup: Sendable {
         // Opt-in natural commands; old explicit prefixes remain aliases.
         let alternatives = commands.keys.sorted { $0.count > $1.count }
             .map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|")
-        guard let regex = try? NSRegularExpression(
-            pattern: #"(?<!\S)(?:(?:dictation|диктовка)[:,]?[ \t]+)?((?:"#
-                + alternatives + #"))[,.;!?]?(?!\S)"#, options: .caseInsensitive
-        ) else { return text }
+        guard
+            let regex = try? NSRegularExpression(
+                pattern: #"(?<!\S)(?:(?:dictation|диктовка)[:,]?[ \t]+)?((?:"#
+                    + alternatives + #"))[,.;!?]?(?!\S)"#, options: .caseInsensitive
+            )
+        else { return text }
         let matches = regex.matches(in: text, range: NSRange(text.startIndex..., in: text))
         guard !matches.isEmpty else { return text }
 

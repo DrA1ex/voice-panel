@@ -718,7 +718,8 @@ final class AudioCaptureService: @unchecked Sendable {
                 if let blockReason {
                     throw AudioCaptureError.voiceProcessingFailed(blockReason)
                 }
-                return try startProcessedAudioEngine(selectedDeviceID: selectedDeviceID, resolvedDeviceID: resolvedDeviceID)
+                return try startProcessedAudioEngine(
+                    selectedDeviceID: selectedDeviceID, resolvedDeviceID: resolvedDeviceID)
             },
             raw: {
                 try startRawAudioInput(selectedDeviceID: selectedDeviceID, resolvedDeviceID: resolvedDeviceID)
@@ -727,7 +728,8 @@ final class AudioCaptureService: @unchecked Sendable {
                 processingLock.performLocked {
                     sessionInputMode.fallBackToRaw()
                     if blockReason == nil { voiceProcessingFailureMemory.rememberFailure(on: route) }
-                    voiceProcessingWarning = blockReason
+                    voiceProcessingWarning =
+                        blockReason
                         ?? "Voice processing could not start; using raw microphone input. Toggle Voice Processing to retry."
                 }
                 DiagnosticLogger.shared.warning(

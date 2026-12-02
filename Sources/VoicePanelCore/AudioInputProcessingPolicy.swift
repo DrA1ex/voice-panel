@@ -27,7 +27,8 @@ public enum AudioInputProcessingPolicy {
                 return "Voice processing paused for Bluetooth playback; using raw microphone input."
             }
             if failedRoute == route {
-                return "Voice processing previously failed on this route; using raw microphone input. Toggle Voice Processing to retry."
+                return
+                    "Voice processing previously failed on this route; using raw microphone input. Toggle Voice Processing to retry."
             }
             return nil
         }
