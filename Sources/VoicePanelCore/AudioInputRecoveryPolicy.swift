@@ -25,6 +25,18 @@ public struct AudioInputRecoveryDecision: Equatable, Sendable {
 }
 
 public enum AudioInputRecoveryPolicy {
+    /// An automatic selection may pass over a Bluetooth default to avoid
+    /// opening its hands-free microphone. Explicit selections are untouched.
+    public static func automaticDefault(
+        systemDefault: UInt32?,
+        bluetoothIDs: Set<UInt32>,
+        builtInIDs: [UInt32],
+        otherHardwareIDs: [UInt32]
+    ) -> UInt32? {
+        guard let systemDefault, bluetoothIDs.contains(systemDefault) else { return systemDefault }
+        return builtInIDs.first ?? otherHardwareIDs.first ?? systemDefault
+    }
+
     /// Resolves a persisted input preference after Core Audio reports a topology
     /// change. A zero selection means "follow the system default".
     public static func decision(

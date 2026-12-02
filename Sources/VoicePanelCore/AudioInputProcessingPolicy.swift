@@ -1,6 +1,44 @@
 import Foundation
 
 public enum AudioInputProcessingPolicy {
+    public struct Route: Equatable, Sendable {
+        public let input: UInt32
+        public let output: UInt32?
+        public let bluetoothOutput: Bool
+
+        public init(input: UInt32, output: UInt32?, bluetoothOutput: Bool) {
+            self.input = input
+            self.output = output
+            self.bluetoothOutput = bluetoothOutput
+        }
+    }
+
+    /// Retain a failed route across dictations, not across a route change or
+    /// an explicit Voice Processing toggle. Bluetooth playback is preflighted
+    /// separately: even a failed attempt to start a duplex graph can interrupt it.
+    public struct FailureMemory: Sendable {
+        private var failedRoute: Route?
+
+        public init() {}
+
+        public mutating func blockReason(for route: Route) -> String? {
+            if failedRoute != route { failedRoute = nil }
+            if route.bluetoothOutput {
+                return "Voice processing paused for Bluetooth playback; using raw microphone input."
+            }
+            if failedRoute == route {
+                return "Voice processing previously failed on this route; using raw microphone input. Toggle Voice Processing to retry."
+            }
+            return nil
+        }
+
+        public mutating func rememberFailure(on route: Route) {
+            failedRoute = route
+        }
+
+        public mutating func reset() { failedRoute = nil }
+    }
+
     /// Preserve the original session request even when the graph falls
     /// back to raw. A fallback is not a new raw-only recording session.
     public enum SessionMode: Equatable, Sendable {
