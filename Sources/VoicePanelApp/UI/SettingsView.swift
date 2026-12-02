@@ -2360,16 +2360,16 @@ struct SettingsView: View {
         importedWhisperFilesSection
         Section("Speech Cleanup") {
             Toggle("Remove unambiguous hesitation sounds", isOn: $settings.removeSpeechFillersEnabled)
-            Toggle("Recognize explicit spoken formatting", isOn: $settings.spokenFormattingEnabled)
+            Toggle("Recognize spoken formatting", isOn: $settings.spokenFormattingEnabled)
             Text(
-                "Both are optional local passes. Start commands with dictation or диктовка. Quoted and code-like text is left unchanged."
+                "Say formatting commands naturally, without a prefix. Ordinary mentions of command words may also be converted. Quoted and code-like text is left unchanged."
             )
             .font(.caption)
             .foregroundStyle(.secondary)
             Text(
-                "EN: dictation comma, period, question mark, exclamation mark, new line, new paragraph, bullet. "
-                    + "RU: диктовка запятая, точка, вопросительный знак, восклицательный знак, "
-                    + "новая строка, новый абзац, пункт списка."
+                "EN: comma, period, question mark, new line, new paragraph, open quote, close quote, colon, underscore. "
+                    + "RU: запятая, точка, вопросительный знак, новая строка, новый абзац, "
+                    + "открыть кавычки, закрыть кавычки, двоеточие, подчёркивание, пункт списка."
             )
             .font(.caption)
             .foregroundStyle(.secondary)

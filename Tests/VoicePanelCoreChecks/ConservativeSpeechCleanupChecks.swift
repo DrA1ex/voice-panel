@@ -109,12 +109,11 @@ let conservativeSpeechCleanupChecks: [CheckCase] = [
             "1 dictation period 2"
         )
     },
-    CheckCase(name: "already punctuated boundary fails closed") {
+    CheckCase(name: "ASR commas adjacent to spoken commands are absorbed") {
         let cleanup = ConservativeSpeechCleanup(removesFillers: false, formatsSpokenCommands: true)
-        try expectEqual(
-            cleanup.process("hello, dictation comma world"),
-            "hello, dictation comma world"
-        )
+        try expectEqual(cleanup.process("hello, dictation comma world"), "hello, world")
+        try expectEqual(cleanup.process("Done, Comma, thanks."), "Done, thanks.")
+        try expectEqual(cleanup.process("Один, перенос строки, два"), "Один\nдва")
     },
     CheckCase(name: "initial punctuation command fails closed") {
         let cleanup = ConservativeSpeechCleanup(removesFillers: false, formatsSpokenCommands: true)
@@ -123,12 +122,10 @@ let conservativeSpeechCleanupChecks: [CheckCase] = [
             "dictation comma hello"
         )
     },
-    CheckCase(name: "incomplete formatting command fails closed") {
+    CheckCase(name: "Trailing line command is supported; an empty bullet fails closed") {
         let cleanup = ConservativeSpeechCleanup(removesFillers: false, formatsSpokenCommands: true)
-        try expectEqual(
-            cleanup.process("hello dictation new line"),
-            "hello dictation new line"
-        )
+        try expectEqual(cleanup.process("hello dictation new line"), "hello\n")
+        try expectEqual(cleanup.process("hello пункт списка"), "hello пункт списка")
     },
     CheckCase(name: "disabled cleanup unchanged") {
         let cleanup = ConservativeSpeechCleanup(removesFillers: false, formatsSpokenCommands: false)
@@ -137,12 +134,25 @@ let conservativeSpeechCleanupChecks: [CheckCase] = [
             "Эм, привет диктовка точка"
         )
     },
-    CheckCase(name: "ordinary formatting words unchanged") {
-        let cleanup = ConservativeSpeechCleanup(removesFillers: true, formatsSpokenCommands: true)
-        try expectEqual(
-            cleanup.process("We need a comma and a new line."),
-            "We need a comma and a new line."
-        )
+    CheckCase(name: "Natural commands match whole phrases only when enabled") {
+        let cleanup = ConservativeSpeechCleanup(formatsSpokenCommands: true)
+        try expectEqual(cleanup.process("Привет запятая как дела вопросительный знак"), "Привет, как дела?")
+        try expectEqual(cleanup.process("Первый. Новый абзац. Второй"), "Первый.\n\nВторой")
+        try expectEqual(cleanup.process("Hello. New line. Next"), "Hello.\nNext")
+        try expectEqual(cleanup.process("commas newline запятые точками"), "commas newline запятые точками")
+        try expectEqual(ConservativeSpeechCleanup().process("Привет запятая мир"), "Привет запятая мир")
+        try expectEqual(cleanup.process("1 запятая 2"), "1 запятая 2")
+    },
+    CheckCase(name: "Natural quotes and symbols preserve joining and reject incomplete commands") {
+        let cleanup = ConservativeSpeechCleanup(formatsSpokenCommands: true)
+        try expectEqual(cleanup.process("Он сказал открыть кавычки привет закрыть кавычки."), "Он сказал «привет».")
+        try expectEqual(cleanup.process("He said open quote hi close quote."), "He said \"hi\".")
+        try expectEqual(cleanup.process("Открыть кавычки привет"), "Открыть кавычки привет")
+        try expectEqual(cleanup.process("my underscore variable"), "my_variable")
+        try expectEqual(cleanup.process("тест дефис файл"), "тест-файл")
+        try expectEqual(cleanup.process("хештег релиз"), "#релиз")
+        try expectEqual(cleanup.process("путь /tmp запятая"), "путь /tmp запятая")
+        try expectEqual(cleanup.process("Слово точка с запятой другое"), "Слово; другое")
     },
     CheckCase(name: "filler-only text unchanged") {
         let cleanup = ConservativeSpeechCleanup(removesFillers: true, formatsSpokenCommands: true)

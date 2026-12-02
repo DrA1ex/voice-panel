@@ -148,7 +148,7 @@ microphone tests use global settings.
 
 ## Vocabulary replacements and formatting
 
-In Advanced → Vocabulary Replacements, add, edit or remove pairs of recognized phrases and canonical replacements. Existing mappings and learned corrections use the same local storage format. Explicit spoken formatting supports English commands prefixed with `dictation` and Russian commands prefixed with `диктовка`, for example `диктовка запятая`, `диктовка точка`, `диктовка новая строка`, `диктовка новый абзац` and `диктовка пункт списка`. Ordinary words, quoted text and code-like text remain protected.
+In Advanced → Vocabulary Replacements, add, edit or remove pairs of recognized phrases and canonical replacements. Existing mappings and learned corrections use the same local storage format. Spoken formatting is opt-in and accepts natural English and Russian commands: `comma`, `new line`, `open quote`, `close quote`, `запятая`, `точка`, `новая строка`, `новый абзац`, `пункт списка`, `открыть кавычки`, `закрыть кавычки`, `подчёркивание`. The old prefixes remain accepted. Ordinary mentions of command words may be converted when enabled; quoted input, code-like text and ambiguous numeric punctuation remain protected.
 
 ## History
 

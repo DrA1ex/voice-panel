@@ -31,85 +31,114 @@ public struct ConservativeSpeechCleanup: Sendable {
         return withoutInitial.replacingOccurrences(of: internalFiller, with: "", options: .regularExpression)
     }
 
-    private enum Command: String, Sendable {
-        case comma = ","
-        case period = "."
-        case question = "?"
-        case exclamation = "!"
-        case line = "\n"
-        case paragraph = "\n\n"
-        case bullet = "- "
-
-        var isPunctuation: Bool {
-            switch self {
-            case .comma, .period, .question, .exclamation: return true
-            case .line, .paragraph, .bullet: return false
-            }
-        }
+    private enum Command: Equatable, Sendable {
+        case punctuation(String)
+        case line(String)
+        case bullet
+        case openQuote(String)
+        case closeQuote(String)
+        case join(String)
+        case prefix(String)
     }
 
     private static let commands: [String: Command] = [
-        "dictation comma": .comma, "диктовка запятая": .comma,
-        "dictation period": .period, "диктовка точка": .period,
-        "dictation question mark": .question, "диктовка вопросительный знак": .question,
-        "dictation exclamation mark": .exclamation, "диктовка восклицательный знак": .exclamation,
-        "dictation new line": .line, "диктовка новая строка": .line,
-        "dictation new paragraph": .paragraph, "диктовка новый абзац": .paragraph,
-        "dictation bullet": .bullet, "диктовка пункт списка": .bullet,
-        "диктовка перенос строки": .line, "диктовка с новой строки": .line,
-        "диктовка маркер списка": .bullet,
+        "comma": .punctuation(","), "запятая": .punctuation(","),
+        "period": .punctuation("."), "точка": .punctuation("."),
+        "question mark": .punctuation("?"), "вопросительный знак": .punctuation("?"),
+        "exclamation mark": .punctuation("!"), "восклицательный знак": .punctuation("!"),
+        "colon": .punctuation(":"), "двоеточие": .punctuation(":"),
+        "semicolon": .punctuation(";"), "точка с запятой": .punctuation(";"),
+        "new line": .line("\n"), "line break": .line("\n"),
+        "новая строка": .line("\n"), "перенос строки": .line("\n"), "с новой строки": .line("\n"),
+        "new paragraph": .line("\n\n"), "новый абзац": .line("\n\n"),
+        "bullet": .bullet, "пункт списка": .bullet, "маркер списка": .bullet,
+        "open quote": .openQuote("\""), "close quote": .closeQuote("\""),
+        "открыть кавычки": .openQuote("«"), "закрыть кавычки": .closeQuote("»"),
+        "открывающие кавычки": .openQuote("«"), "закрывающие кавычки": .closeQuote("»"),
+        "underscore": .join("_"), "подчёркивание": .join("_"), "подчеркивание": .join("_"),
+        "hyphen": .join("-"), "дефис": .join("-"),
+        "slash": .join("/"), "слэш": .join("/"), "слеш": .join("/"),
+        "hashtag": .prefix("#"), "hash sign": .prefix("#"), "хештег": .prefix("#"), "хэштег": .prefix("#"),
+        "at sign": .prefix("@"), "знак собаки": .prefix("@"),
     ]
 
     private static func formatCommands(_ text: String) -> String {
-        let alternatives = commands.keys.sorted { $0.count > $1.count }.map { key in
-            NSRegularExpression.escapedPattern(for: key)
-                .replacingOccurrences(of: "диктовка ", with: #"диктовка[:,]?[ \t]+"#)
-        }.joined(separator: "|")
-        guard
-            let regex = try? NSRegularExpression(
-                pattern: #"(?<!\S)((?:"# + alternatives + #"))[,.;!?]?(?!\S)"#, options: .caseInsensitive)
-        else {
-            return text
-        }
+        // Opt-in natural commands; old explicit prefixes remain aliases.
+        let alternatives = commands.keys.sorted { $0.count > $1.count }
+            .map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|")
+        guard let regex = try? NSRegularExpression(
+            pattern: #"(?<!\S)(?:(?:dictation|диктовка)[:,]?[ \t]+)?((?:"#
+                + alternatives + #"))[,.;!?]?(?!\S)"#, options: .caseInsensitive
+        ) else { return text }
         let matches = regex.matches(in: text, range: NSRange(text.startIndex..., in: text))
         guard !matches.isEmpty else { return text }
+
         var result = ""
         var cursor = text.startIndex
+        var expectedClosingQuote: String?
         for match in matches {
             guard let range = Range(match.range, in: text), range.lowerBound >= cursor,
-                let commandRange = Range(match.range(at: 1), in: text)
+                let commandRange = Range(match.range(at: 1), in: text),
+                let command = commands[String(text[commandRange]).lowercased()]
             else { return text }
-            let key = String(text[commandRange]).lowercased()
-                .replacingOccurrences(of: #"^диктовка[:,]?[ \t]+"#, with: "диктовка ", options: .regularExpression)
-            guard let command = commands[key] else { return text }
             result += text[cursor..<range.lowerBound]
-            while result.last == " " || result.last == "\t" { result.removeLast() }
+            trimHorizontalSpace(&result)
             cursor = range.upperBound
-            if command.isPunctuation {
-                // Do not infer a punctuation edit at an empty or already punctuated boundary.
+            switch command {
+            case .punctuation(let symbol):
+                if result.last == "," { result.removeLast() }
                 guard let last = result.last, !last.isWhitespace, !last.isPunctuation else { return text }
                 let next = text[cursor...].first(where: { !$0.isWhitespace })
-                // A comma/period between digits could silently change a numeric value.
-                if last.isNumber, next?.isNumber == true { return text }
-                result += command.rawValue
-            } else {
-                while cursor < text.endIndex, text[cursor] == " " || text[cursor] == "\t" {
-                    cursor = text.index(after: cursor)
-                }
-                guard cursor < text.endIndex, !text[cursor...].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                else {
-                    return text
-                }
-                if command == .bullet {
-                    if !result.isEmpty, result.last != "\n" { result += "\n" }
-                    result += command.rawValue
-                } else {
-                    guard !result.isEmpty, result.last != "\n" else { return text }
-                    result += command.rawValue
-                }
+                guard !last.isNumber || next?.isNumber != true else { return text }
+                result += symbol
+            case .line(let breaks):
+                if result.last == "," || result.last == ";" { result.removeLast() }
+                result += breaks
+                skipHorizontalSpace(in: text, cursor: &cursor)
+            case .bullet:
+                if result.last == "," { result.removeLast() }
+                if !result.isEmpty, result.last != "\n" { result += "\n" }
+                skipHorizontalSpace(in: text, cursor: &cursor)
+                guard cursor < text.endIndex else { return text }
+                result += "- "
+            case .openQuote(let symbol):
+                guard expectedClosingQuote == nil else { return text }
+                if !result.isEmpty, result.last != "\n", result.last != "(" { result += " " }
+                result += symbol
+                expectedClosingQuote = symbol == "«" ? "»" : "\""
+                skipHorizontalSpace(in: text, cursor: &cursor)
+            case .closeQuote(let symbol):
+                guard expectedClosingQuote == symbol else { return text }
+                if result.last == "," { result.removeLast() }
+                guard result.last != "«", result.last != "\"" else { return text }
+                result += symbol
+                expectedClosingQuote = nil
+                // Punctuation after the closing command belongs outside the quote.
+                cursor = commandRange.upperBound
+            case .join(let symbol):
+                guard let last = result.last, last.isLetter || last.isNumber else { return text }
+                skipHorizontalSpace(in: text, cursor: &cursor)
+                guard cursor < text.endIndex, text[cursor].isLetter || text[cursor].isNumber else { return text }
+                result += symbol
+            case .prefix(let symbol):
+                skipHorizontalSpace(in: text, cursor: &cursor)
+                guard cursor < text.endIndex, text[cursor].isLetter || text[cursor].isNumber else { return text }
+                if !result.isEmpty, result.last != "\n" { result += " " }
+                result += symbol
             }
         }
+        guard expectedClosingQuote == nil else { return text }
         result += text[cursor...]
         return result
+    }
+
+    private static func trimHorizontalSpace(_ text: inout String) {
+        while text.last == " " || text.last == "\t" { text.removeLast() }
+    }
+
+    private static func skipHorizontalSpace(in text: String, cursor: inout String.Index) {
+        while cursor < text.endIndex, text[cursor] == " " || text[cursor] == "\t" {
+            cursor = text.index(after: cursor)
+        }
     }
 }
