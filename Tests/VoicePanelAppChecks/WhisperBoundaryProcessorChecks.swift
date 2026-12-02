@@ -255,6 +255,7 @@ private func requireBoundedDiagnosticMetadata(
         "inferenceMilliseconds",
         "baselineBoundaryWords",
         "replacementBoundaryWords",
+        "trimmedRepetition",
     ])
     if output.bridgeDuration != nil { expectedKeys.insert("bridgeMilliseconds") }
 
@@ -264,6 +265,7 @@ private func requireBoundedDiagnosticMetadata(
     try require(metadata["accepted"] == String(accepted), "diagnostic selection changed")
     try require(metadata["reason"] == reason.rawValue, "diagnostic reason changed")
     try require(metadata["inferences"] == String(inferenceCount), "diagnostic inference count changed")
+    try require(metadata["trimmedRepetition"] == String(output.trimmedRepetition), "trim metadata changed")
 
     guard
         let milliseconds = metadata["inferenceMilliseconds"].flatMap(Int.init),
@@ -1068,6 +1070,8 @@ private func checkRepetitionTrimPreservesPrefixAndBreaksRepairContinuity() async
         appliesPresentationHallucinationGuard: true,
         hallucinationGuardConfiguration: .init(isEnabled: true))
     try require(state == .accepted("Проверка. hello"), "benchmark did not preserve the useful prefix")
+    try require(accumulator.previousAcceptedText == nil, "trimmed benchmark tail retained repair continuity")
+    try require(accumulator.transcript == "Проверка. hello", "benchmark lost the accepted prefix")
 }
 
 @main

@@ -10,6 +10,7 @@ enum WhisperBenchmarkChunkRecognitionState: Equatable, Sendable {
 struct WhisperBenchmarkChunkClassification: Sendable {
     let text: String
     let rejectionReason: WhisperBoundaryRepairReasonCode?
+    let trimmedRepetition: Bool
 
     init(
         text: String,
@@ -17,9 +18,11 @@ struct WhisperBenchmarkChunkClassification: Sendable {
     ) {
         self.text = text
         self.rejectionReason = rejectionReason
+        trimmedRepetition = false
     }
 
     init(processed: WhisperProcessedChunk) {
+        trimmedRepetition = processed.trimmedRepetition
         if processed.diagnostics.reasonCode == .baselineRejectedHallucination {
             text = processed.baseline?.text ?? ""
             rejectionReason = .baselineRejectedHallucination
@@ -79,8 +82,12 @@ struct WhisperBenchmarkPassAccumulator {
         }
 
         transcriptAccumulator.append(text: text, boundaryMetadata: chunk.boundaryMetadata)
-        previousAcceptedText = text
-        previousAcceptedBoundaryReason = chunk.boundaryReason
+        if classified.trimmedRepetition || text != rawText {
+            clearContinuity()
+        } else {
+            previousAcceptedText = text
+            previousAcceptedBoundaryReason = chunk.boundaryReason
+        }
         return .accepted(text)
     }
 
