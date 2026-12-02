@@ -56,13 +56,18 @@ public struct ConservativeSpeechCleanup: Sendable {
         "dictation new line": .line, "диктовка новая строка": .line,
         "dictation new paragraph": .paragraph, "диктовка новый абзац": .paragraph,
         "dictation bullet": .bullet, "диктовка пункт списка": .bullet,
+        "диктовка перенос строки": .line, "диктовка с новой строки": .line,
+        "диктовка маркер списка": .bullet,
     ]
 
     private static func formatCommands(_ text: String) -> String {
-        let alternatives = commands.keys.sorted().map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|")
+        let alternatives = commands.keys.sorted { $0.count > $1.count }.map { key in
+            NSRegularExpression.escapedPattern(for: key)
+                .replacingOccurrences(of: "диктовка ", with: #"диктовка[:,]?[ \t]+"#)
+        }.joined(separator: "|")
         guard
             let regex = try? NSRegularExpression(
-                pattern: #"(?<!\S)(?:"# + alternatives + #")(?!\S)"#, options: .caseInsensitive)
+                pattern: #"(?<!\S)((?:"# + alternatives + #"))[,.;!?]?(?!\S)"#, options: .caseInsensitive)
         else {
             return text
         }
@@ -72,8 +77,11 @@ public struct ConservativeSpeechCleanup: Sendable {
         var cursor = text.startIndex
         for match in matches {
             guard let range = Range(match.range, in: text), range.lowerBound >= cursor,
-                let command = commands[String(text[range]).lowercased()]
+                let commandRange = Range(match.range(at: 1), in: text)
             else { return text }
+            let key = String(text[commandRange]).lowercased()
+                .replacingOccurrences(of: #"^диктовка[:,]?[ \t]+"#, with: "диктовка ", options: .regularExpression)
+            guard let command = commands[key] else { return text }
             result += text[cursor..<range.lowerBound]
             while result.last == " " || result.last == "\t" { result.removeLast() }
             cursor = range.upperBound

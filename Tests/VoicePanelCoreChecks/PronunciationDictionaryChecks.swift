@@ -1,6 +1,15 @@
 import VoicePanelCore
 
 let pronunciationDictionaryChecks: [CheckCase] = [
+    CheckCase(name: "Editable replacement mapping round trips existing syntax") {
+        let mapping = PronunciationDictionary.Mapping(alias: " кью вен ", canonical: " Qwen ")
+        try expectEqual(mapping?.line, "кью вен => Qwen")
+        try expectEqual(PronunciationDictionary.Mapping(line: mapping?.line ?? ""), mapping)
+        try expectEqual(PronunciationDictionary(mapping?.line ?? "", enabled: true).replacing(in: "Кью вен"), "Qwen")
+        try expectEqual(PronunciationDictionary.Mapping(alias: "a => b", canonical: "c"), nil)
+        try expectEqual(PronunciationDictionary.Mapping(alias: "a", canonical: "b\nc"), nil)
+        try expectEqual(PronunciationDictionary.Mapping(line: "bad => line => extra"), nil)
+    },
     CheckCase(name: "mixed Russian and English technical vocabulary") {
         let dictionary = PronunciationDictionary("кью вен => Qwen\nсвифт ю ай => SwiftUI", enabled: true)
         try expectEqual(

@@ -228,6 +228,7 @@ final class AppSettings: ObservableObject {
         case aboveDock
         case screenBottom
         case center
+        case screenTop
 
         var id: String { rawValue }
 
@@ -236,6 +237,7 @@ final class AppSettings: ObservableObject {
             case .aboveDock: return "Above Dock"
             case .screenBottom: return "Screen bottom"
             case .center: return "Screen center"
+            case .screenTop: return "Below menu bar"
             }
         }
     }
@@ -447,6 +449,7 @@ final class AppSettings: ObservableObject {
         static let showFullTranscriptAutomatically = "showFullTranscriptAutomatically"
         static let panelSizePreset = "panelSizePreset"
         static let panelPositionPreset = "panelPositionPresetV1"
+        static let fastPanelAnimations = "fastPanelAnimationsV1"
         static let panelAlwaysOnTop = "panelAlwaysOnTopV1"
         static let panelBackgroundIsTransparent = "panelBackgroundIsTransparentV1"
         static let panelBackgroundBlurEnabled = "panelBackgroundBlurEnabledV1"
@@ -939,6 +942,18 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(panelPositionPreset.rawValue, forKey: Key.panelPositionPreset) }
     }
 
+    @Published var fastPanelAnimations: Bool {
+        didSet { defaults.set(fastPanelAnimations, forKey: Key.fastPanelAnimations) }
+    }
+
+    func panelTransitionDuration(_ normal: TimeInterval) -> TimeInterval {
+        fastPanelAnimations ? 0.05 : normal
+    }
+
+    func panelFeedbackDelay(_ normalMilliseconds: Int) -> Duration {
+        .milliseconds(fastPanelAnimations ? max(50, normalMilliseconds / 3) : normalMilliseconds)
+    }
+
     @Published var panelAlwaysOnTop: Bool {
         didSet { defaults.set(panelAlwaysOnTop, forKey: Key.panelAlwaysOnTop) }
     }
@@ -1337,6 +1352,7 @@ final class AppSettings: ObservableObject {
             PanelPositionPreset(
                 rawValue: defaults.string(forKey: Key.panelPositionPreset) ?? ""
             ) ?? .aboveDock
+        fastPanelAnimations = defaults.bool(forKey: Key.fastPanelAnimations)
         panelAlwaysOnTop = defaults.object(forKey: Key.panelAlwaysOnTop) as? Bool ?? false
         panelBackgroundIsTransparent =
             defaults.object(forKey: Key.panelBackgroundIsTransparent) as? Bool ?? true

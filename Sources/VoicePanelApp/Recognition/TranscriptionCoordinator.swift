@@ -1944,9 +1944,9 @@ final class TranscriptionCoordinator {
 
         let discardedOperation = operationID
         Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(650))
-            guard let self,
-                self.operationID == discardedOperation,
+            guard let self else { return }
+            try? await Task.sleep(for: self.settings.panelFeedbackDelay(650))
+            guard self.operationID == discardedOperation,
                 self.state.phase == .result,
                 self.state.completionPresentation == .tooShort
             else { return }
@@ -2014,8 +2014,9 @@ final class TranscriptionCoordinator {
         state.statusMessage = "Cancelled"
 
         Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(250))
-            guard let self, self.state.phase == .cancelled else { return }
+            guard let self else { return }
+            try? await Task.sleep(for: self.settings.panelFeedbackDelay(250))
+            guard self.state.phase == .cancelled else { return }
             self.state.phase = .idle
             self.state.statusMessage = "Ready"
         }
@@ -2917,15 +2918,15 @@ final class TranscriptionCoordinator {
         }
         Task { [weak self] in
             guard let self else { return }
-            try? await Task.sleep(for: .milliseconds(480))
+            try? await Task.sleep(for: self.settings.panelFeedbackDelay(480))
             guard self.isCurrentResultDelivery(operation: completionOperation, snapshot: snapshot) else { return }
 
             if hasText {
                 self.state.completionPresentation = .copied
                 self.state.statusMessage = deliveryStatus
-                try? await Task.sleep(for: .milliseconds(650))
+                try? await Task.sleep(for: self.settings.panelFeedbackDelay(650))
             } else {
-                try? await Task.sleep(for: .milliseconds(550))
+                try? await Task.sleep(for: self.settings.panelFeedbackDelay(550))
             }
 
             guard self.isCurrentResultDelivery(operation: completionOperation, snapshot: snapshot) else { return }
@@ -3205,7 +3206,7 @@ final class TranscriptionCoordinator {
         let elapsed = Date().timeIntervalSince(finalizationStartedAt ?? Date())
         let remainingDelay = FinalizationFeedbackPolicy.remainingDelay(
             elapsed: elapsed,
-            minimumVisibleDuration: minimumFinalizationFeedbackDuration
+            minimumVisibleDuration: settings.panelTransitionDuration(minimumFinalizationFeedbackDuration)
         )
         guard remainingDelay > 0 else {
             finalizationCompletionTask?.cancel()

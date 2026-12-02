@@ -105,8 +105,7 @@ disabled completely.
 
 Choose Compact, Medium, or Large to control the recording panel size. App windows
 and the recording panel have independent System, Light, and Dark appearance
-settings. The waveform and input level show microphone activity; processing
-feedback indicates that final recognition is still running.
+settings. Choose Above Dock, Screen bottom, Screen center, or Below menu bar in Workflow. Optional Fast panel animations shortens panel transitions to 50 ms and reduces completion feedback delays; normal animations remain the default. The waveform and input level show microphone activity; processing feedback indicates that final recognition is still running.
 
 Live Draft can show provisional text while a local engine prepares the final
 result. Draft words may change and final text may arrive after you stop. Apple
@@ -135,7 +134,7 @@ from this app session and attempts clipboard restoration. It is off by default.
 
 ## Application profiles
 
-In Workflow settings, add an application's macOS bundle ID (for example
+In Workflow settings, choose an application or add its macOS bundle ID (for example
 `com.apple.TextEdit`). Choose a built-in or saved recognition preset, optional
 vocabulary override, and shortcut/menu completion preferences. Global inherits
 the corresponding normal preference. Missing apps and deleted presets use the
@@ -146,6 +145,10 @@ VoicePanel resolves these choices once, before model preparation. Switching
 applications while recording does not change the active session. Global
 preferences, backend, and selected model are not modified. Audio imports and
 microphone tests use global settings.
+
+## Vocabulary replacements and formatting
+
+In Advanced → Vocabulary Replacements, add, edit or remove pairs of recognized phrases and canonical replacements. Existing mappings and learned corrections use the same local storage format. Explicit spoken formatting supports English commands prefixed with `dictation` and Russian commands prefixed with `диктовка`, for example `диктовка запятая`, `диктовка точка`, `диктовка новая строка`, `диктовка новый абзац` and `диктовка пункт списка`. Ordinary words, quoted text and code-like text remain protected.
 
 ## History
 

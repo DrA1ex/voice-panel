@@ -147,6 +147,10 @@ struct SettingsView: View {
 
     @State private var selectedPage: SettingsPage = .general
     @State private var newApplicationBundleIdentifier = ""
+    @State private var replacementAlias = ""
+    @State private var replacementCanonical = ""
+    @State private var editedReplacementIndex: Int?
+    @State private var editedReplacementLine: String?
     @State private var devices: [AudioInputDevice] = []
     @State private var appleSpeechLanguages: [RecognitionLanguageOption] = []
     @State private var whisperLanguages: [RecognitionLanguageOption] = []
@@ -2342,12 +2346,9 @@ struct SettingsView: View {
         Section("Vocabulary Replacements") {
             Toggle(
                 "Apply explicit pronunciation replacements", isOn: $settings.recognitionVocabularyReplacementsEnabled)
-            TextField(
-                "Sounds like => canonical term", text: $settings.recognitionVocabularyReplacements, axis: .vertical
-            )
-            .lineLimit(3...8)
+            pronunciationReplacementEditor
             Text(
-                "One mapping per line. For example: кью вен => Qwen. Applies locally after recognition with any engine. Existing recognition vocabulary remains unchanged."
+                "Replacements apply locally after recognition with any engine. Existing recognition vocabulary remains unchanged."
             )
             .font(.caption)
             .foregroundStyle(.secondary)
@@ -2361,12 +2362,111 @@ struct SettingsView: View {
             Toggle("Remove unambiguous hesitation sounds", isOn: $settings.removeSpeechFillersEnabled)
             Toggle("Recognize explicit spoken formatting", isOn: $settings.spokenFormattingEnabled)
             Text(
-                "Both are optional local passes. Say dictation comma, dictation new line, or dictation bullet to format text. Quoted and code-like text is left unchanged."
+                "Both are optional local passes. Start commands with dictation or диктовка. Quoted and code-like text is left unchanged."
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            Text(
+                "EN: dictation comma, period, question mark, exclamation mark, new line, new paragraph, bullet. "
+                    + "RU: диктовка запятая, точка, вопросительный знак, восклицательный знак, "
+                    + "новая строка, новый абзац, пункт списка."
             )
             .font(.caption)
             .foregroundStyle(.secondary)
         }
         outputScriptSection
+    }
+
+    private var pronunciationReplacementEditor: some View {
+        let lines = settings.recognitionVocabularyReplacements.components(separatedBy: .newlines)
+        let visibleIndices = lines.indices.filter { !lines[$0].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let mapping = PronunciationDictionary.Mapping(alias: replacementAlias, canonical: replacementCanonical)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Recognized phrase").frame(maxWidth: .infinity, alignment: .leading)
+                Text("Replacement").frame(maxWidth: .infinity, alignment: .leading)
+                Text("Actions").frame(width: 110, alignment: .trailing)
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+            ForEach(visibleIndices, id: \.self) { index in
+                let entry = PronunciationDictionary.Mapping(line: lines[index])
+                HStack {
+                    Text(entry?.alias ?? lines[index]).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(entry?.canonical ?? "Unrecognized entry").frame(maxWidth: .infinity, alignment: .leading)
+                    HStack {
+                        Button("Edit") {
+                            editedReplacementIndex = index
+                            editedReplacementLine = lines[index]
+                            replacementAlias = entry?.alias ?? lines[index]
+                            replacementCanonical = entry?.canonical ?? ""
+                        }
+                        Button(role: .destructive) {
+                            updateReplacementLine(at: index, expected: lines[index], with: nil)
+                        } label: {
+                            Image(systemName: "trash")
+                        }
+                        .accessibilityLabel("Remove replacement")
+                    }
+                    .buttonStyle(.borderless)
+                    .frame(width: 110, alignment: .trailing)
+                }
+                Divider()
+            }
+            if visibleIndices.isEmpty {
+                Text("No replacements yet.").foregroundStyle(.secondary)
+            }
+            HStack {
+                TextField("e.g. кью вен", text: $replacementAlias)
+                    .accessibilityIdentifier("advanced.replacement-alias")
+                TextField("e.g. Qwen", text: $replacementCanonical)
+                    .accessibilityIdentifier("advanced.replacement-canonical")
+            }
+            .textFieldStyle(.roundedBorder)
+            HStack {
+                Button(editedReplacementIndex == nil ? "Add replacement" : "Save replacement") {
+                    guard let mapping else { return }
+                    if let index = editedReplacementIndex, let expected = editedReplacementLine {
+                        updateReplacementLine(at: index, expected: expected, with: mapping.line)
+                    } else {
+                        let existing = settings.recognitionVocabularyReplacements
+                        let separator = existing.isEmpty || existing.last?.isNewline == true ? "" : "\n"
+                        settings.recognitionVocabularyReplacements = existing + separator + mapping.line
+                        resetReplacementEditor()
+                    }
+                }
+                .buttonStyle(.bordered)
+                .disabled(mapping == nil)
+                .accessibilityIdentifier("advanced.replacement-save")
+                if editedReplacementIndex != nil {
+                    Button("Cancel", action: resetReplacementEditor)
+                        .buttonStyle(.borderless)
+                }
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func resetReplacementEditor() {
+        editedReplacementIndex = nil
+        editedReplacementLine = nil
+        replacementAlias = ""
+        replacementCanonical = ""
+    }
+
+    private func updateReplacementLine(at index: Int, expected: String, with replacement: String?) {
+        var lines = settings.recognitionVocabularyReplacements.components(separatedBy: .newlines)
+        guard lines.indices.contains(index), lines[index] == expected else {
+            resetReplacementEditor()
+            return
+        }
+        if let replacement {
+            lines[index] = replacement
+        } else {
+            lines.remove(at: index)
+        }
+        settings.recognitionVocabularyReplacements = lines.joined(separator: "\n")
+        resetReplacementEditor()
     }
 
     private var outputScriptSection: some View {
@@ -3511,6 +3611,12 @@ struct SettingsView: View {
                     Text(preset.title).tag(preset)
                 }
             }
+            .accessibilityIdentifier("workflow.panel-position")
+            Toggle("Fast panel animations", isOn: $settings.fastPanelAnimations)
+                .accessibilityIdentifier("workflow.fast-panel-animations")
+            Text("Shortens panel transitions to 50 ms and reduces completion feedback delays.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
             Toggle("Keep panel above other windows", isOn: $settings.panelAlwaysOnTop)
             Toggle("Open full transcript when recording starts", isOn: $settings.showFullTranscriptAutomatically)
             Text(
@@ -3639,15 +3745,23 @@ struct SettingsView: View {
 
     private var applicationProfilesSection: some View {
         Section("Application profiles") {
+            TextField("Bundle ID (e.g. com.apple.TextEdit)", text: $newApplicationBundleIdentifier)
+                .textFieldStyle(.roundedBorder)
+                .accessibilityIdentifier("workflow.application-bundle-id")
+                .onSubmit { addApplicationProfile(newApplicationBundleIdentifier) }
             HStack {
-                TextField("Bundle ID (e.g. com.apple.TextEdit)", text: $newApplicationBundleIdentifier)
-                Button("Add") {
-                    let identifier = newApplicationBundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !identifier.isEmpty, settings.applicationDictationProfiles[identifier] == nil else { return }
-                    settings.applicationDictationProfiles[identifier] = ApplicationDictationProfile()
-                    newApplicationBundleIdentifier = ""
-                }
-                .disabled(newApplicationBundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button("Add") { addApplicationProfile(newApplicationBundleIdentifier) }
+                    .buttonStyle(.bordered)
+                    .disabled(newApplicationBundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityIdentifier("workflow.application-add")
+                Button("Choose Application…", action: chooseApplicationProfile)
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("workflow.application-choose")
+            }
+            if settings.applicationDictationProfiles.isEmpty {
+                Text("Choose an application or enter its bundle ID to create a profile.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             ForEach(settings.applicationDictationProfiles.keys.sorted(), id: \.self) { identifier in
                 applicationProfileRow(identifier)
@@ -3658,6 +3772,30 @@ struct SettingsView: View {
             )
             .font(.caption)
             .foregroundStyle(.secondary)
+        }
+    }
+
+    private func addApplicationProfile(_ rawIdentifier: String) {
+        let identifier = rawIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !identifier.isEmpty, settings.applicationDictationProfiles[identifier] == nil else { return }
+        settings.applicationDictationProfiles[identifier] = ApplicationDictationProfile()
+        newApplicationBundleIdentifier = ""
+    }
+
+    private func chooseApplicationProfile() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose Application"
+        panel.prompt = "Add"
+        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.applicationBundle]
+        WindowFocusCoordinator.shared.present(panel) { [weak panel] response in
+            guard response == .OK, let url = panel?.url,
+                let identifier = Bundle(url: url)?.bundleIdentifier
+            else { return }
+            addApplicationProfile(identifier)
         }
     }
 
@@ -3676,6 +3814,8 @@ struct SettingsView: View {
                 Button("Remove", role: .destructive) {
                     settings.applicationDictationProfiles.removeValue(forKey: identifier)
                 }
+                .buttonStyle(.borderless)
+                .accessibilityIdentifier("workflow.application-remove.\(identifier)")
             }
             Picker("Recognition profile", selection: profile.recognitionProfileKey) {
                 Text("Global").tag(String?.none)
