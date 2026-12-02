@@ -785,7 +785,8 @@ final class AppSettings: ObservableObject {
     var conservativeSpeechCleanup: ConservativeSpeechCleanup {
         ConservativeSpeechCleanup(
             removesFillers: removeSpeechFillersEnabled,
-            formatsSpokenCommands: spokenFormattingEnabled
+            formatsSpokenCommands: spokenFormattingEnabled,
+            languageCode: activeLanguageIdentifier
         )
     }
 

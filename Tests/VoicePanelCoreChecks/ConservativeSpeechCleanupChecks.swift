@@ -5,14 +5,14 @@ let conservativeSpeechCleanupChecks: [CheckCase] = [
         let cleanup = ConservativeSpeechCleanup(removesFillers: true, formatsSpokenCommands: false)
         try expectEqual(
             cleanup.process("Эм, проверяем Qwen и SwiftUI."),
-            "проверяем Qwen и SwiftUI."
+            "Проверяем Qwen и SwiftUI."
         )
     },
     CheckCase(name: "English initial and internal hesitation") {
         let cleanup = ConservativeSpeechCleanup(removesFillers: true, formatsSpokenCommands: false)
         try expectEqual(
             cleanup.process("Um, check the API, uh, please."),
-            "check the API, please."
+            "Check the API, please."
         )
     },
     CheckCase(name: "uppercase acronym untouched") {
@@ -33,7 +33,7 @@ let conservativeSpeechCleanupChecks: [CheckCase] = [
         let cleanup = ConservativeSpeechCleanup(removesFillers: true, formatsSpokenCommands: false)
         try expectEqual(
             cleanup.process("Эм, сохранить 12.5 и 001."),
-            "сохранить 12.5 и 001."
+            "Сохранить 12.5 и 001."
         )
     },
     CheckCase(name: "paths untouched") {
@@ -174,7 +174,7 @@ let conservativeSpeechCleanupChecks: [CheckCase] = [
     CheckCase(name: "Unpunctuated and stretched hesitation sounds are removed") {
         let cleanup = ConservativeSpeechCleanup(removesFillers: true, formatsSpokenCommands: true)
         try expectEqual(cleanup.process("Привет э мир"), "Привет мир")
-        try expectEqual(cleanup.process("Эээ эмм проверка"), "проверка")
+        try expectEqual(cleanup.process("Эээ эмм проверка"), "Проверка")
         try expectEqual(cleanup.process("Привет, э, м, как дела"), "Привет, как дела")
         try expectEqual(cleanup.process("Привет эм. Дальше"), "Привет. Дальше")
         try expectEqual(cleanup.process("Привет, эм."), "Привет.")
@@ -209,6 +209,61 @@ let conservativeSpeechCleanupChecks: [CheckCase] = [
             cleanup.process("Say `dictation comma`"),
             "Say `dictation comma`"
         )
+    },
+    CheckCase(name: "Hex filler reference cases preserve spacing, punctuation and sentence case") {
+        let en = ConservativeSpeechCleanup(removesFillers: true, languageCode: "en-US")
+        for (input, expected) in [
+            ("So, um, we should go.", "So, we should go."),
+            ("I think uh we should go.", "I think we should go."),
+            ("I think, um.", "I think."),
+            ("Well umm... maybe", "Well maybe"),
+            ("It was, er, erm, fine", "It was, fine"),
+            ("Done, uh", "Done"),
+            ("(um, aside)", "(aside)"),
+            ("Um, so I think", "So I think"),
+            ("Hello. Uh, we left. Ah. Then", "Hello. We left. Then"),
+            ("Uh, um, okay", "Okay"),
+            ("First line.\nUm, second", "First line.\nSecond"),
+            ("one um\ntwo", "one\ntwo"),
+            ("Uhura said uh-huh.", "Uhura said uh-huh."),
+            ("UM and ER are acronyms.", "UM and ER are acronyms."),
+        ] {
+            try expectEqual(en.process(input), expected, input)
+        }
+        for language in ["auto", "de", "pt"] {
+            let cleanup = ConservativeSpeechCleanup(removesFillers: true, languageCode: language)
+            try expectEqual(cleanup.process("Er kommt um acht Uhr."), "Er kommt um acht Uhr.")
+            try expectEqual(cleanup.process("Eu quero um café."), "Eu quero um café.")
+        }
+        let ru = ConservativeSpeechCleanup(removesFillers: true, languageCode: "ru-RU")
+        try expectEqual(ru.process("Эм, проверяем Qwen."), "Проверяем Qwen.")
+        try expectEqual(ru.process("Один эээ... два"), "Один два")
+        try expectEqual(ru.process("5 м, потом 10 м высоты"), "5 м, потом 10 м высоты")
+        try expectEqual(
+            ConservativeSpeechCleanup(removesFillers: true, languageCode: "auto").process("Эм, проверка"),
+            "Проверка")
+    },
+    CheckCase(name: "Hex spoken formatting reference cases") {
+        let cleanup = ConservativeSpeechCleanup(formatsSpokenCommands: true)
+        for (input, expected) in [
+            ("a NEW LINE new line b", "a\n\nb"),
+            ("He said, Open quote, hello, close quote, and left.", "He said, \"hello\", and left."),
+            ("He said quote hello unquote.", "He said \"hello\"."),
+            ("Quote, something, unquote, and more", "\"something\", and more"),
+            ("open quote a close quote and quote b unquote", "\"a\" and \"b\""),
+            ("quote unquote experts", "quote unquote experts"),
+            ("Can I get a quote for this", "Can I get a quote for this"),
+            ("Hola. Nuevo párrafo. Adiós.", "Hola.\n\nAdiós."),
+            ("uno, nueva línea, dos", "uno\ndos"),
+            ("mi Guión Bajo variable", "mi_variable"),
+            ("a comma comma b", "a,, b"),
+            ("a,comma,b", "a, b"),
+            ("a comma... b", "a, b"),
+            ("The newline character", "The newline character"),
+            ("a new liner", "a new liner"),
+        ] {
+            try expectEqual(cleanup.process(input), expected, input)
+        }
     },
     CheckCase(name: "adjacent line and list commands") {
         let cleanup = ConservativeSpeechCleanup(removesFillers: false, formatsSpokenCommands: true)
