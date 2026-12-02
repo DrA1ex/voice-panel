@@ -14,8 +14,9 @@ let recognitionHallucinationGuardChecks: [CheckCase] = [
         for samples: [Float] in [[], [0.001], [0, step * 2], [0, .nan], [0, .infinity], [0, 0.1]] {
             try expect(!policy.shouldSkipDecoding(artifactChunk(samples), configuration: enabled))
         }
-        try expect(!policy.shouldSkipDecoding(
-            AudioChunk(samples: [0], sampleRate: 0, boundaryReason: .stopped), configuration: enabled))
+        try expect(
+            !policy.shouldSkipDecoding(
+                AudioChunk(samples: [0], sampleRate: 0, boundaryReason: .stopped), configuration: enabled))
     },
     CheckCase(name: "Independent offline fragments preserve real speech before merging") {
         let policy = RecognitionHallucinationGuard()
@@ -158,16 +159,19 @@ let recognitionHallucinationGuardChecks: [CheckCase] = [
         let prefixToken = WhisperTokenEvidence(
             text: prefix, startTime: nil, endTime: nil, probability: 0.9, lexicalTokenID: 1)
         let control = WhisperTokenEvidence(text: "[timestamp]", startTime: nil, endTime: nil, probability: 0.9)
-        let repeated = Array(repeating: [
-            WhisperTokenEvidence(text: " long", startTime: nil, endTime: nil, probability: 0.9, lexicalTokenID: 2),
-            WhisperTokenEvidence(text: "word", startTime: nil, endTime: nil, probability: 0.9, lexicalTokenID: 3),
-        ], count: 32).flatMap { $0 }
+        let repeated = Array(
+            repeating: [
+                WhisperTokenEvidence(text: " long", startTime: nil, endTime: nil, probability: 0.9, lexicalTokenID: 2),
+                WhisperTokenEvidence(text: "word", startTime: nil, endTime: nil, probability: 0.9, lexicalTokenID: 3),
+            ], count: 32
+        ).flatMap { $0 }
         let lexical = [prefixToken] + repeated
         let segment = WhisperSegmentEvidence(
             text: lexical.map(\.text).joined(), startTime: 0, endTime: 2, noSpeechProbability: 0,
             tokens: [control] + lexical + [control])
         let source = artifactResult([segment])
-        try expectEqual(Array(policy.trimmingRepetitionTail(from: source, configuration: enabled).text.utf8),
+        try expectEqual(
+            Array(policy.trimmingRepetitionTail(from: source, configuration: enabled).text.utf8),
             Array((prefix + " longword").utf8))
         // Same normalized Unicode meaning but different UTF-8 bytes: never
         // reconstruct a transcript from incompatible source evidence.
@@ -182,11 +186,15 @@ let recognitionHallucinationGuardChecks: [CheckCase] = [
         let fake = artifactSegment(" Thank you.", start: 1, end: 3)
         let audio = artifactChunk(Array(repeating: 0.1, count: 100) + Array(repeating: 0, count: 200))
         let source = artifactResult([real, fake], text: prefix + fake.text)
-        try expectEqual(Array(policy.filteringLowSignalArtifacts(
-            from: source, chunk: audio, configuration: enabled).text.utf8), Array(prefix.utf8))
+        try expectEqual(
+            Array(
+                policy.filteringLowSignalArtifacts(
+                    from: source, chunk: audio, configuration: enabled
+                ).text.utf8), Array(prefix.utf8))
         for edited in ["café /tmp/file! Thank you.", "cafe\u{301} /tmp/file? Thank you."] {
             let mismatch = artifactResult([real, fake], text: edited)
-            try expectEqual(policy.filteringLowSignalArtifacts(from: mismatch, chunk: audio, configuration: enabled),
+            try expectEqual(
+                policy.filteringLowSignalArtifacts(from: mismatch, chunk: audio, configuration: enabled),
                 mismatch)
         }
     },

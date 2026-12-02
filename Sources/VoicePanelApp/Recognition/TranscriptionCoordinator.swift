@@ -2749,8 +2749,9 @@ final class TranscriptionCoordinator {
             if self.localFileRequest != nil {
                 let outcome: LocalTranscriptionOutcome =
                     self.recognitionState.pendingRecognitionWork.failedChunkCount == 0
-                    ? .completed(ConservativeSpeechCleanup.deliveryText(
-                        finalText, preservesLineBreaks: speechCleanup.formatsSpokenCommands))
+                    ? .completed(
+                        ConservativeSpeechCleanup.deliveryText(
+                            finalText, preservesLineBreaks: speechCleanup.formatsSpokenCommands))
                     : .failed
                 self.finishLocalFileRequest(outcome)
                 return

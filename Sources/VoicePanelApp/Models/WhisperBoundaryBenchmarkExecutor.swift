@@ -255,11 +255,13 @@ struct WhisperBoundaryBenchmarkExecutor {
             if result.text.isEmpty {
                 reasonCode = .baselineEmpty
                 previous = nil
-            } else if accepted.text.isEmpty || guardPolicy.rejectionReason(
-                for: accepted.text,
-                chunk: chunk,
-                configuration: hallucinationGuardConfiguration
-            ) != nil {
+            } else if accepted.text.isEmpty
+                || guardPolicy.rejectionReason(
+                    for: accepted.text,
+                    chunk: chunk,
+                    configuration: hallucinationGuardConfiguration
+                ) != nil
+            {
                 reasonCode = .baselineRejectedHallucination
                 previous = nil
             } else {
