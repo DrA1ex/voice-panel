@@ -53,7 +53,6 @@ checks = {
     "Option-click status menu is captured from the actual status-item event": (
         'button.action = #selector(showStatusMenu(_:))' in app_delegate
         and 'button.sendAction(on: [.leftMouseDown, .rightMouseDown])' in app_delegate
-        and 'statusMenuAdvancedItemsRequested' in app_delegate
         and 'statusItem.menu = menu' not in app_delegate
     ),
     "file chooser is triggered after app launch and cannot block the suite": (

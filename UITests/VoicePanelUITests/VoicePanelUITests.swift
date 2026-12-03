@@ -249,18 +249,20 @@ final class VoicePanelUITests: XCTestCase {
                 "The visible benchmark configuration section did not expose a stable anchor."
             )
             XCTAssertTrue(existsOrWait(modePicker, timeout: 3))
-            let sidebar = element(identifier: "performance.sample-sidebar")
-            let configurationPanel = element(identifier: "performance.configuration-panel")
-            XCTAssertTrue(existsOrWait(sidebar, timeout: 3))
-            XCTAssertTrue(existsOrWait(configurationPanel, timeout: 3))
-            let left = sidebar.frame
-            let right = configurationPanel.frame
-            // The independently scrolling columns must be beside one another.
-            // A particular control in either column need not share a vertical band.
-            XCTAssertLessThanOrEqual(left.maxX, right.minX + 1)
-            XCTAssertGreaterThan(min(left.maxY, right.maxY) - max(left.minY, right.minY), 0)
-            XCTAssertLessThan(resultCard.frame.maxX, configurationAnchor.frame.minX)
-            XCTAssertLessThanOrEqual(configurationAnchor.frame.maxX, settingsWindow.frame.maxX + 1)
+            let sampleImport = element(identifier: "performance.import-audio")
+            XCTAssertTrue(existsOrWait(sampleImport, timeout: 3))
+            // SwiftUI may flatten layout containers in the macOS AX tree.
+            // Compare real controls on the two sides, not container identities
+            // or incidental vertical alignment.
+            let window = settingsWindow.frame
+            let configuration = configurationAnchor.frame
+            for left in [sampleImport.frame, resultCard.frame] {
+                XCTAssertFalse(left.isEmpty)
+                XCTAssertGreaterThanOrEqual(left.minX, window.minX - 1)
+                XCTAssertLessThan(left.maxX, configuration.minX)
+            }
+            XCTAssertFalse(configuration.isEmpty)
+            XCTAssertLessThanOrEqual(configuration.maxX, window.maxX + 1)
         }
 
         XCTContext.runActivity(named: "Whisper comparison controls") { _ in
@@ -467,16 +469,23 @@ final class VoicePanelUITests: XCTestCase {
         XCTAssertTrue(app.menuItems["Start Recording"].exists)
         XCTAssertTrue(app.menuItems["Settings…"].exists)
         XCTAssertFalse(app.menuItems["Open Logs Folder"].isHittable)
-        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+        // Selecting a real menu action terminates native menu tracking and
+        // gives us a window transition to confirm before the next click.
+        app.menuItems["Settings…"].click()
+        XCTAssertTrue(existsOrWait(settingsWindow, timeout: 4))
+        closeSettingsForScenario()
+        XCTAssertTrue(waitForDisappearance(settingsWindow, timeout: 3))
 
         let statusItem = app.menuBars.statusItems["VoicePanel"]
         XCUIElement.perform(withKeyModifiers: .option) { statusItem.click() }
         XCTAssertTrue(waitUntil(timeout: 2) { self.app.menuItems["Open Logs Folder"].isHittable })
         XCTAssertTrue(app.menuItems["Reset Settings and Quit…"].isHittable)
-        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+        app.menuItems["Settings…"].click()
+        XCTAssertTrue(existsOrWait(settingsWindow, timeout: 4))
+        closeSettingsForScenario()
+        XCTAssertTrue(waitForDisappearance(settingsWindow, timeout: 3))
 
-        // AppKit can leave stale AX menu nodes after tracking ends. Reopen
-        // normally, then verify the visible menu no longer has advanced actions.
+        // Verify a fresh normal menu after completing the Option menu action.
         openStatusMenu()
         XCTAssertFalse(app.menuItems["Open Logs Folder"].isHittable)
         XCTAssertFalse(app.menuItems["Reset Settings and Quit…"].isHittable)

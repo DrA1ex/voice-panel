@@ -29,7 +29,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var settingsWindow: SettingsWindowController?
     private var statusItem: NSStatusItem!
     private var statusMenu: NSMenu!
-    private var statusMenuAdvancedItemsRequested = false
     private var recordingMenuItem: NSMenuItem!
     private var audioImportMenuItem: NSMenuItem!
     private var modelStatusMenuItem: NSMenuItem!
@@ -459,8 +458,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(settingsItem)
 
         advancedMenuSeparator = .separator()
-        advancedMenuSeparator.isHidden = true
-        menu.addItem(advancedMenuSeparator)
 
         recoveryResetMenuItem = NSMenuItem(
             title: "Use Apple Speech (Recovery)",
@@ -468,8 +465,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             keyEquivalent: ""
         )
         recoveryResetMenuItem.target = self
-        recoveryResetMenuItem.isHidden = true
-        menu.addItem(recoveryResetMenuItem)
 
         logsMenuItem = NSMenuItem(
             title: "Open Logs Folder",
@@ -477,8 +472,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             keyEquivalent: ""
         )
         logsMenuItem.target = self
-        logsMenuItem.isHidden = true
-        menu.addItem(logsMenuItem)
 
         resetSettingsMenuItem = NSMenuItem(
             title: "Reset Settings and Quit…",
@@ -486,8 +479,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             keyEquivalent: ""
         )
         resetSettingsMenuItem.target = self
-        resetSettingsMenuItem.isHidden = true
-        menu.addItem(resetSettingsMenuItem)
 
         menu.addItem(.separator())
 
@@ -1141,7 +1132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func menuWillOpen(_ menu: NSMenu) {
-        updateAdvancedStatusMenuItems()
+        recoveryResetMenuItem.isEnabled = settings.recognitionBackend != .appleSpeech
         guard let coordinator, let history else {
             recordingMenuItem.title = "Start Recording"
             recordingMenuItem.isEnabled = true
@@ -1190,41 +1181,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         historyMenuItem.setAccessibilityLabel(historyMenuItem.title)
     }
 
-    func menuDidClose(_ menu: NSMenu) {
-        statusMenuAdvancedItemsRequested = false
-        setAdvancedStatusMenuItemsVisible(false)
-        statusItem.button?.highlight(false)
-    }
-
     @objc private func showStatusMenu(_ sender: NSStatusBarButton) {
         let eventModifiers = NSApp.currentEvent?.modifierFlags ?? NSEvent.modifierFlags
         let optionPressed =
             eventModifiers
             .intersection(.deviceIndependentFlagsMask)
             .contains(.option)
-        statusMenuAdvancedItemsRequested = StatusMenuAdvancedItemsPolicy.shouldShow(
+        let showAdvanced = StatusMenuAdvancedItemsPolicy.shouldShow(
             optionModifierIsPressed: optionPressed
         )
-        setAdvancedStatusMenuItemsVisible(statusMenuAdvancedItemsRequested)
+        let advancedItems = [advancedMenuSeparator, recoveryResetMenuItem, logsMenuItem, resetSettingsMenuItem]
+            .compactMap { $0 }
+        if showAdvanced {
+            // Insert immediately before the final separator and Quit. Hidden
+            // items in a reused NSMenu may remain exposed by accessibility.
+            for item in advancedItems {
+                statusMenu.insertItem(item, at: statusMenu.numberOfItems - 2)
+            }
+        }
 
         sender.highlight(true)
+        defer {
+            for item in advancedItems where item.menu === statusMenu {
+                statusMenu.removeItem(item)
+            }
+            sender.highlight(false)
+        }
         statusMenu.popUp(
             positioning: nil,
             at: NSPoint(x: 0, y: sender.bounds.minY - 2),
             in: sender
         )
-    }
-
-    private func updateAdvancedStatusMenuItems() {
-        setAdvancedStatusMenuItemsVisible(statusMenuAdvancedItemsRequested)
-        recoveryResetMenuItem.isEnabled = settings.recognitionBackend != .appleSpeech
-    }
-
-    private func setAdvancedStatusMenuItemsVisible(_ visible: Bool) {
-        advancedMenuSeparator.isHidden = !visible
-        recoveryResetMenuItem.isHidden = !visible
-        logsMenuItem.isHidden = !visible
-        resetSettingsMenuItem.isHidden = !visible
     }
 
     private func handleHotKeyPressed() {
