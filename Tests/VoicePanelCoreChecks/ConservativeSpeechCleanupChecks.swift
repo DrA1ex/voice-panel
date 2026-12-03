@@ -2,22 +2,35 @@ import VoicePanelCore
 
 let conservativeSpeechCleanupChecks: [CheckCase] = [
     CheckCase(name: "Hesitation cleanup preserves Russian words and intentional repetitions") {
-        let input = "это тест хезитейшн собственно это самое я думаю что короче давай еще раз попробуем "
+        let input =
+            "это тест хезитейшн собственно это самое я думаю что "
+            + "короче давай еще раз попробуем "
             + "ну ну да слушай да да да да да да я согласен"
         for language in ["ru", "auto"] {
             let cleanup = ConservativeSpeechCleanup(removesFillers: true, languageCode: language)
             try expectEqual(cleanup.process(input), input)
             for literal in [
                 "Если этот путь короче, давай выберем его.",
-                "Это самое я и хотел проверить.", "Ну, ну, нет, так не получится.",
-                "Слушай, да, да, да, это важно.", "Да, да, да, да!", "Я я я хотел сказать",
-                "Как бы это сделать?", "Собственно говоря, это верно.", "5 м, потом 10 м высоты",
-                "5 мм, потом 10 мм длины", "Размер в мм.", "Укажи размер в м.",
+                "Это самое я и хотел проверить.",
+                "Ну, ну, нет, так не получится.",
+                "Слушай, да, да, да, это важно.",
+                "Да, да, да, да!",
+                "Я я я хотел сказать",
+                "Как бы это сделать?",
+                "Собственно говоря, это верно.",
+                "5 м, потом 10 м высоты",
+                "5 мм, потом 10 мм длины",
+                "Размер в мм.",
+                "Укажи размер в м.",
             ] {
                 try expectEqual(cleanup.process(literal), literal)
             }
-            try expectEqual(cleanup.process("Эм, короче, давай проверим."), "Короче, давай проверим.")
-            try expectEqual(cleanup.process("Я э-э-э думаю что ммм это верно"), "Я думаю что это верно")
+            try expectEqual(
+                cleanup.process("Эм, короче, давай проверим."),
+                "Короче, давай проверим.")
+            try expectEqual(
+                cleanup.process("Я э-э-э думаю что ммм это верно"),
+                "Я думаю что это верно")
             try expectEqual(cleanup.process("Э-э-м, проверка."), "Проверка.")
             try expectEqual(cleanup.process("М-м-м, проверка."), "Проверка.")
             try expectEqual(cleanup.process("Мм, проверка."), "Проверка.")
