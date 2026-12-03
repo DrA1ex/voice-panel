@@ -136,7 +136,7 @@ public struct ConservativeSpeechCleanup: Sendable {
         // sounds are our extension. Auto may remove distinctive Cyrillic
         // sounds, but never ambiguous Latin words such as Portuguese "um".
         let language = languageCode?.lowercased().split(separator: "-").first
-        let russian = #"[Ээ]м+(?:-м+)*|[Ээ]+(?:-э+)*|[Мм]м+(?:-м+)*|[Мм](?:-м+)+|м"#
+        let russian = #"[Ээ](?:-?э)*(?:-?м)+|[Ээ](?:-?э)*|[Мм](?:-?м)+|м"#
         let sounds: String
         switch language {
         case "en": sounds = #"[Uu]m+|[Uu]h+|[Ee]rm|[Ee]r|[Aa]h"#
@@ -157,10 +157,12 @@ public struct ConservativeSpeechCleanup: Sendable {
             cursor = range.upperBound
             let preceding = result.last(where: { !$0.isWhitespace })
             let next = text[cursor...].first(where: { !$0.isWhitespace })
-            // A single Cyrillic м can be a unit or an abbreviation.
-            if text[range] == "м", let preceding,
-                preceding.isNumber
-                    || (!",;.!?…".contains(preceding) && next.map { !",;.!?…".contains($0) } == true)
+            // Short Cyrillic м and мм can be units or abbreviations.
+            // Preserve them after words/numbers or before numbers unless
+            // punctuation separates the preceding word as a hesitation.
+            let isShortCyrillicSound = text[range] == "м" || text[range] == "мм"
+            if isShortCyrillicSound,
+                preceding.map({ !",;.!?…".contains($0) }) == true || next?.isNumber == true
             {
                 result += text[range]
                 continue

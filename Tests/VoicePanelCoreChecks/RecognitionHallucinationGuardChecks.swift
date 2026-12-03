@@ -49,7 +49,8 @@ let recognitionHallucinationGuardChecks: [CheckCase] = [
         let click = AudioChunk(samples: quiet, sampleRate: 100, boundaryReason: .stopped, speechEvidenceAnalyzed: true)
         try expectEqual(policy.filteringIndependentText("Thank you.", chunk: click, configuration: enabled), "")
         try expectEqual(
-            policy.filteringIndependentText("Thank you.", chunk: artifactChunk(quiet), configuration: enabled), "Thank you.")
+            policy.filteringIndependentText("Thank you.", chunk: artifactChunk(quiet), configuration: enabled),
+            "Thank you.")
     },
     CheckCase(name: "Digital silence skips decoding only when enabled and unambiguously silent") {
         let policy = RecognitionHallucinationGuard()
