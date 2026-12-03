@@ -206,17 +206,19 @@ final class VoicePanelUITests: XCTestCase {
     func testPerformanceVADComparisonShowsDiffAndTwoTimelines() {
         assertPage(name: "Performance Testing", id: "performance")
 
-        let unselectedToggles = settingsWindow.buttons.matching(
-            NSPredicate(format: "label == %@", "Select for comparison")
-        )
-        XCTAssertGreaterThanOrEqual(unselectedToggles.count, 2)
-        unselectedToggles.firstMatch.click()
-
-        let remainingToggle = settingsWindow.buttons.matching(
-            NSPredicate(format: "label == %@", "Select for comparison")
-        ).firstMatch
-        XCTAssertTrue(remainingToggle.exists)
-        remainingToggle.click()
+        let current = performanceHistoryButtons(role: "current", action: "compare")
+        let previous = performanceHistoryButtons(role: "previous", action: "compare")
+        XCTAssertEqual(current.count, 1)
+        XCTAssertEqual(previous.count, 1)
+        let currentToggle = current.element
+        let previousToggle = previous.element
+        XCTAssertEqual(currentToggle.label, "Select for comparison")
+        XCTAssertEqual(previousToggle.label, "Select for comparison")
+        currentToggle.click()
+        XCTAssertTrue(waitUntil(timeout: 2) { currentToggle.label == "Selected for comparison" })
+        XCTAssertEqual(previousToggle.label, "Select for comparison")
+        previousToggle.click()
+        XCTAssertTrue(waitUntil(timeout: 2) { previousToggle.label == "Selected for comparison" })
 
         let compare = element(identifier: "performance.compare-selected")
         XCTAssertTrue(compare.isHittable)
@@ -312,11 +314,11 @@ final class VoicePanelUITests: XCTestCase {
         }
 
         XCTContext.runActivity(named: "History snapshot restoration") { _ in
-            let current = element(identifier: "performance.history.current")
-            let previous = element(identifier: "performance.history.previous")
-            XCTAssertTrue(existsOrWait(current, timeout: 4))
-            XCTAssertTrue(existsOrWait(previous, timeout: 4))
-            previous.click()
+            let current = performanceHistoryButtons(role: "current", action: "open")
+            let previous = performanceHistoryButtons(role: "previous", action: "open")
+            XCTAssertTrue(waitUntil(timeout: 4) { current.count == 1 && previous.count == 1 })
+            XCTAssertTrue(previous.element.isHittable)
+            previous.element.click()
 
             let setupLoaded = element(identifier: "performance.setup-loaded")
             XCTAssertTrue(existsOrWait(setupLoaded, timeout: 3))
@@ -669,6 +671,14 @@ final class VoicePanelUITests: XCTestCase {
         XCTAssertTrue(
             existsOrWait(element(identifier: "settings.page.\(id)"), timeout: 3),
             "The \(name) settings page did not become visible."
+        )
+    }
+
+    private func performanceHistoryButtons(role: String, action: String) -> XCUIElementQuery {
+        settingsWindow.buttons.matching(
+            NSPredicate(
+                format: "identifier BEGINSWITH %@ AND identifier ENDSWITH %@",
+                "performance.history.\(role).", ".\(action)")
         )
     }
 
