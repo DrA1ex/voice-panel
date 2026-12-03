@@ -1,26 +1,26 @@
 import VoicePanelCore
 
 let conservativeSpeechCleanupChecks: [CheckCase] = [
-    CheckCase(name: "Russian discourse hesitations and long verbal stutters are cleaned without rewriting content") {
+    CheckCase(name: "Hesitation cleanup preserves Russian words and intentional repetitions") {
         let input = "это тест хезитейшн собственно это самое я думаю что короче давай еще раз попробуем "
             + "ну ну да слушай да да да да да да я согласен"
-        let expected = "это тест хезитейшн я думаю что давай еще раз попробуем да я согласен"
         for language in ["ru", "auto"] {
             let cleanup = ConservativeSpeechCleanup(removesFillers: true, languageCode: language)
-            try expectEqual(cleanup.process(input), expected)
-            try expectEqual(cleanup.process("Короче, давай проверим."), "Давай проверим.")
-            try expectEqual(cleanup.process("Это самое мы попробуем."), "Мы попробуем.")
-            try expectEqual(cleanup.process("Ну ну нет, я не согласен."), "Нет, я не согласен.")
-            try expectEqual(cleanup.process("Да да да да я согласен"), "Да я согласен")
+            try expectEqual(cleanup.process(input), input)
             for literal in [
-                "Это самое важное.", "Сделай короче на метр.", "Слушай музыку.",
-                "Ну и что?", "Да, да, я согласен.", "Как бы это сделать?", "Собственно говоря, это верно.",
-                "Скажи «да да да да»", "Открой /tmp/короче",
+                "Если этот путь короче, давай выберем его.",
+                "Это самое я и хотел проверить.", "Ну, ну, нет, так не получится.",
+                "Слушай, да, да, да, это важно.", "Да, да, да, да!", "Я я я хотел сказать",
+                "Как бы это сделать?", "Собственно говоря, это верно.", "5 м, потом 10 м высоты",
             ] {
                 try expectEqual(cleanup.process(literal), literal)
             }
+            try expectEqual(cleanup.process("Эм, короче, давай проверим."), "Короче, давай проверим.")
+            try expectEqual(cleanup.process("Я э-э-э думаю что ммм это верно"), "Я думаю что это верно")
         }
-        try expectEqual(ConservativeSpeechCleanup().process(input), input)
+        let english = ConservativeSpeechCleanup(removesFillers: true, languageCode: "en")
+        try expectEqual(english.process("Um, well, I think you know it works."), "Well, I think you know it works.")
+        try expectEqual(english.process("Yes yes yes yes."), "Yes yes yes yes.")
     },
     CheckCase(name: "Russian hesitation preserves technical names") {
         let cleanup = ConservativeSpeechCleanup(removesFillers: true, formatsSpokenCommands: false)
