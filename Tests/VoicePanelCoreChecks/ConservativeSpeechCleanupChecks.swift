@@ -1,6 +1,23 @@
 import VoicePanelCore
 
 let conservativeSpeechCleanupChecks: [CheckCase] = [
+    CheckCase(name: "Russian discourse hesitations and long verbal stutters are cleaned without rewriting content") {
+        let input = "это тест хезитейшн собственно это самое я думаю что короче давай еще раз попробуем "
+            + "ну ну да слушай да да да да да да я согласен"
+        let expected = "это тест хезитейшн я думаю что давай еще раз попробуем да я согласен"
+        for language in ["ru", "auto"] {
+            let cleanup = ConservativeSpeechCleanup(removesFillers: true, languageCode: language)
+            try expectEqual(cleanup.process(input), expected)
+            for literal in [
+                "Это самое важное.", "Сделай короче на метр.", "Слушай музыку.",
+                "Ну и что?", "Да, да, я согласен.", "Как бы это сделать?", "Собственно говоря, это верно.",
+                "Скажи «да да да да»", "Открой /tmp/короче",
+            ] {
+                try expectEqual(cleanup.process(literal), literal)
+            }
+        }
+        try expectEqual(ConservativeSpeechCleanup().process(input), input)
+    },
     CheckCase(name: "Russian hesitation preserves technical names") {
         let cleanup = ConservativeSpeechCleanup(removesFillers: true, formatsSpokenCommands: false)
         try expectEqual(

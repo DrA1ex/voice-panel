@@ -17,14 +17,17 @@ public struct RecognitionHallucinationGuard: Sendable {
     public init() {}
 
     /// Hex also avoids decoding digital silence, even without a neural VAD.
-    /// One 16-bit PCM quantization step is not speech; anything louder or
-    /// invalid fails open. Never use the much higher speech threshold here.
+    /// Digital silence is always safe to skip. For real microphone noise,
+    /// additionally require explicit VAD evidence of a silent chunk.
     public func shouldSkipDecoding(_ chunk: AudioChunk, configuration: Configuration) -> Bool {
         guard configuration.isEnabled, chunk.sampleRate.isFinite, chunk.sampleRate > 0,
             !chunk.samples.isEmpty
         else { return false }
         let onePCMStep: Float = 1.0 / 32_767.0
-        return chunk.samples.allSatisfy { $0.isFinite && abs($0) <= onePCMStep }
+        if chunk.samples.allSatisfy({ $0.isFinite && abs($0) <= onePCMStep }) { return true }
+        return chunk.duration >= 1
+            && hasNoConfirmedSpeech(in: 0..<chunk.samples.count, chunk: chunk)
+            && isLowSignal(chunk.samples[...], sampleRate: chunk.sampleRate, configuration: configuration)
     }
 
     /// Returns a conservative rejection reason for patterns that are very
@@ -40,9 +43,9 @@ public struct RecognitionHallucinationGuard: Sendable {
         guard !normalized.isEmpty else { return nil }
 
         if isKnownArtifact(normalized),
-            isLowSignal(chunk.samples[...], sampleRate: chunk.sampleRate, configuration: configuration)
+            isUnsupportedArtifact(in: 0..<chunk.samples.count, chunk: chunk, configuration: configuration)
         {
-            return "typical hallucination phrase over low-level audio"
+            return "typical hallucination phrase without speech support"
         }
 
         let speechDuration: TimeInterval
@@ -165,7 +168,7 @@ public struct RecognitionHallucinationGuard: Sendable {
         guard configuration.isEnabled else { return result }
         guard !result.segments.isEmpty else {
             guard isKnownArtifact(tokens(result.text)),
-                isLowSignal(chunk.samples[...], sampleRate: chunk.sampleRate, configuration: configuration)
+                isUnsupportedArtifact(in: 0..<chunk.samples.count, chunk: chunk, configuration: configuration)
             else { return result }
             return WhisperTranscriptionResult(
                 text: "", segments: [], detectedLanguage: result.detectedLanguage,
@@ -202,9 +205,15 @@ public struct RecognitionHallucinationGuard: Sendable {
             guard knownArtifact || implausibleRate else { return true }
             let lower = Int((segment.startTime * chunk.sampleRate).rounded(.down))
             let upper = Int((min(segment.endTime, chunk.duration) * chunk.sampleRate).rounded(.up))
+            let range = lower..<min(upper, chunk.samples.count)
+            if knownArtifact {
+                return !isUnsupportedArtifact(
+                    in: range, chunk: chunk, configuration: configuration,
+                    noSpeechProbability: segment.noSpeechProbability
+                )
+            }
             return !isLowSignal(
-                chunk.samples[lower..<min(upper, chunk.samples.count)],
-                sampleRate: chunk.sampleRate, configuration: configuration
+                chunk.samples[range], sampleRate: chunk.sampleRate, configuration: configuration
             )
         }
         guard retained.count != result.segments.count else { return result }
@@ -262,10 +271,47 @@ public struct RecognitionHallucinationGuard: Sendable {
             || phrase.hasPrefix("корректор ")
     }
 
+    /// VAD evidence is a bounding interval, not a frame-by-frame mask.
+    /// Never infer silence inside that interval, or from missing metadata.
+    private func hasNoConfirmedSpeech(in range: Range<Int>, chunk: AudioChunk) -> Bool {
+        guard chunk.speechEvidenceAnalyzed, chunk.sampleRate.isFinite, chunk.sampleRate > 0 else { return false }
+        guard let speech = chunk.speechRange else { return true }
+        guard !speech.isEmpty, speech.lowerBound >= 0, speech.upperBound <= chunk.samples.count else { return false }
+        let margin = Int(min(chunk.sampleRate * 0.25, Double(chunk.samples.count)))
+        return range.upperBound <= max(0, speech.lowerBound - margin)
+            || range.lowerBound >= speech.upperBound + min(margin, chunk.samples.count - speech.upperBound)
+    }
+
+    private func isUnsupportedArtifact(
+        in range: Range<Int>,
+        chunk: AudioChunk,
+        configuration: Configuration,
+        noSpeechProbability: Double = 0
+    ) -> Bool {
+        guard !range.isEmpty, range.lowerBound >= 0, range.upperBound <= chunk.samples.count else { return false }
+        let samples = chunk.samples[range]
+        if isLowSignal(samples, sampleRate: chunk.sampleRate, configuration: configuration) { return true }
+        // Real recordings are not digitally silent. An isolated click or
+        // a higher noise floor need not invalidate independent VAD evidence.
+        guard hasNoConfirmedSpeech(in: range, chunk: chunk) else { return false }
+        if noSpeechProbability.isFinite, (0.8...1).contains(noSpeechProbability),
+            samples.allSatisfy(\.isFinite)
+        {
+            return true
+        }
+        // Without decoder evidence, tolerate only brief transients in a
+        // mostly quiet interval. Preserve actual quiet speech if uncertain.
+        guard Double(range.count) / chunk.sampleRate >= 1 else { return false }
+        return isLowSignal(
+            samples, sampleRate: chunk.sampleRate, configuration: configuration, maximumLoudDuration: 0.04
+        )
+    }
+
     private func isLowSignal(
         _ samples: ArraySlice<Float>,
         sampleRate: Double,
-        configuration: Configuration
+        configuration: Configuration,
+        maximumLoudDuration: TimeInterval = 0
     ) -> Bool {
         guard !samples.isEmpty, sampleRate.isFinite, sampleRate > 0,
             configuration.silenceThresholdDB.isFinite
@@ -273,6 +319,7 @@ public struct RecognitionHallucinationGuard: Sendable {
         let windowSize = max(1, Int(min(sampleRate * 0.02, Double(samples.count))))
         let thresholdPower = pow(10.0, Double(configuration.silenceThresholdDB) / 10)
         var start = samples.startIndex
+        var loudDuration: TimeInterval = 0
         while start < samples.endIndex {
             let end = min(start + windowSize, samples.endIndex)
             var power = 0.0
@@ -280,9 +327,12 @@ public struct RecognitionHallucinationGuard: Sendable {
                 guard sample.isFinite else { return false }
                 power += Double(sample) * Double(sample)
             }
-            // A short spoken phrase must not disappear in a long silent
-            // segment's average. Every 20 ms window must be below threshold.
-            if power / Double(end - start) >= thresholdPower { return false }
+            // Test windows individually: a short spoken phrase must not
+            // disappear in a long silent segment's average.
+            if power / Double(end - start) >= thresholdPower {
+                loudDuration += Double(end - start) / sampleRate
+                if loudDuration > maximumLoudDuration { return false }
+            }
             start = end
         }
         return true

@@ -136,7 +136,16 @@ public struct ConservativeSpeechCleanup: Sendable {
         // sounds are our extension. Auto may remove distinctive Cyrillic
         // sounds, but never ambiguous Latin words such as Portuguese "um".
         let language = languageCode?.lowercased().split(separator: "-").first
-        let russian = #"[Ээ]м+(?:-м+)*|[Ээ]+(?:-э+)*|[Мм]м+(?:-м+)*|[Мм](?:-м+)+|м"#
+        let russianSounds = #"[Ээ]м+(?:-м+)*|[Ээ]+(?:-э+)*|[Мм]м+(?:-м+)*|[Мм](?:-м+)+|м"#
+        // Remove discourse markers only in contexts that distinguish them
+        // from their literal meanings (e.g. "это самое важное", "короче на метр").
+        let russianDiscourse =
+            #"[Сс]обственно[ \t,]+это[ \t]+самое(?=[ \t,]+(?:я|мы|давай|давайте)\b)"#
+            + #"|[Ээ]то[ \t]+самое(?=[ \t,]+(?:я|мы|давай|давайте)\b)"#
+            + #"|[Кк]ороче(?=[ \t,]+(?:давай|давайте)\b)"#
+            + #"|[Нн]у(?:[ \t,]+ну)+(?=[ \t,]+(?:да|нет|давай|давайте)\b)"#
+            + #"|[Сс]лушай(?=[ \t,]+да(?:[ \t,]+да){2,}\b)"#
+        let russian = russianDiscourse + "|" + russianSounds
         let sounds: String
         switch language {
         case "en": sounds = #"[Uu]m+|[Uu]h+|[Ee]rm|[Ee]r|[Aa]h"#
@@ -184,6 +193,12 @@ public struct ConservativeSpeechCleanup: Sendable {
         if removed {
             trimHorizontalSpace(&result)
             if result.last == "," { result.removeLast() }
+        }
+        if language == "ru" || language == "auto" || language == nil {
+            // Long runs of the same conversational affirmation are usually
+            // verbal stutter. Keep up to three deliberate repetitions intact.
+            let repeated = #"(?<![\p{L}\p{M}\p{N}_])([Дд]а)(?:[ \t,]+да){3,}(?![\p{L}\p{M}\p{N}_])"#
+            result = result.replacingOccurrences(of: repeated, with: "$1", options: .regularExpression)
         }
         return result
     }

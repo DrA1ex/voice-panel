@@ -2340,8 +2340,10 @@ struct SettingsView: View {
         }
         importedWhisperFilesSection
         Section("Speech Cleanup") {
-            Toggle("Remove unambiguous hesitation sounds", isOn: $settings.removeSpeechFillersEnabled)
-            Text("Removes English hesitation sounds in English mode, and Russian sounds in Russian or Automatic mode.")
+            Toggle("Remove hesitations and filler phrases", isOn: $settings.removeSpeechFillersEnabled)
+            Text(
+                "Removes English hesitation sounds in English mode, and Russian sounds, contextual filler phrases and long verbal stutters in Russian or Automatic mode."
+            )
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Toggle("Recognize spoken formatting", isOn: $settings.spokenFormattingEnabled)
