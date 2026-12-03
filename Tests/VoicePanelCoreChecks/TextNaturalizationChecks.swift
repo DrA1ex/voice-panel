@@ -92,4 +92,50 @@ let textNaturalizationChecks: [CheckCase] = [
         configuration.enabled = false
         try checkNaturalization(original, "Run the tests.", .skipped, configuration: configuration)
     },
+    CheckCase(name: "Naturalization helper transport accepts only complete successful stdout") {
+        let input = "Well, let's check Qwen 12.5."
+        let candidate = "Let's check Qwen 12.5."
+        let configuration = naturalizationConfiguration()
+        let prompt = TextNaturalization.prompt(original: input, configuration: configuration) ?? ""
+        let result = LocalOutputScriptRunner.runProcess(
+            input: prompt, executablePath: "/bin/sh",
+            arguments: ["-c", "cat >/dev/null; printf '%s' \"$1\"", "helper", candidate],
+            timeoutMilliseconds: 2_000
+        )
+        guard case .success(let output) = result else {
+            throw CheckFailure(description: "Complete helper result was not received")
+        }
+        try expectEqual(output, Data(candidate.utf8))
+        try expectEqual(
+            TextNaturalization.evaluate(original: input, configuration: configuration, response: output).outcome,
+            .applied
+        )
+
+        let partial = LocalOutputScriptRunner.runProcess(
+            input: prompt, executablePath: "/bin/sh",
+            arguments: ["-c", "cat >/dev/null; printf '%s' \"$1\"; exit 1", "helper", candidate],
+            timeoutMilliseconds: 2_000
+        )
+        guard case .failed = partial else {
+            throw CheckFailure(description: "Nonzero helper exit was accepted")
+        }
+    },
+    CheckCase(name: "Naturalization helper transport stops on deadline or cancellation") {
+        let input = "test prompt"
+        let timeout = LocalOutputScriptRunner.runProcess(
+            input: input, executablePath: "/bin/sh", arguments: ["-c", "sleep 5"], timeoutMilliseconds: 200
+        )
+        guard case .timedOut = timeout else {
+            throw CheckFailure(description: "Helper did not time out")
+        }
+        let start = ContinuousClock.now
+        let cancelled = LocalOutputScriptRunner.runProcess(
+            input: input, executablePath: "/bin/sh", arguments: ["-c", "sleep 5"], timeoutMilliseconds: 2_000
+        ) {
+            start.duration(to: .now) >= .milliseconds(50)
+        }
+        guard case .cancelled = cancelled else {
+            throw CheckFailure(description: "Helper was not cancelled")
+        }
+    },
 ]

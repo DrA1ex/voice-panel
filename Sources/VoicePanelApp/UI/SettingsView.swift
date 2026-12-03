@@ -2370,6 +2370,7 @@ struct SettingsView: View {
                     Text(model.title).tag(model)
                 }
             }
+            .disabled(naturalizationModels.downloading != nil)
             let model = settings.textNaturalizationModel
             let installed = naturalizationModels.installed.contains(model)
             HStack {
