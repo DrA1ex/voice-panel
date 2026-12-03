@@ -27,7 +27,7 @@ configured path. The app supplies no audio and does not log script content.
 Changed output opens the editor for review before clipboard delivery, with
 the pre-script text restorable for the current result. History retains the
 pre-script result until a successful explicit Copy. Closing the review without
-copying retains the original; Restore Before Script resumes ordinary editing.
+copying retains the original; Restore Original resumes ordinary editing.
 No additional original record is persisted.
 
 ## Optional vocabulary correction review
@@ -39,7 +39,7 @@ local vocabulary replacement preferences. These preferences are not encrypted
 history: do not approve sensitive terms. The review baseline and pending
 proposal are discarded on session reset, result dismissal or opt-out.
 A changed script result disables vocabulary learning for that result,
-including after Restore Before Script or acceptance. No other application
+including after Restore Original or acceptance. No other application
 or focused field is read, and no context is transmitted.
 
 ## Audio
@@ -147,3 +147,7 @@ See [Local models](MODELS.md) for model subdirectories. Logs are intended to
 exclude audio and transcript content, but error messages and native crash
 reports can include local paths or system information. Inspect logs, benchmark
 exports, screenshots, and audio before attaching them to a public issue.
+
+## Optional LLM text naturalization
+
+Disabled by default. When explicitly enabled, VoicePanel sends only the final cleaned interactive dictation to the fixed loopback Ollama endpoint at `127.0.0.1:11434`. It does not send audio, screen context, history or dictionary contents. The client does not follow redirects, use stored credentials or offer a cloud URL. The independently installed Ollama server is trusted: configure it with cloud access disabled (`OLLAMA_NO_CLOUD=1`) and use a local model; VoicePanel cannot guarantee what a third-party local server does with received data. No transcript or provider response is written to diagnostics by this stage. Turning the feature off or changing the model cancels the active request. Changed output is not delivered automatically or persisted as the accepted transcript before review.

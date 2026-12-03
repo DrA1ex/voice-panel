@@ -2358,7 +2358,24 @@ struct SettingsView: View {
             .font(.caption)
             .foregroundStyle(.secondary)
         }
+        textNaturalizationSection
         outputScriptSection
+    }
+
+    private var textNaturalizationSection: some View {
+        Section("LLM Text Naturalization (Experimental)") {
+            TextField("Local Ollama model", text: $settings.textNaturalizationModel)
+            Toggle("Naturalize completed dictations", isOn: $settings.textNaturalizationEnabled)
+                .disabled(!settings.textNaturalizationEnabled && !settings.textNaturalizationConfiguration.hasValidModel)
+            Text(
+                "Sends final dictation text to Ollama on this Mac (127.0.0.1:11434). "
+                    + "Install a local model first; use Ollama with cloud access disabled. "
+                    + "Changed text requires review; errors keep the original. Timeout: 8 seconds. "
+                    + "Not used for file imports or when an output script is enabled."
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
     }
 
     private var pronunciationReplacementEditor: some View {

@@ -126,7 +126,7 @@ private struct TranscriptPresentationChecks {
     @MainActor
     private static func checkQueuedResultDeliverySnapshot() throws {
         let state = AppState()
-        state.finalizeResult(processedText: "rewritten", preOutputScriptText: "original")
+        state.finalizeResult(processedText: "rewritten", preOutputTransformationText: "original")
         let requested = state.resultDeliverySnapshot
         var queue = PasteDeliveryQueue<AppState.ResultDeliverySnapshot>()
         queue.recordPaste(at: 10)
@@ -152,22 +152,22 @@ private struct TranscriptPresentationChecks {
         try require(unicodeDelayed != state.resultDeliverySnapshot, "Byte-distinct edit matched queued copy")
         try require(state.resultTextForHistory == "original", "Stale Unicode copy accepted script result")
         let originalComposed = AppState.ResultDeliverySnapshot(
-            phase: .result, editableText: "rewritten", preOutputScriptText: composed
+            phase: .result, editableText: "rewritten", preOutputTransformationText: composed
         )
         let originalDecomposed = AppState.ResultDeliverySnapshot(
-            phase: .result, editableText: "rewritten", preOutputScriptText: decomposed
+            phase: .result, editableText: "rewritten", preOutputTransformationText: decomposed
         )
         try require(originalComposed != originalDecomposed, "Byte-distinct original matched review snapshot")
 
         let edited = state.resultDeliverySnapshot
-        state.restorePreOutputScriptText()
+        state.restorePreOutputTransformationText()
         try require(edited != state.resultDeliverySnapshot, "Restored text matched stale review request")
         try require(state.resultTextForHistory == "original", "Restore changed history unexpectedly")
 
-        state.finalizeResult(processedText: "rewritten", preOutputScriptText: "original")
+        state.finalizeResult(processedText: "rewritten", preOutputTransformationText: "original")
         let approved = state.resultDeliverySnapshot
         try require(approved == state.resultDeliverySnapshot, "Unchanged request did not match")
-        state.acceptOutputScriptReview()
+        state.acceptOutputTransformationReview()
         try require(approved != state.resultDeliverySnapshot, "Approval left old review snapshot current")
         try require(state.resultTextForHistory == "rewritten", "Successful review did not update history text")
 
@@ -186,37 +186,37 @@ private struct TranscriptPresentationChecks {
         let state = AppState()
         state.finalizeResult(processedText: "normal transcript")
         try require(state.editableText == "normal transcript", "Default finalization changed")
-        try require(state.preOutputScriptText == nil, "Disabled script retained an original")
+        try require(state.preOutputTransformationText == nil, "Disabled script retained an original")
 
-        state.finalizeResult(processedText: "rewritten transcript", preOutputScriptText: "original transcript")
+        state.finalizeResult(processedText: "rewritten transcript", preOutputTransformationText: "original transcript")
         try require(state.editableText == "rewritten transcript", "Script result was not presented")
-        try require(state.preOutputScriptText == "original transcript", "Pre-script text was lost")
+        try require(state.preOutputTransformationText == "original transcript", "Pre-script text was lost")
         try require(state.resultTextForHistory == "original transcript", "Unapproved script output reached history")
-        state.restorePreOutputScriptText()
+        state.restorePreOutputTransformationText()
         try require(state.editableText == "original transcript", "Restoration did not recover original")
-        try require(state.preOutputScriptText == nil, "Restoration left a stale original")
+        try require(state.preOutputTransformationText == nil, "Restoration left a stale original")
         state.editableText = "edited restored original"
         try require(state.resultTextForHistory == "edited restored original", "Restored edits did not reach history")
 
-        state.finalizeResult(processedText: "rewritten transcript", preOutputScriptText: "original transcript")
+        state.finalizeResult(processedText: "rewritten transcript", preOutputTransformationText: "original transcript")
         state.editableText = "reviewed and edited transcript"
         try require(state.resultTextForHistory == "original transcript", "Unapproved edit reached history")
-        state.acceptOutputScriptReview()
+        state.acceptOutputTransformationReview()
         try require(
             state.resultTextForHistory == "reviewed and edited transcript", "Approved edit did not reach history")
-        try require(state.preOutputScriptText == nil, "Approval retained stale script input")
-        state.finalizeResult(processedText: "rewritten again", preOutputScriptText: "original again")
+        try require(state.preOutputTransformationText == nil, "Approval retained stale script input")
+        state.finalizeResult(processedText: "rewritten again", preOutputTransformationText: "original again")
         state.phase = .idle
-        try require(state.preOutputScriptText == nil, "Leaving result retained script input")
+        try require(state.preOutputTransformationText == nil, "Leaving result retained script input")
 
-        state.finalizeResult(processedText: "rewritten again", preOutputScriptText: "original again")
+        state.finalizeResult(processedText: "rewritten again", preOutputTransformationText: "original again")
         state.resetForNewSession()
-        state.restorePreOutputScriptText()
-        try require(state.preOutputScriptText == nil && state.editableText.isEmpty, "New session leaked script text")
-        state.finalizeResult(processedText: "rewritten again", preOutputScriptText: "original again")
+        state.restorePreOutputTransformationText()
+        try require(state.preOutputTransformationText == nil && state.editableText.isEmpty, "New session leaked script text")
+        state.finalizeResult(processedText: "rewritten again", preOutputTransformationText: "original again")
         state.discardTranscriptContent()
-        state.restorePreOutputScriptText()
-        try require(state.preOutputScriptText == nil && state.editableText.isEmpty, "Dismissal leaked script text")
+        state.restorePreOutputTransformationText()
+        try require(state.preOutputTransformationText == nil && state.editableText.isEmpty, "Dismissal leaked script text")
         print("PASS  Script result review, restoration, and session isolation")
     }
 
@@ -267,21 +267,21 @@ private struct TranscriptPresentationChecks {
             throw PresentationCheckFailure.failed("Expected initial proposal")
         }
 
-        state.finalizeResult(processedText: "Try swiftui today", preOutputScriptText: "Try SwiftUI today")
+        state.finalizeResult(processedText: "Try swiftui today", preOutputTransformationText: "Try SwiftUI today")
         state.beginVocabularyLearning(sessionID: id, enabled: true)
         try require(!state.canReviewVocabularyCorrection, "Script review exposed vocabulary learning")
         try require(state.pendingVocabularyProposal == nil, "Script review retained previous proposal")
         state.editableText = "Try SwiftUI today"
         try require(state.requestVocabularyReview(enabled: true) == nil, "Pending script review learned an edit")
         try require(state.approveVocabularyReview(old, enabled: true) == nil, "Pending script approved stale proposal")
-        state.restorePreOutputScriptText()
+        state.restorePreOutputTransformationText()
         try require(state.editableText == "Try SwiftUI today", "Restore lost pre-script text")
         try require(!state.canReviewVocabularyCorrection, "Restore reactivated learning")
         try require(state.requestVocabularyReview(enabled: true) == nil, "Automated restore was learned")
 
-        state.finalizeResult(processedText: "Try swiftui today", preOutputScriptText: "Try SwiftUI today")
+        state.finalizeResult(processedText: "Try swiftui today", preOutputTransformationText: "Try SwiftUI today")
         state.beginVocabularyLearning(sessionID: UUID(), enabled: true)
-        state.acceptOutputScriptReview()
+        state.acceptOutputTransformationReview()
         try require(!state.canReviewVocabularyCorrection, "Script acceptance reactivated learning")
 
         state.resetForNewSession()
@@ -369,8 +369,8 @@ private struct TranscriptPresentationChecks {
     @MainActor
     private static func checkPrivateLocalImportResult() throws {
         let visible = AppState()
-        visible.finalizeResult(processedText: "previous rewritten", preOutputScriptText: "previous original")
-        visible.restorePreOutputScriptText()
+        visible.finalizeResult(processedText: "previous rewritten", preOutputTransformationText: "previous original")
+        visible.restorePreOutputTransformationText()
         visible.phase = .idle
         visible.discardTranscriptContent()
         visible.editableText = "previous unrelated transcript"
@@ -414,7 +414,7 @@ private struct TranscriptPresentationChecks {
             visible.resultDeliverySnapshot == previousDeliverySnapshot,
             "private completion changed the previous byte-exact delivery snapshot"
         )
-        try require(visible.preOutputScriptText == nil, "private result exposed script review")
+        try require(visible.preOutputTransformationText == nil, "private result exposed script review")
         try require(!visible.canReviewVocabularyCorrection, "private result exposed a learning baseline")
         try require(visible.requestVocabularyReview(enabled: true) == nil, "private result proposed vocabulary")
     }
