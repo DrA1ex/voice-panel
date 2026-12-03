@@ -10,6 +10,7 @@ enum WhisperBenchmarkChunkRecognitionState: Equatable, Sendable {
 struct WhisperBenchmarkChunkClassification: Sendable {
     let text: String
     let rejectionReason: WhisperBoundaryRepairReasonCode?
+    let trimmedRepetition: Bool
 
     init(
         text: String,
@@ -17,9 +18,11 @@ struct WhisperBenchmarkChunkClassification: Sendable {
     ) {
         self.text = text
         self.rejectionReason = rejectionReason
+        trimmedRepetition = false
     }
 
     init(processed: WhisperProcessedChunk) {
+        trimmedRepetition = processed.trimmedRepetition
         if processed.diagnostics.reasonCode == .baselineRejectedHallucination {
             text = processed.baseline?.text ?? ""
             rejectionReason = .baselineRejectedHallucination
@@ -52,11 +55,16 @@ struct WhisperBenchmarkPassAccumulator {
         appliesPresentationHallucinationGuard: Bool,
         hallucinationGuardConfiguration: RecognitionHallucinationGuard.Configuration
     ) -> WhisperBenchmarkChunkRecognitionState {
-        let text = classified.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawText = classified.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text =
+            appliesPresentationHallucinationGuard
+            ? RecognitionHallucinationGuard().trimmingRepetitionTail(
+                from: rawText, configuration: hallucinationGuardConfiguration)
+            : rawText
         if let rejectionReason = classified.rejectionReason {
             clearContinuity()
             rejectedResultCount += 1
-            return .rejected(text: text, reason: rejectionReason.rawValue)
+            return .rejected(text: rawText, reason: rejectionReason.rawValue)
         }
         if text.isEmpty {
             clearContinuity()
@@ -75,8 +83,12 @@ struct WhisperBenchmarkPassAccumulator {
         }
 
         transcriptAccumulator.append(text: text, boundaryMetadata: chunk.boundaryMetadata)
-        previousAcceptedText = text
-        previousAcceptedBoundaryReason = chunk.boundaryReason
+        if classified.trimmedRepetition || text != rawText {
+            clearContinuity()
+        } else {
+            previousAcceptedText = text
+            previousAcceptedBoundaryReason = chunk.boundaryReason
+        }
         return .accepted(text)
     }
 

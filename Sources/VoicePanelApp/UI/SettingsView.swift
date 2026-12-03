@@ -294,7 +294,8 @@ struct SettingsView: View {
             if let comparison = selectedPerformanceComparison {
                 PerformancePipelineComparisonSheet(
                     left: comparison.left,
-                    right: comparison.right
+                    right: comparison.right,
+                    referenceTranscript: validationReferenceTranscript
                 )
             }
         }
@@ -401,7 +402,7 @@ struct SettingsView: View {
     private var generalSection: some View {
         Section("Microphone") {
             Picker("Input device", selection: $settings.selectedInputDeviceID) {
-                Text("Follow system default").tag(UInt32(0))
+                Text("Automatic (avoid Bluetooth microphones)").tag(UInt32(0))
                 ForEach(devices) { device in Text(device.name).tag(UInt32(device.id)) }
                 if settings.selectedInputDeviceID != 0,
                     !devices.contains(where: { UInt32($0.id) == settings.selectedInputDeviceID })
@@ -428,7 +429,7 @@ struct SettingsView: View {
                         || modelBenchmark.isRunning
                 )
             Text(
-                "Uses system voice processing and allows Voice Isolation where supported. VoicePanel uses raw input if the processed microphone cannot start. May change Bluetooth routing or playback volume."
+                "Uses Apple Voice Isolation where supported. Bluetooth playback uses raw capture instead, without changing your output device. A failed route remains raw until the route changes or you toggle this setting."
             )
             .font(.caption)
             .foregroundStyle(.secondary)
@@ -1065,7 +1066,7 @@ struct SettingsView: View {
             .controlSize(.small)
         } else {
             Picker("Microphone", selection: $performanceSettings.selectedInputDeviceID) {
-                Text("Follow system default").tag(UInt32(0))
+                Text("Automatic (avoid Bluetooth microphones)").tag(UInt32(0))
                 ForEach(devices) { device in
                     Text(device.name).tag(UInt32(device.id))
                 }
@@ -1303,7 +1304,7 @@ struct SettingsView: View {
                 .padding(.horizontal, 3)
                 .padding(.vertical, 2)
             }
-            .scrollClipDisabled()
+            .clipped()
             .accessibilityIdentifier("performance.history-scroll")
             .frame(maxHeight: .infinity)
 
@@ -1343,24 +1344,22 @@ struct SettingsView: View {
     private func performanceHistoryRow(_ run: RecognitionValidationRun) -> some View {
         let isSelected = run.id == effectiveSelectedPerformanceRunID
         let isCurrent = run.id == modelBenchmark.result?.id
+        let historyIdentifier = "performance.history.\(isCurrent ? "current" : "previous").\(run.id.uuidString)"
 
         let isCompared = comparedPerformanceRunIDs.contains(run.id)
         return HStack(spacing: 8) {
-            if performanceRunSupportsComparison(run) {
-                Button {
-                    togglePerformanceComparisonSelection(run)
-                } label: {
-                    Image(systemName: isCompared ? "checkmark.square.fill" : "square")
-                        .foregroundStyle(isCompared ? Color.accentColor : Color.secondary)
-                }
-                .buttonStyle(.plain)
-                .help(isCompared ? "Remove from comparison" : "Select for comparison")
-                .accessibilityLabel(
-                    isCompared ? "Selected for comparison" : "Select for comparison"
-                )
-            } else {
-                Color.clear.frame(width: 16, height: 16)
+            Button {
+                togglePerformanceComparisonSelection(run)
+            } label: {
+                Image(systemName: isCompared ? "checkmark.square.fill" : "square")
+                    .foregroundStyle(isCompared ? Color.accentColor : Color.secondary)
             }
+            .buttonStyle(.plain)
+            .help(isCompared ? "Remove from comparison" : "Select for comparison")
+            .accessibilityLabel(
+                isCompared ? "Selected for comparison" : "Select for comparison"
+            )
+            .accessibilityIdentifier("\(historyIdentifier).compare")
 
             Button {
                 selectPerformanceRun(run)
@@ -1409,9 +1408,9 @@ struct SettingsView: View {
                 )
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("\(historyIdentifier).open")
             .disabled(modelBenchmark.isRunning)
         }
-        .accessibilityIdentifier(isCurrent ? "performance.history.current" : "performance.history.previous")
         .disabled(modelBenchmark.isRunning)
     }
 
@@ -1422,44 +1421,26 @@ struct SettingsView: View {
         )?
     {
         let selected = modelBenchmark.runs
-            .filter {
-                performanceRunSupportsComparison($0)
-                    && comparedPerformanceRunIDs.contains($0.id)
-            }
+            .filter { comparedPerformanceRunIDs.contains($0.id) }
             .sorted { $0.testedAt < $1.testedAt }
         guard selected.count == 2 else { return nil }
-        guard
-            let left = performanceComparisonItem(for: selected[0]),
-            let right = performanceComparisonItem(for: selected[1])
-        else {
-            return nil
-        }
-        return (left, right)
-    }
-
-    private func performanceRunSupportsComparison(_ run: RecognitionValidationRun) -> Bool {
-        run.pipelineSummary != nil && modelBenchmark.pipelineVisualization(for: run.id) != nil
+        return (performanceComparisonItem(for: selected[0]), performanceComparisonItem(for: selected[1]))
     }
 
     private func performanceComparisonItem(
         for run: RecognitionValidationRun
-    ) -> PerformancePipelineComparisonItem? {
-        guard
-            let summary = run.pipelineSummary,
-            let visualization = modelBenchmark.pipelineVisualization(for: run.id)
-        else {
-            return nil
-        }
-        return PerformancePipelineComparisonItem(
+    ) -> PerformancePipelineComparisonItem {
+        PerformancePipelineComparisonItem(
             run: run,
-            visualization: visualization,
-            summary: summary,
+            visualization: modelBenchmark.pipelineVisualization(for: run.id),
+            summary: run.pipelineSummary,
             reusesPreviousChunkContext: run.target.configuration?["reusePreviousChunkContext"]
                 .map { $0 == "enabled" }
         )
     }
 
     private func togglePerformanceComparisonSelection(_ run: RecognitionValidationRun) {
+        comparedPerformanceRunIDs.formIntersection(modelBenchmark.runs.map(\.id))
         if comparedPerformanceRunIDs.remove(run.id) != nil { return }
         if comparedPerformanceRunIDs.count == 2,
             let oldest = modelBenchmark.runs
@@ -2360,16 +2341,19 @@ struct SettingsView: View {
         importedWhisperFilesSection
         Section("Speech Cleanup") {
             Toggle("Remove unambiguous hesitation sounds", isOn: $settings.removeSpeechFillersEnabled)
-            Toggle("Recognize explicit spoken formatting", isOn: $settings.spokenFormattingEnabled)
+            Text("Removes English hesitation sounds in English mode, and Russian sounds in Russian or Automatic mode.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Toggle("Recognize spoken formatting", isOn: $settings.spokenFormattingEnabled)
             Text(
-                "Both are optional local passes. Start commands with dictation or диктовка. Quoted and code-like text is left unchanged."
+                "Say formatting commands naturally, without a prefix. Ordinary mentions of command words may also be converted. Literal quoted and technical spans are protected."
             )
             .font(.caption)
             .foregroundStyle(.secondary)
             Text(
-                "EN: dictation comma, period, question mark, exclamation mark, new line, new paragraph, bullet. "
-                    + "RU: диктовка запятая, точка, вопросительный знак, восклицательный знак, "
-                    + "новая строка, новый абзац, пункт списка."
+                "EN: comma, period, question mark, new line, new paragraph, open quote, close quote, open parenthesis, close parenthesis. "
+                    + "RU: запятая, точка, вопросительный знак, новая строка, новый абзац, "
+                    + "открыть кавычки, закрыть кавычки, открыть скобку, закрыть скобку, двоеточие, подчёркивание, пункт списка."
             )
             .font(.caption)
             .foregroundStyle(.secondary)
@@ -2823,7 +2807,8 @@ struct SettingsView: View {
 
     private func inputDeviceTitle(for configuration: AppSettings) -> String {
         if configuration.selectedInputDeviceID == 0 {
-            return "System default"
+            let snapshot = AudioInputDeviceManager.snapshot()
+            return snapshot.devices.first(where: { $0.id == snapshot.defaultDeviceID })?.name ?? "Automatic"
         }
         return devices.first(where: {
             UInt32($0.id) == configuration.selectedInputDeviceID
@@ -3749,15 +3734,13 @@ struct SettingsView: View {
                 .textFieldStyle(.roundedBorder)
                 .accessibilityIdentifier("workflow.application-bundle-id")
                 .onSubmit { addApplicationProfile(newApplicationBundleIdentifier) }
-            HStack {
-                Button("Add") { addApplicationProfile(newApplicationBundleIdentifier) }
-                    .buttonStyle(.bordered)
-                    .disabled(newApplicationBundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .accessibilityIdentifier("workflow.application-add")
-                Button("Choose Application…", action: chooseApplicationProfile)
-                    .buttonStyle(.bordered)
-                    .accessibilityIdentifier("workflow.application-choose")
-            }
+            Button("Add") { addApplicationProfile(newApplicationBundleIdentifier) }
+                .buttonStyle(.bordered)
+                .disabled(newApplicationBundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .accessibilityIdentifier("workflow.application-add")
+            Button("Choose Application…", action: chooseApplicationProfile)
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("workflow.application-choose")
             if settings.applicationDictationProfiles.isEmpty {
                 Text("Choose an application or enter its bundle ID to create a profile.")
                     .font(.caption)
@@ -3832,6 +3815,7 @@ struct SettingsView: View {
                     Text("Unavailable (uses global)").tag(Optional(key))
                 }
             }
+            .accessibilityIdentifier("workflow.application-recognition-profile.\(identifier)")
             Picker("Hot-key completion", selection: profile.hotKeyCompletion) {
                 Text("Global").tag(String?.none)
                 ForEach(AppSettings.HotKeyCompletionBehavior.allCases) { item in
@@ -4371,7 +4355,7 @@ struct SettingsView: View {
                 }
             }
             Text(
-                "Conservative protection rejects repeated-token loops and implausibly long text from a very short speech fragment."
+                "Conservative protection rejects loops and implausibly long words in short speech fragments."
             )
             .font(.caption)
             .foregroundStyle(.secondary)
@@ -5143,9 +5127,11 @@ struct SettingsView: View {
 
 private struct PerformancePipelineComparisonItem {
     let run: RecognitionValidationRun
-    let visualization: PerformancePipelineVisualization
-    let summary: RecognitionPipelineValidationSummary
+    let visualization: PerformancePipelineVisualization?
+    let summary: RecognitionPipelineValidationSummary?
     let reusesPreviousChunkContext: Bool?
+
+    var hasTimeline: Bool { visualization != nil && summary != nil }
 }
 
 private struct PerformancePipelineComparisonSheet: View {
@@ -5153,6 +5139,7 @@ private struct PerformancePipelineComparisonSheet: View {
 
     let left: PerformancePipelineComparisonItem
     let right: PerformancePipelineComparisonItem
+    var referenceTranscript = ""
 
     private var comparison: TranscriptComparison {
         TranscriptComparison.compare(left.run.transcript, right.run.transcript)
@@ -5162,10 +5149,12 @@ private struct PerformancePipelineComparisonSheet: View {
         VStack(spacing: 0) {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("VAD A/B Comparison")
+                    Text(left.hasTimeline && right.hasTimeline ? "VAD A/B Comparison" : "Recognition A/B Comparison")
                         .font(.title2.weight(.semibold))
                     Text(
-                        "The timelines use the same recorded sample and are shown on the same fitted time scale."
+                        left.hasTimeline && right.hasTimeline
+                            ? "The timelines use the same recorded sample and are shown on the same fitted time scale."
+                            : "Compare transcripts and metrics from the same recorded sample."
                     )
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -5182,23 +5171,25 @@ private struct PerformancePipelineComparisonSheet: View {
                 VStack(alignment: .leading, spacing: 18) {
                     transcriptComparisonSection
 
-                    Divider()
+                    if left.hasTimeline {
+                        Divider()
+                        timelineSection(
+                            label: "A",
+                            item: left,
+                            tint: .blue,
+                            accessibilityIdentifier: "performance.vad-comparison.timeline-a"
+                        )
+                    }
 
-                    timelineSection(
-                        label: "A",
-                        item: left,
-                        tint: .blue,
-                        accessibilityIdentifier: "performance.vad-comparison.timeline-a"
-                    )
-
-                    Divider()
-
-                    timelineSection(
-                        label: "B",
-                        item: right,
-                        tint: .purple,
-                        accessibilityIdentifier: "performance.vad-comparison.timeline-b"
-                    )
+                    if right.hasTimeline {
+                        Divider()
+                        timelineSection(
+                            label: "B",
+                            item: right,
+                            tint: .purple,
+                            accessibilityIdentifier: "performance.vad-comparison.timeline-b"
+                        )
+                    }
                 }
                 .padding(18)
             }
@@ -5207,44 +5198,47 @@ private struct PerformancePipelineComparisonSheet: View {
         .accessibilityIdentifier("performance.vad-comparison")
     }
 
+    @ViewBuilder
     private func timelineSection(
         label: String,
         item: PerformancePipelineComparisonItem,
         tint: Color,
         accessibilityIdentifier: String
     ) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(label)
-                    .font(.headline.monospaced())
-                    .foregroundStyle(tint)
-                    .frame(width: 24, height: 24)
-                    .background(Circle().fill(tint.opacity(0.12)))
+        if let summary = item.summary, let visualization = item.visualization {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text(label)
+                        .font(.headline.monospaced())
+                        .foregroundStyle(tint)
+                        .frame(width: 24, height: 24)
+                        .background(Circle().fill(tint.opacity(0.12)))
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(item.run.target.profile)
-                        .font(.headline)
-                    Text(runSubtitle(item.run))
-                        .font(.caption)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.run.target.profile)
+                            .font(.headline)
+                        Text(runSubtitle(item.run))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Spacer(minLength: 8)
+
+                    Text("\(summary.chunks.count) chunks")
+                        .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
 
-                Spacer(minLength: 8)
-
-                Text("\(item.summary.chunks.count) chunks")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                PerformancePipelineVisualizationView(
+                    visualization: visualization,
+                    summary: summary,
+                    reusesPreviousChunkContext: item.reusesPreviousChunkContext,
+                    allowsZoom: false
+                )
             }
-
-            PerformancePipelineVisualizationView(
-                visualization: item.visualization,
-                summary: item.summary,
-                reusesPreviousChunkContext: item.reusesPreviousChunkContext,
-                allowsZoom: false
-            )
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier(accessibilityIdentifier)
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(accessibilityIdentifier)
     }
 
     private var transcriptComparisonSection: some View {
@@ -5272,28 +5266,50 @@ private struct PerformancePipelineComparisonSheet: View {
         HSplitView {
             transcriptColumn(
                 title: "A · \(left.run.target.profile)",
+                run: left.run,
                 tokens: comparison.left,
-                highlight: .red
+                highlight: .red,
+                accessibilityIdentifier: "performance.comparison.transcript-a"
             )
             transcriptColumn(
                 title: "B · \(right.run.target.profile)",
+                run: right.run,
                 tokens: comparison.right,
-                highlight: .green
+                highlight: .green,
+                accessibilityIdentifier: "performance.comparison.transcript-b"
             )
         }
         .frame(minHeight: 180, idealHeight: 220)
-        .accessibilityIdentifier("performance.transcript-comparison")
     }
 
     private func transcriptColumn(
         title: String,
+        run: RecognitionValidationRun,
         tokens: [TranscriptComparison.Token],
-        highlight: Color
+        highlight: Color,
+        accessibilityIdentifier: String
     ) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
                 .font(.callout.weight(.semibold))
+            Text(runSubtitle(run))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text(String(format: "%.2f s · RTF %.2f", run.processingDuration, run.realTimeFactor))
+                .font(.caption.monospacedDigit())
+            if let accuracy = RecognitionTranscriptScorer.score(
+                reference: referenceTranscript, hypothesis: run.transcript
+            ) {
+                Text(
+                    String(
+                        format: "WER %.1f%% · CER %.1f%%",
+                        accuracy.wordErrorRate * 100, accuracy.characterErrorRate * 100
+                    )
+                )
+                .font(.caption.monospacedDigit())
+            }
             Text(attributedTranscript(tokens, highlight: highlight))
+                .accessibilityIdentifier(accessibilityIdentifier)
                 .font(.body)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
                 .textSelection(.enabled)

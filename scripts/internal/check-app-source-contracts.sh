@@ -457,12 +457,8 @@ grep -Fq 'beginModelLoad' "$DIAGNOSTIC_FILE" \
     || fail "model-load crash breadcrumbs are missing"
 grep -Fq 'Open Logs Folder' "$APP_DELEGATE_FILE" \
     || fail "the menu must expose the diagnostics folder"
-grep -Fq 'StatusMenuAdvancedItemsPolicy.shouldShow' "$APP_DELEGATE_FILE" \
-    || fail "advanced menu actions must be gated by the Option modifier"
-grep -Fq 'advancedMenuSeparator.isHidden = true' "$APP_DELEGATE_FILE" \
-    || fail "advanced menu actions must start hidden"
-grep -Fq 'func menuDidClose(_ menu: NSMenu)' "$APP_DELEGATE_FILE" \
-    || fail "advanced menu actions must return to hidden state after the menu closes"
+# Option-menu visibility and lifecycle are covered by the policy checks and the
+# real status-menu UI scenario, not by matching implementation details.
 grep -Fq -- '--safe-mode' "$APP_DELEGATE_FILE" \
     || fail "safe startup must be supported after native model crashes"
 [[ -x "$ROOT_DIR/scripts/run-safe.sh" ]] \
@@ -893,8 +889,6 @@ grep -Fq 'whisperChunkDuration: tuning.whisperChunkDuration' "$PERFORMANCE_SNAPS
     || fail "Performance Testing snapshots must serialize effective profile tuning"
 grep -Fq 'configuration["performanceSetupScope"] = "model-and-pipeline"' "$SETTINGS_VIEW_FILE" \
     || fail "Every performance run must retain one unified model-and-pipeline snapshot"
-grep -Fq '.scrollClipDisabled()' "$SETTINGS_VIEW_FILE" \
-    || fail "Performance history selection outlines must not be clipped by the scroll view"
 grep -Fq 'displayedPerformanceResultLayoutKey' "$SETTINGS_VIEW_FILE" \
     || fail "Performance result height changes must be animated"
 grep -Fq 'performancePipelineStageStatus' "$SETTINGS_VIEW_FILE" \

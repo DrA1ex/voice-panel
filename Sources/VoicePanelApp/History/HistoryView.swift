@@ -335,12 +335,18 @@ struct HistoryView: View {
                             if copiedID == record.id { copiedID = nil }
                         }
                     } label: {
-                        Label(
-                            copiedID == record.id ? "Copied" : "Copy",
-                            systemImage: copiedID == record.id ? "checkmark" : "doc.on.doc"
-                        )
+                        HStack(spacing: 5) {
+                            Image(systemName: copiedID == record.id ? "checkmark" : "doc.on.doc")
+                                .frame(width: 16, height: 16)
+                            ZStack {
+                                Text("Copied").hidden()
+                                Text(copiedID == record.id ? "Copied" : "Copy")
+                            }
+                        }
                     }
                     .buttonStyle(.borderedProminent)
+                    .accessibilityLabel(copiedID == record.id ? "Copied" : "Copy")
+                    .accessibilityIdentifier("history-window.copy")
                     .keyboardShortcut(.defaultAction)
                 }
                 .padding(12)

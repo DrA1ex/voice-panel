@@ -6,6 +6,21 @@ private enum InputStartFailure: Error, Equatable {
 }
 
 let audioInputProcessingPolicyChecks: [CheckCase] = [
+    CheckCase(name: "Bluetooth playback bypasses duplex graph and failed routes are remembered") {
+        var memory = AudioInputProcessingPolicy.FailureMemory()
+        let bluetooth = AudioInputProcessingPolicy.Route(input: 2, output: 4, bluetoothOutput: true)
+        let builtIn = AudioInputProcessingPolicy.Route(input: 2, output: 3, bluetoothOutput: false)
+        try expect(memory.blockReason(for: bluetooth) != nil, "Do not open a duplex graph for Bluetooth playback")
+        try expectEqual(memory.blockReason(for: builtIn), nil)
+        memory.rememberFailure(on: builtIn)
+        try expect(memory.blockReason(for: builtIn) != nil, "Do not repeatedly open a failed route")
+        let next = AudioInputProcessingPolicy.Route(input: 5, output: 3, bluetoothOutput: false)
+        try expectEqual(memory.blockReason(for: next), nil)
+        try expectEqual(memory.blockReason(for: builtIn), nil)
+        memory.rememberFailure(on: builtIn)
+        memory.reset()
+        try expectEqual(memory.blockReason(for: builtIn), nil)
+    },
     CheckCase(name: "Raw microphone remains the default and never starts the processed graph") {
         var attempts: [String] = []
         let result = try AudioInputProcessingPolicy.start(

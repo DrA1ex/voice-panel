@@ -255,6 +255,7 @@ private func requireBoundedDiagnosticMetadata(
         "inferenceMilliseconds",
         "baselineBoundaryWords",
         "replacementBoundaryWords",
+        "trimmedRepetition",
     ])
     if output.bridgeDuration != nil { expectedKeys.insert("bridgeMilliseconds") }
 
@@ -264,6 +265,7 @@ private func requireBoundedDiagnosticMetadata(
     try require(metadata["accepted"] == String(accepted), "diagnostic selection changed")
     try require(metadata["reason"] == reason.rawValue, "diagnostic reason changed")
     try require(metadata["inferences"] == String(inferenceCount), "diagnostic inference count changed")
+    try require(metadata["trimmedRepetition"] == String(output.trimmedRepetition), "trim metadata changed")
 
     guard
         let milliseconds = metadata["inferenceMilliseconds"].flatMap(Int.init),
@@ -665,16 +667,32 @@ private func checkBoundaryBridgeGuardUsesBridgeDurationForPlausibleCandidate() a
         ),
         sequence: 0
     )
-    let output = await processor.process(
-        chunk: chunk(
-            samples: Array(repeating: 0.2, count: 21),
-            sampleRate: 100,
-            boundaryReason: .stopped,
-            speechRange: 0..<1,
-            speechEvidenceAnalyzed: true
-        ),
-        sequence: 1
+    // The short current baseline must itself pass the guard. The bridge
+    // candidate is much longer, and must be assessed against bridge PCM.
+    let shortChunk = chunk(
+        samples: Array(repeating: 0.2, count: 50),
+        sampleRate: 100,
+        boundaryReason: .stopped,
+        speechRange: 0..<35,
+        speechEvidenceAnalyzed: true
     )
+    let guardConfiguration = RecognitionHallucinationGuard.Configuration(isEnabled: true)
+    let hallucinationGuard = RecognitionHallucinationGuard()
+    try require(
+        hallucinationGuard.rejectionReason(for: current.text, chunk: shortChunk, configuration: guardConfiguration)
+            == nil,
+        "short baseline is not plausible"
+    )
+    try require(
+        hallucinationGuard.rejectionReason(
+            for: timedBridgeResult().text, chunk: shortChunk, configuration: guardConfiguration
+        ) != nil,
+        "fixture would not detect a guard using current rather than bridge duration"
+    )
+    let output = await processor.process(chunk: shortChunk, sequence: 1)
+    let requests = await recorder.requests
+    try require(requests.count == 3, "plausible bridge candidate was not decoded")
+    try require(requests.last?.samples.count == 380, "unexpected plausible bridge audio duration")
 
     try require(output.diagnostics.accepted, "short current chunk falsely rejected bridge-length text")
     try require(output.revisions.count == 2, "plausible bridge candidate did not revise both segments")
@@ -703,14 +721,17 @@ private func checkBoundaryBridgeGuardRejectsRateAgainstActualBridgeDuration() as
             )
         }
     )
-    _ = await processor.process(
+    // Keep the previous baseline plausible under the short-speech guard,
+    // while the bridge remains short enough to reject the candidate.
+    let previousOutput = await processor.process(
         chunk: chunk(
-            samples: [0.1],
+            samples: Array(repeating: 0.1, count: 5),
             sampleRate: 10,
             boundaryReason: .maximumDuration
         ),
         sequence: 0
     )
+    try require(previousOutput.revisions.map(\.text) == [previous.text], "previous baseline was rejected")
     let output = await processor.process(
         chunk: chunk(
             samples: Array(repeating: 0.2, count: 100),
@@ -720,6 +741,9 @@ private func checkBoundaryBridgeGuardRejectsRateAgainstActualBridgeDuration() as
         sequence: 1
     )
 
+    let requests = await recorder.requests
+    try require(requests.count == 3, "bridge candidate was not decoded")
+    try require(requests.last?.samples.count == 40, "unexpected bridge audio duration")
     try require(
         output.diagnostics.reasonCode == .candidateRejectedHallucination,
         "long current chunk hid an implausible text rate for the shorter bridge"
@@ -1024,7 +1048,7 @@ private func checkLowSignalArtifactsPreserveRealSpeechAndRejectedEvidence() asyn
     try require(accepted.revisions.first?.segmentID == source.id, "filtered final lost draft alignment")
     let rejected = await processor.process(
         chunk: AudioChunk(
-            samples: Array(repeating: 0, count: 300),
+            samples: Array(repeating: 0.0001, count: 300),
             sampleRate: 100, boundaryReason: .stopped), sequence: 1)
     try require(rejected.revisions.isEmpty, "silent gratitude was published")
     try require(rejected.failure == nil, "hallucination rejection became an inference failure")
@@ -1037,11 +1061,117 @@ private func checkLowSignalArtifactsPreserveRealSpeechAndRejectedEvidence() asyn
         "hallucination guard did not request native segment boundaries")
 }
 
+private func checkWhisperNoSpeechConfidenceFiltersNoisyTail() async throws {
+    let real = WhisperSegmentEvidence(
+        text: "Настоящая речь.", startTime: 0, endTime: 1, noSpeechProbability: 0.01, tokens: [])
+    let artifact = WhisperSegmentEvidence(
+        text: "Thank you.", startTime: 2, endTime: 3.5, noSpeechProbability: 0.91, tokens: [])
+    let mixed = WhisperTranscriptionResult(
+        text: real.text + " " + artifact.text, segments: [real, artifact],
+        detectedLanguage: "ru", inferenceDuration: 0.1)
+    let recorder = InferenceRecorder([.success(mixed)])
+    let processor = WhisperBoundaryProcessor(
+        configuration: configuration(strategy: .standard), languageCode: "ru",
+        hallucinationGuardConfiguration: .init(isEnabled: true),
+        transcribe: { samples, language, configuration, prompt, metadata in
+            try await recorder.transcribe(
+                samples: samples, languageCode: language,
+                configuration: configuration, initialPrompt: prompt, metadataLevel: metadata)
+        })
+    let source = chunk(
+        samples: Array(repeating: Float(0.1), count: 100) + Array(repeating: 0.006, count: 300),
+        sampleRate: 100, boundaryReason: .stopped,
+        speechRange: 0..<100, speechEvidenceAnalyzed: true
+    )
+    let output = await processor.process(chunk: source, sequence: 0)
+    try require(output.revisions.map(\.text) == [real.text], "noisy silent tail entered the published result")
+    try require(output.failure == nil, "filtering noisy tail failed the whole decode")
+    try require(output.diagnostics.inferenceCount == 1, "unexpected inference count")
+}
+
+private func checkDigitalSilenceSkipsInferenceAndClearsContinuity() async throws {
+    let first = evidenceResult("first genuine phrase")
+    let next = evidenceResult("next genuine phrase")
+    let recorder = InferenceRecorder([.success(first), .success(next)])
+    let processor = WhisperBoundaryProcessor(
+        configuration: configuration(strategy: .contextualRetry), languageCode: "en",
+        hallucinationGuardConfiguration: .init(isEnabled: true),
+        transcribe: { samples, language, configuration, prompt, metadata in
+            try await recorder.transcribe(
+                samples: samples, languageCode: language, configuration: configuration,
+                initialPrompt: prompt, metadataLevel: metadata)
+        })
+    _ = await processor.process(chunk: chunk(boundaryReason: .maximumDuration), sequence: 0)
+    let silent = chunk(samples: Array(repeating: 0, count: 16_000), boundaryReason: .maximumDuration)
+    let skipped = await processor.process(chunk: silent, sequence: 1)
+    try require(skipped.baseline == nil && skipped.revisions.isEmpty, "silence fabricated a transcript")
+    try require(skipped.failure == nil, "silence became an inference failure")
+    try require(skipped.diagnostics.inferenceCount == 0, "silence counted as an inference")
+    try require(skipped.diagnostics.reasonCode == .baselineEmpty, "silence diagnostic was not empty")
+    let microphoneNoise = chunk(
+        samples: Array(repeating: 0.0001, count: 16_000), boundaryReason: .maximumDuration,
+        speechEvidenceAnalyzed: true
+    )
+    let quietSkipped = await processor.process(chunk: microphoneNoise, sequence: 2)
+    try require(quietSkipped.baseline == nil && quietSkipped.revisions.isEmpty, "VAD silence fabricated a transcript")
+    try require(quietSkipped.failure == nil, "VAD silence became an inference failure")
+    try require(quietSkipped.diagnostics.inferenceCount == 0, "VAD silence invoked the decoder")
+    let accepted = await processor.process(chunk: chunk(boundaryReason: .stopped), sequence: 3)
+    try require(accepted.revisions.map(\.text) == [next.text], "silence contaminated the next result")
+    let requests = await recorder.requests
+    try require(requests.count == 2, "silence invoked the decoder or retained context")
+
+    let disabledRecorder = InferenceRecorder([.success(first)])
+    let disabled = makeProcessor(configuration: configuration(strategy: .standard), recorder: disabledRecorder)
+    let decoded = await disabled.process(chunk: silent, sequence: 0)
+    try require(decoded.revisions.map(\.text) == [first.text], "disabled guard changed inference")
+    let disabledRequests = await disabledRecorder.requests
+    try require(disabledRequests.count == 1, "disabled guard skipped a decode")
+}
+
+private func checkRepetitionTrimPreservesPrefixAndBreaksRepairContinuity() async throws {
+    let repeated = "Проверка. " + Array(repeating: "hello", count: 64).joined(separator: " ")
+    let raw = evidenceResult(repeated)
+    let next = evidenceResult("Next independent sentence")
+    let recorder = InferenceRecorder([.success(raw), .success(next)])
+    let processor = WhisperBoundaryProcessor(
+        configuration: configuration(strategy: .contextualRetry),
+        languageCode: "ru",
+        hallucinationGuardConfiguration: .init(isEnabled: true),
+        transcribe: { samples, language, configuration, prompt, metadata in
+            try await recorder.transcribe(
+                samples: samples, languageCode: language,
+                configuration: configuration, initialPrompt: prompt, metadataLevel: metadata)
+        })
+    let output = await processor.process(
+        chunk: chunk(boundaryReason: .maximumDuration), sequence: 0)
+    try require(output.revisions.map(\.text) == ["Проверка. hello"], "repetition discarded the useful prefix")
+    try require(output.trimmedRepetition, "repetition trim was not reported")
+    try require(output.baseline?.segments.isEmpty == true, "trim kept unrelated timing evidence")
+    let nextOutput = await processor.process(chunk: chunk(boundaryReason: .stopped), sequence: 1)
+    try require(nextOutput.revisions.map(\.text) == [next.text], "next chunk did not remain independent")
+    let calls = await recorder.requests
+    try require(calls.count == 2, "trimmed loop contaminated boundary repair")
+
+    var accumulator = WhisperBenchmarkPassAccumulator()
+    let state = accumulator.consume(
+        WhisperBenchmarkChunkClassification(text: repeated),
+        chunk: chunk(boundaryReason: .stopped),
+        appliesPresentationHallucinationGuard: true,
+        hallucinationGuardConfiguration: .init(isEnabled: true))
+    try require(state == .accepted("Проверка. hello"), "benchmark did not preserve the useful prefix")
+    try require(accumulator.previousAcceptedText == nil, "trimmed benchmark tail retained repair continuity")
+    try require(accumulator.transcript == "Проверка. hello", "benchmark lost the accepted prefix")
+}
+
 @main
 private struct WhisperBoundaryProcessorChecksMain {
     static func main() async {
         do {
             try await checkLowSignalArtifactsPreserveRealSpeechAndRejectedEvidence()
+            try await checkWhisperNoSpeechConfidenceFiltersNoisyTail()
+            try await checkDigitalSilenceSkipsInferenceAndClearsContinuity()
+            try await checkRepetitionTrimPreservesPrefixAndBreaksRepairContinuity()
             try await checkStandardUsesOneIndependentBaseline()
             try await checkContextualRetryIsGatedAndRevisesSameSegment()
             try await checkRejectedAndFailedAlternativesReturnExactBaseline()

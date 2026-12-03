@@ -5,17 +5,22 @@ public struct WhisperTokenEvidence: Codable, Equatable, Sendable {
     public let startTime: TimeInterval?
     public let endTime: TimeInterval?
     public let probability: Double
+    /// Native lexical token identity, when available. Special/timestamp tokens
+    /// and older evidence have no lexical ID.
+    public let lexicalTokenID: Int32?
 
     public init(
         text: String,
         startTime: TimeInterval?,
         endTime: TimeInterval?,
-        probability: Double
+        probability: Double,
+        lexicalTokenID: Int32? = nil
     ) {
         self.text = text
         self.startTime = startTime
         self.endTime = endTime
         self.probability = probability
+        self.lexicalTokenID = lexicalTokenID
     }
 }
 

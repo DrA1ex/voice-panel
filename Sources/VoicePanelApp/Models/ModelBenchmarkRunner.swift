@@ -1144,6 +1144,7 @@ final class ModelBenchmarkRunner: ObservableObject {
         guard sampleRecordingSettings != nil else { return }
         let change: AudioInputTopologyChange
         switch event {
+        case .defaultOutputChanged: return
         case .defaultInputChanged:
             change = .defaultInputChanged
         case .deviceListChanged:
@@ -2165,7 +2166,8 @@ extension Duration {
         func configurePreview(
             visualization: PerformancePipelineVisualization,
             summary: RecognitionPipelineValidationSummary,
-            baseSettings: AppSettings
+            baseSettings: AppSettings,
+            modelBenchmarkOnly: Bool = false
         ) {
             let olderSettings = AppSettings.makeIsolatedPerformanceCopy(of: baseSettings)
             olderSettings.recognitionProfile = .recommended
@@ -2179,6 +2181,7 @@ extension Duration {
             latestSettings.voiceActivityDetectionMode = .hybrid
             latestSettings.voiceEndSilenceDuration = 0.70
 
+            let mode: PerformanceTestMode = modelBenchmarkOnly ? .modelBenchmark : .pipelineValidation
             let olderSnapshot = olderSettings.encodedPerformanceConfigurationSnapshot() ?? ""
             let latestSnapshot = latestSettings.encodedPerformanceConfigurationSnapshot() ?? ""
             let olderRun = RecognitionValidationRun(
@@ -2191,7 +2194,7 @@ extension Duration {
                     profile: olderSettings.recognitionProfile.title,
                     language: "English",
                     configuration: [
-                        "performanceTestMode": PerformanceTestMode.pipelineValidation.rawValue,
+                        "performanceTestMode": mode.rawValue,
                         "performanceSetupSnapshot": olderSnapshot,
                         "pipeline.strategy": "Phrase segmentation",
                         "whisper.reusePreviousChunkContext": "false",
@@ -2200,7 +2203,7 @@ extension Duration {
                 sampleDuration: visualization.duration,
                 processingDurations: [0.78, 0.74, 0.76],
                 transcript: "The benchmark shows the exact text recognized for every generated chunk.",
-                pipelineSummary: summary
+                pipelineSummary: modelBenchmarkOnly ? nil : summary
             )
             let latestRun = RecognitionValidationRun(
                 testedAt: Date().addingTimeInterval(-90),
@@ -2212,7 +2215,7 @@ extension Duration {
                     profile: latestSettings.recognitionProfile.title,
                     language: "English",
                     configuration: [
-                        "performanceTestMode": PerformanceTestMode.pipelineValidation.rawValue,
+                        "performanceTestMode": mode.rawValue,
                         "performanceSetupSnapshot": latestSnapshot,
                         "pipeline.strategy": "Phrase segmentation",
                         "whisper.reusePreviousChunkContext": "true",
@@ -2222,7 +2225,7 @@ extension Duration {
                 sampleDuration: visualization.duration,
                 processingDurations: [0.62, 0.60, 0.64],
                 transcript: "The benchmark now shows the exact text recognized for every generated chunk.",
-                pipelineSummary: summary
+                pipelineSummary: modelBenchmarkOnly ? nil : summary
             )
 
             recordedSamples = Array(repeating: 0.08, count: 1_600)
@@ -2235,13 +2238,16 @@ extension Duration {
             )
             result = latestRun
             runs = [olderRun, latestRun]
-            pipelineVisualization = visualization
-            pipelineSummary = summary
-            pipelineVisualizations = [
-                olderRun.id: visualization,
-                latestRun.id: visualization,
-            ]
-            status = "Pipeline validation complete"
+            pipelineVisualization = modelBenchmarkOnly ? nil : visualization
+            pipelineSummary = modelBenchmarkOnly ? nil : summary
+            pipelineVisualizations =
+                modelBenchmarkOnly
+                ? [:]
+                : [
+                    olderRun.id: visualization,
+                    latestRun.id: visualization,
+                ]
+            status = modelBenchmarkOnly ? "Benchmark complete" : "Pipeline validation complete"
             isRunning = false
             isRecordingSample = false
             showsDeterminateProgress = false

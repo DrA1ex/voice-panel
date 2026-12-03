@@ -85,15 +85,7 @@ final class GigaAMRecognitionEngine: RecognitionEngine, @unchecked Sendable {
             guard generation == workGeneration, active else { return }
             switch result {
             case .success(let text):
-                if !text.isEmpty,
-                    let reason = self.hallucinationGuard.rejectionReason(
-                        for: text,
-                        chunk: chunk,
-                        configuration: self.hallucinationGuardConfiguration
-                    )
-                {
-                    _ = reason
-                } else if !text.isEmpty {
+                if !text.isEmpty {
                     self.onUpdate?(
                         RecognitionUpdate(
                             segment: TranscriptSegmentUpdate(
@@ -171,13 +163,23 @@ final class GigaAMRecognitionEngine: RecognitionEngine, @unchecked Sendable {
     }
 
     private func transcribeWithRetry(_ chunk: AudioChunk, generation: Int) throws -> String {
+        if hallucinationGuard.shouldSkipDecoding(chunk, configuration: hallucinationGuardConfiguration) {
+            return ""
+        }
         let samples = LinearAudioResampler.resampleMono(samples: chunk.samples, from: chunk.sampleRate)
         guard !samples.isEmpty else { return "" }
 
         var lastError: Error = RecognitionEngineError.gigaAMInferenceFailed
         for _ in 0...policy.retryCount {
             guard canPublishAcceptedChunk(generation) else { throw CancellationError() }
-            do { return try runtime.transcribe(samples: samples) } catch { lastError = error }
+            do {
+                let text = try runtime.transcribe(samples: samples)
+                return hallucinationGuard.filteringIndependentText(
+                    text, chunk: chunk, configuration: hallucinationGuardConfiguration
+                )
+            } catch {
+                lastError = error
+            }
         }
 
         let split = policy.split(
@@ -191,7 +193,13 @@ final class GigaAMRecognitionEngine: RecognitionEngine, @unchecked Sendable {
         return try TranscriptTextMerger.merge(
             split.map { part in
                 guard canPublishAcceptedChunk(generation) else { throw CancellationError() }
-                return try runtime.transcribe(samples: part.samples)
+                if hallucinationGuard.shouldSkipDecoding(part, configuration: hallucinationGuardConfiguration) {
+                    return ""
+                }
+                let text = try runtime.transcribe(samples: part.samples)
+                return hallucinationGuard.filteringIndependentText(
+                    text, chunk: part, configuration: hallucinationGuardConfiguration
+                )
             })
     }
 

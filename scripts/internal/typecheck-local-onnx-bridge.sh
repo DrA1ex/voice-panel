@@ -81,122 +81,6 @@ public func SherpaOnnxDestroyOfflineRecognizerResult(
 ) {}
 SWIFT
 
-cat > "$TMP_DIR/VoicePanelCore.swift" <<'SWIFT'
-import Foundation
-
-public enum AudioChunkBoundaryReason: String, Equatable, Sendable {
-    case silence
-    case maximumDuration
-    case balancedPause
-    case stopped
-    case inputChanged
-}
-
-public struct AudioChunk: Equatable, Sendable {
-    public let id: UUID
-    public let samples: [Float]
-    public let sampleRate: Double
-    public let boundaryReason: AudioChunkBoundaryReason
-    public let trailingOverlapDuration: TimeInterval
-
-    public init(
-        id: UUID = UUID(),
-        samples: [Float],
-        sampleRate: Double,
-        boundaryReason: AudioChunkBoundaryReason,
-        trailingOverlapDuration: TimeInterval = 0
-    ) {
-        self.id = id
-        self.samples = samples
-        self.sampleRate = sampleRate
-        self.boundaryReason = boundaryReason
-        self.trailingOverlapDuration = trailingOverlapDuration
-    }
-
-    public var duration: TimeInterval {
-        sampleRate > 0 ? Double(samples.count) / sampleRate : 0
-    }
-}
-
-public struct OfflineASRChunkPolicy: Equatable, Sendable {
-    public var preferredDuration: TimeInterval = 15
-    public var maximumDuration: TimeInterval = 20
-    public var overlapDuration: TimeInterval = 0.4
-    public var boundarySearchDuration: TimeInterval = 2
-    public var retryCount: Int = 1
-    public var splitOnFailure: Bool = true
-
-    public init() {}
-    public func normalized() -> OfflineASRChunkPolicy { self }
-    public func split(_ chunk: AudioChunk) -> [AudioChunk] { [chunk] }
-}
-
-public enum TranscriptSegmentUpdateKind: String, Equatable, Sendable {
-    case partial
-    case segmentFinal
-    case sessionFinal
-}
-
-public struct TranscriptSegmentUpdate: Equatable, Sendable {
-    public let segmentID: UUID
-    public let sequence: Int
-    public let stableText: String
-    public let partialText: String
-    public let kind: TranscriptSegmentUpdateKind
-
-    public init(
-        segmentID: UUID,
-        sequence: Int,
-        stableText: String,
-        partialText: String,
-        kind: TranscriptSegmentUpdateKind
-    ) {
-        self.segmentID = segmentID
-        self.sequence = sequence
-        self.stableText = stableText
-        self.partialText = partialText
-        self.kind = kind
-    }
-}
-
-public enum TranscriptTextNormalizer {
-    public static func normalize(_ text: String) -> String { text }
-}
-
-public enum TranscriptTextMerger {
-    public static func merge(_ texts: [String]) -> String { texts.joined(separator: " ") }
-}
-
-public enum LinearAudioResampler {
-    public static func resampleMono(samples: [Float], from sampleRate: Double) -> [Float] { samples }
-}
-
-public struct RecognitionHallucinationGuard: Sendable {
-    public struct Configuration: Equatable, Sendable {
-        public var isEnabled: Bool
-        public init(isEnabled: Bool = false) { self.isEnabled = isEnabled }
-        public static let disabled = Configuration()
-    }
-
-    public init() {}
-
-    public func rejectionReason(
-        for text: String,
-        chunk: AudioChunk,
-        configuration: Configuration
-    ) -> String? { nil }
-}
-
-public enum RecognitionQueuedResultPolicy {
-    public static func shouldPublish(
-        generationMatches: Bool,
-        sessionIsActive: Bool
-    ) -> Bool {
-        generationMatches && sessionIsActive
-    }
-}
-SWIFT
-
 cat > "$TMP_DIR/AppStubs.swift" <<'SWIFT'
 import Foundation
 import VoicePanelCore
@@ -254,10 +138,24 @@ SWIFT
 
 "$SWIFTC" "${VOICEPANEL_SWIFTC_ARGS[@]}" -emit-module -module-name sherpa_onnx \
     "$TMP_DIR/sherpa_onnx.swift" -emit-module-path "$TMP_DIR/sherpa_onnx.swiftmodule"
-"$SWIFTC" "${VOICEPANEL_SWIFTC_ARGS[@]}" -emit-module -module-name VoicePanelCore \
-    "$TMP_DIR/VoicePanelCore.swift" -emit-module-path "$TMP_DIR/VoicePanelCore.swiftmodule"
+# Use the real Core API; only the external sherpa-onnx and app boundaries are stubbed.
+cd "$ROOT_DIR"
+"$SWIFT_BIN" build "${VOICEPANEL_SWIFT_BUILD_ARGS[@]}" --target VoicePanelCore >/dev/null
+CORE_BIN_DIR="$(
+    "$SWIFT_BIN" build "${VOICEPANEL_SWIFT_BUILD_ARGS[@]}" --show-bin-path
+)"
+CORE_MODULE="$CORE_BIN_DIR/Modules/VoicePanelCore.swiftmodule"
+if [[ ! -e "$CORE_MODULE" ]]; then
+    echo "VoicePanelCore module was not produced." >&2
+    exit 1
+fi
+CORE_IMPORT_ARGS=(-I "$(dirname "$CORE_MODULE")")
+CRYPTO_MODULE_MAP="$CORE_BIN_DIR/VoicePanelCryptoCompat.build/module.modulemap"
+if [[ -f "$CRYPTO_MODULE_MAP" ]]; then
+    CORE_IMPORT_ARGS+=(-Xcc "-fmodule-map-file=$CRYPTO_MODULE_MAP")
+fi
 
-"$SWIFTC" "${VOICEPANEL_SWIFTC_ARGS[@]}" -typecheck -swift-version 5 -I "$TMP_DIR" \
+"$SWIFTC" "${VOICEPANEL_SWIFTC_ARGS[@]}" -typecheck -swift-version 5 -I "$TMP_DIR" "${CORE_IMPORT_ARGS[@]}" \
     "$TMP_DIR/AppStubs.swift" \
     "$ROOT_DIR/Sources/VoicePanelApp/Models/LocalONNX/LocalONNXModelCatalog.swift" \
     "$ROOT_DIR/Sources/VoicePanelApp/Models/LocalONNX/LocalONNXRuntime.swift" \

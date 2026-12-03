@@ -305,6 +305,7 @@ final class WhisperRuntime: @unchecked Sendable {
                     for tokenIndex in 0..<tokenCount {
                         let tokenText = String(
                             cString: whisper_full_get_token_text(context, index, tokenIndex))
+                        let tokenID = whisper_full_get_token_id(context, index, tokenIndex)
                         let tokenStartTime: TimeInterval?
                         let tokenEndTime: TimeInterval?
                         if metadataLevel == .tokenTimestamps {
@@ -326,7 +327,8 @@ final class WhisperRuntime: @unchecked Sendable {
                                 startTime: tokenStartTime,
                                 endTime: tokenEndTime,
                                 probability: Double(
-                                    whisper_full_get_token_p(context, index, tokenIndex))
+                                    whisper_full_get_token_p(context, index, tokenIndex)),
+                                lexicalTokenID: tokenID >= 0 && tokenID < whisper_token_eot(context) ? tokenID : nil
                             ))
                     }
                 }

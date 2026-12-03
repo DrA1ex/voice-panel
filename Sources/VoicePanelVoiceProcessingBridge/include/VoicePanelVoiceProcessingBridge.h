@@ -11,12 +11,9 @@ NS_ASSUME_NONNULL_BEGIN
 NSString * _Nullable VPConfigureVoiceProcessing(
     AVAudioEngine *engine,
     AudioDeviceID deviceID,
-    AudioDeviceID *pinnedOutputDeviceID,
     AVAudioNodeTapBlock tap
 );
-NSString * _Nullable VPStartVoiceProcessing(
-    AVAudioEngine *engine, AudioDeviceID deviceID, AudioDeviceID pinnedOutputDeviceID
-);
+NSString * _Nullable VPStartVoiceProcessing(AVAudioEngine *engine, AudioDeviceID deviceID);
 void VPStopVoiceProcessing(AVAudioEngine *engine);
 
 NS_ASSUME_NONNULL_END

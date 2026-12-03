@@ -27,19 +27,22 @@ struct WhisperProcessedChunk: Sendable {
     let diagnostics: WhisperBoundaryRepairDiagnostics
     let failure: WhisperProcessedChunkFailure?
     let bridgeDuration: TimeInterval?
+    let trimmedRepetition: Bool
 
     init(
         baseline: WhisperTranscriptionResult?,
         revisions: [WhisperProcessedSegmentRevision],
         diagnostics: WhisperBoundaryRepairDiagnostics,
         failure: WhisperProcessedChunkFailure?,
-        bridgeDuration: TimeInterval? = nil
+        bridgeDuration: TimeInterval? = nil,
+        trimmedRepetition: Bool = false
     ) {
         self.baseline = baseline
         self.revisions = revisions
         self.diagnostics = diagnostics
         self.failure = failure
         self.bridgeDuration = bridgeDuration
+        self.trimmedRepetition = trimmedRepetition
     }
 
     var diagnosticMetadata: [String: String] {
@@ -56,6 +59,7 @@ struct WhisperProcessedChunk: Sendable {
                 diagnostics.changedBoundaryWordCounts.replacement
             ),
             "strategy": diagnostics.strategy.rawValue,
+            "trimmedRepetition": String(trimmedRepetition),
         ]
         if let bridgeDuration {
             let boundedDuration =
@@ -96,6 +100,20 @@ actor WhisperBoundaryProcessor {
 
     func process(chunk: AudioChunk, sequence: Int) async -> WhisperProcessedChunk {
         let expectedGeneration = generation
+        if !Task.isCancelled,
+            hallucinationGuard.shouldSkipDecoding(chunk, configuration: hallucinationGuardConfiguration)
+        {
+            state.recordEmptyOutput()
+            return WhisperProcessedChunk(
+                baseline: nil,
+                revisions: [],
+                diagnostics: diagnostics(
+                    attempted: false, accepted: false, reason: .baselineEmpty,
+                    inferenceCount: 0, inferenceDuration: 0
+                ),
+                failure: nil
+            )
+        }
         let previous = state.contextualRetrySource
         let metadataLevel = baselineMetadataLevel
         let baselineStarted = monotonicNow()
@@ -125,9 +143,13 @@ actor WhisperBoundaryProcessor {
             )
         }
 
-        let baseline = hallucinationGuard.filteringLowSignalArtifacts(
+        let artifactFiltered = hallucinationGuard.filteringLowSignalArtifacts(
             from: rawBaseline, chunk: chunk, configuration: hallucinationGuardConfiguration
         )
+        let baseline = hallucinationGuard.trimmingRepetitionTail(
+            from: artifactFiltered, configuration: hallucinationGuardConfiguration
+        )
+        let trimmedRepetition = baseline.text != artifactFiltered.text
         let baselineRevision = WhisperProcessedSegmentRevision(
             segmentID: chunk.id,
             sequence: sequence,
@@ -174,6 +196,25 @@ actor WhisperBoundaryProcessor {
                     inferenceDuration: baseline.inferenceDuration
                 ),
                 failure: nil
+            )
+        }
+
+        if trimmedRepetition {
+            // The decoder may not have covered all remaining speech. Keep
+            // the usable partial result but do not use it as repair evidence.
+            state.recordRejectedHallucination()
+            return WhisperProcessedChunk(
+                baseline: baseline,
+                revisions: [baselineRevision],
+                diagnostics: diagnostics(
+                    attempted: false,
+                    accepted: false,
+                    reason: .baselineOnly,
+                    inferenceCount: 1,
+                    inferenceDuration: baseline.inferenceDuration
+                ),
+                failure: nil,
+                trimmedRepetition: true
             )
         }
 

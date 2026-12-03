@@ -194,6 +194,7 @@ struct WhisperBoundaryBenchmarkExecutor {
     ) async throws -> WhisperBoundaryBenchmarkExecution {
         let prepared = prepareAudio(entry: entry, sourceSamples: sourceSamples)
         let configuration = inferenceConfiguration(for: .standard)
+        let guardPolicy = RecognitionHallucinationGuard()
         var previous: (result: WhisperTranscriptionResult, chunk: AudioChunk)?
         var texts: [String] = []
         var diagnostics: [WhisperBoundaryRepairDiagnostics] = []
@@ -201,6 +202,16 @@ struct WhisperBoundaryBenchmarkExecutor {
 
         for (sequence, chunk) in prepared.chunks.enumerated() {
             try Task.checkCancellation()
+            if guardPolicy.shouldSkipDecoding(chunk, configuration: hallucinationGuardConfiguration) {
+                previous = nil
+                diagnostics.append(
+                    WhisperBoundaryRepairDiagnostics(
+                        strategy: .contextualRetry, attempted: false, accepted: false, reasonCode: .baselineEmpty,
+                        inferenceCount: 0, inferenceDuration: 0,
+                        changedBoundaryWordCounts: .init(baseline: 0, replacement: 0)
+                    ))
+                continue
+            }
             let usedContext = previous?.chunk.boundaryReason == .maximumDuration
             let prompt: String
             if let previous, usedContext {
@@ -225,7 +236,7 @@ struct WhisperBoundaryBenchmarkExecutor {
                 languageCode,
                 configuration,
                 prompt,
-                .segments
+                hallucinationGuardConfiguration.isEnabled ? .segmentTimestamps : .segments
             )
             rawChunks.append(
                 WhisperBoundaryBenchmarkRawChunk(
@@ -234,21 +245,29 @@ struct WhisperBoundaryBenchmarkExecutor {
                     candidateText: nil
                 )
             )
+            let filtered = guardPolicy.filteringLowSignalArtifacts(
+                from: result, chunk: chunk, configuration: hallucinationGuardConfiguration
+            )
+            let accepted = guardPolicy.trimmingRepetitionTail(
+                from: filtered, configuration: hallucinationGuardConfiguration
+            )
             let reasonCode: WhisperBoundaryRepairReasonCode
             if result.text.isEmpty {
                 reasonCode = .baselineEmpty
                 previous = nil
-            } else if RecognitionHallucinationGuard().rejectionReason(
-                for: result.text,
-                chunk: chunk,
-                configuration: hallucinationGuardConfiguration
-            ) != nil {
+            } else if accepted.text.isEmpty
+                || guardPolicy.rejectionReason(
+                    for: accepted.text,
+                    chunk: chunk,
+                    configuration: hallucinationGuardConfiguration
+                ) != nil
+            {
                 reasonCode = .baselineRejectedHallucination
                 previous = nil
             } else {
                 reasonCode = .baselineOnly
-                texts.append(result.text)
-                previous = (result, chunk)
+                texts.append(accepted.text)
+                previous = accepted.text != filtered.text ? nil : (accepted, chunk)
             }
             diagnostics.append(
                 WhisperBoundaryRepairDiagnostics(

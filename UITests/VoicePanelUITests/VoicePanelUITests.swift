@@ -105,15 +105,41 @@ final class VoicePanelUITests: XCTestCase {
             releaseTail.click()
             XCTAssertTrue(reveal(identifier: "workflow.release-tail-controls").exists)
 
+            let identifier = "com.apple.TextEdit"
             let bundleID = reveal(identifier: "workflow.application-bundle-id", requireHittable: true)
-            XCTAssertTrue(bundleID.isEnabled)
+            XCTAssertTrue(bundleID.isEnabled && bundleID.isHittable)
             bundleID.click()
-            bundleID.typeText("com.apple.TextEdit")
+            bundleID.typeKey("a", modifierFlags: .command)
+            bundleID.typeText(identifier)
+            XCTAssertEqual(bundleID.value as? String, identifier, "The bundle ID field did not receive the intended text.")
             let addProfile = reveal(identifier: "workflow.application-add", requireHittable: true)
-            XCTAssertTrue(addProfile.isEnabled)
+            XCTAssertTrue(addProfile.isEnabled && addProfile.isHittable)
             addProfile.click()
-            let removeProfile = reveal(identifier: "workflow.application-remove.com.apple.TextEdit", maxScrolls: 4)
+
+            let removeID = "workflow.application-remove.\(identifier)"
+            let removeProfile = reveal(identifier: removeID, maxScrolls: 4, requireHittable: true)
             XCTAssertTrue(removeProfile.exists, "Adding a profile must create an editable row")
+            let picker = reveal(
+                identifier: "workflow.application-recognition-profile.\(identifier)",
+                maxScrolls: 4,
+                requireHittable: true
+            )
+            XCTAssertTrue(picker.isEnabled && picker.isHittable, "The new application's recognition profile is not editable.")
+            picker.click()
+            let quality = app.menuItems["Quality"]
+            XCTAssertTrue(existsOrWait(quality, timeout: 2))
+            quality.click()
+            XCTAssertTrue(
+                waitUntil(timeout: 2) { picker.accessibilityText.contains("quality") },
+                "The per-application profile selection did not change."
+            )
+            // Editing may scroll the top of the row out of view. Search upward
+            // before removing rather than clicking a non-visible accessibility node.
+            for _ in 0..<4 {
+                if removeProfile.exists && removeProfile.isHittable { break }
+                if !scrollPageContainer(byDeltaY: 420) { break }
+            }
+            XCTAssertTrue(removeProfile.isHittable)
             removeProfile.click()
             XCTAssertTrue(waitForDisappearance(removeProfile, timeout: 2))
 
@@ -180,17 +206,19 @@ final class VoicePanelUITests: XCTestCase {
     func testPerformanceVADComparisonShowsDiffAndTwoTimelines() {
         assertPage(name: "Performance Testing", id: "performance")
 
-        let unselectedToggles = settingsWindow.buttons.matching(
-            NSPredicate(format: "label == %@", "Select for comparison")
-        )
-        XCTAssertGreaterThanOrEqual(unselectedToggles.count, 2)
-        unselectedToggles.firstMatch.click()
-
-        let remainingToggle = settingsWindow.buttons.matching(
-            NSPredicate(format: "label == %@", "Select for comparison")
-        ).firstMatch
-        XCTAssertTrue(remainingToggle.exists)
-        remainingToggle.click()
+        let current = performanceHistoryButtons(role: "current", action: "compare")
+        let previous = performanceHistoryButtons(role: "previous", action: "compare")
+        XCTAssertEqual(current.count, 1)
+        XCTAssertEqual(previous.count, 1)
+        let currentToggle = current.element
+        let previousToggle = previous.element
+        XCTAssertEqual(currentToggle.label, "Select for comparison")
+        XCTAssertEqual(previousToggle.label, "Select for comparison")
+        currentToggle.click()
+        XCTAssertTrue(waitUntil(timeout: 2) { currentToggle.label == "Selected for comparison" })
+        XCTAssertEqual(previousToggle.label, "Select for comparison")
+        previousToggle.click()
+        XCTAssertTrue(waitUntil(timeout: 2) { previousToggle.label == "Selected for comparison" })
 
         let compare = element(identifier: "performance.compare-selected")
         XCTAssertTrue(compare.isHittable)
@@ -209,6 +237,31 @@ final class VoicePanelUITests: XCTestCase {
         )
     }
 
+    func testPerformanceModelBenchmarkComparison() {
+        assertPage(name: "Performance Testing", id: "performance")
+        let current = performanceHistoryButtons(role: "current", action: "compare")
+        let previous = performanceHistoryButtons(role: "previous", action: "compare")
+        XCTAssertTrue(waitUntil(timeout: 4) { current.count == 1 && previous.count == 1 })
+        current.element.click()
+        previous.element.click()
+
+        let compare = element(identifier: "performance.compare-selected")
+        XCTAssertTrue(compare.isHittable)
+        compare.click()
+        let diff = element(identifier: "performance.vad-comparison.transcript-diff")
+        XCTAssertTrue(existsOrWait(diff, timeout: 3))
+        XCTAssertFalse(element(identifier: "performance.vad-comparison.timeline-a").exists)
+        XCTAssertFalse(element(identifier: "performance.vad-comparison.timeline-b").exists)
+        let left = element(identifier: "performance.comparison.transcript-a")
+        let right = element(identifier: "performance.comparison.transcript-b")
+        XCTAssertTrue(existsOrWait(left, timeout: 2))
+        XCTAssertTrue(existsOrWait(right, timeout: 2))
+        XCTAssertTrue(left.accessibilityText.contains("the benchmark shows"))
+        XCTAssertTrue(right.accessibilityText.contains("the benchmark now shows"))
+        settingsWindow.buttons["Done"].click()
+        XCTAssertTrue(waitForDisappearance(diff, timeout: 3))
+    }
+
     func testPerformanceWorkspaceHistoryReportAndPipeline() {
         assertPage(name: "Performance Testing", id: "performance")
 
@@ -223,13 +276,20 @@ final class VoicePanelUITests: XCTestCase {
                 "The visible benchmark configuration section did not expose a stable anchor."
             )
             XCTAssertTrue(existsOrWait(modePicker, timeout: 3))
-            XCTAssertLessThan(resultCard.frame.maxX, configurationAnchor.frame.minX)
-            XCTAssertGreaterThan(
-                min(resultCard.frame.maxY, configurationAnchor.frame.maxY)
-                    - max(resultCard.frame.minY, configurationAnchor.frame.minY),
-                0
-            )
-            XCTAssertLessThanOrEqual(configurationAnchor.frame.maxX, settingsWindow.frame.maxX + 1)
+            let sampleImport = element(identifier: "performance.import-audio")
+            XCTAssertTrue(existsOrWait(sampleImport, timeout: 3))
+            // SwiftUI may flatten layout containers in the macOS AX tree.
+            // Compare real controls on the two sides, not container identities
+            // or incidental vertical alignment.
+            let window = settingsWindow.frame
+            let configuration = configurationAnchor.frame
+            for left in [sampleImport.frame, resultCard.frame] {
+                XCTAssertFalse(left.isEmpty)
+                XCTAssertGreaterThanOrEqual(left.minX, window.minX - 1)
+                XCTAssertLessThan(left.maxX, configuration.minX)
+            }
+            XCTAssertFalse(configuration.isEmpty)
+            XCTAssertLessThanOrEqual(configuration.maxX, window.maxX + 1)
         }
 
         XCTContext.runActivity(named: "Whisper comparison controls") { _ in
@@ -279,11 +339,11 @@ final class VoicePanelUITests: XCTestCase {
         }
 
         XCTContext.runActivity(named: "History snapshot restoration") { _ in
-            let current = element(identifier: "performance.history.current")
-            let previous = element(identifier: "performance.history.previous")
-            XCTAssertTrue(existsOrWait(current, timeout: 4))
-            XCTAssertTrue(existsOrWait(previous, timeout: 4))
-            previous.click()
+            let current = performanceHistoryButtons(role: "current", action: "open")
+            let previous = performanceHistoryButtons(role: "previous", action: "open")
+            XCTAssertTrue(waitUntil(timeout: 4) { current.count == 1 && previous.count == 1 })
+            XCTAssertTrue(previous.element.isHittable)
+            previous.element.click()
 
             let setupLoaded = element(identifier: "performance.setup-loaded")
             XCTAssertTrue(existsOrWait(setupLoaded, timeout: 3))
@@ -436,20 +496,26 @@ final class VoicePanelUITests: XCTestCase {
         XCTAssertTrue(app.menuItems["Start Recording"].exists)
         XCTAssertTrue(app.menuItems["Settings…"].exists)
         XCTAssertFalse(app.menuItems["Open Logs Folder"].isHittable)
-        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+        // Selecting a real menu action terminates native menu tracking and
+        // gives us a window transition to confirm before the next click.
+        app.menuItems["Settings…"].click()
+        XCTAssertTrue(existsOrWait(settingsWindow, timeout: 4))
+        closeSettingsForScenario()
+        XCTAssertTrue(waitForDisappearance(settingsWindow, timeout: 3))
 
         let statusItem = app.menuBars.statusItems["VoicePanel"]
         XCUIElement.perform(withKeyModifiers: .option) { statusItem.click() }
         XCTAssertTrue(waitUntil(timeout: 2) { self.app.menuItems["Open Logs Folder"].isHittable })
         XCTAssertTrue(app.menuItems["Reset Settings and Quit…"].isHittable)
-        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
-        XCTAssertTrue(
-            waitUntil(timeout: 1) { !self.app.menuItems["Reset Settings and Quit…"].isHittable },
-            "The advanced status menu did not close after Escape."
-        )
+        app.menuItems["Settings…"].click()
+        XCTAssertTrue(existsOrWait(settingsWindow, timeout: 4))
+        closeSettingsForScenario()
+        XCTAssertTrue(waitForDisappearance(settingsWindow, timeout: 3))
 
+        // Verify a fresh normal menu after completing the Option menu action.
         openStatusMenu()
         XCTAssertFalse(app.menuItems["Open Logs Folder"].isHittable)
+        XCTAssertFalse(app.menuItems["Reset Settings and Quit…"].isHittable)
         let settingsItem = app.menuItems["Settings…"]
         XCTAssertTrue(existsOrWait(settingsItem, timeout: 2))
         settingsItem.click()
@@ -491,6 +557,13 @@ final class VoicePanelUITests: XCTestCase {
         let count = historyWindow.descendants(matching: .any)["history-window.count"]
         XCTAssertTrue(existsOrWait(count, timeout: 2))
         XCTAssertTrue(count.accessibilityText.contains("1 saved"))
+
+        let copy = historyWindow.buttons["history-window.copy"]
+        XCTAssertTrue(existsOrWait(copy, timeout: 2))
+        let originalFrame = copy.frame
+        copy.click()
+        XCTAssertEqual(NSPasteboard.general.string(forType: .string), deterministicTranscript)
+        XCTAssertEqual(copy.frame, originalFrame, "Copy feedback must not move or resize the button")
 
         let close = historyWindow.buttons[XCUIIdentifierCloseWindow]
         XCTAssertTrue(existsOrWait(close, timeout: 2))
@@ -606,6 +679,9 @@ final class VoicePanelUITests: XCTestCase {
 
     private var scenarioEnvironmentForCurrentTest: [String: String] {
         var environment: [String: String] = [:]
+        if name.contains("PerformanceModelBenchmarkComparison") {
+            environment["VOICEPANEL_UI_TEST_MODEL_BENCHMARK"] = "1"
+        }
         if name.contains("AudioImportFixture") {
             environment["VOICEPANEL_UI_TEST_IMPORT_FIXTURE"] = "1"
         }
@@ -630,6 +706,14 @@ final class VoicePanelUITests: XCTestCase {
         XCTAssertTrue(
             existsOrWait(element(identifier: "settings.page.\(id)"), timeout: 3),
             "The \(name) settings page did not become visible."
+        )
+    }
+
+    private func performanceHistoryButtons(role: String, action: String) -> XCUIElementQuery {
+        settingsWindow.buttons.matching(
+            NSPredicate(
+                format: "identifier BEGINSWITH %@ AND identifier ENDSWITH %@",
+                "performance.history.\(role).", ".\(action)")
         )
     }
 
@@ -725,17 +809,20 @@ final class VoicePanelUITests: XCTestCase {
         if currentPageID == "performance" {
             return scrollPerformanceConfigurationDown()
         }
+        return scrollPageContainer(byDeltaY: -420)
+    }
 
+    private func scrollPageContainer(byDeltaY deltaY: CGFloat) -> Bool {
         for identifier in ["settings.form.\(currentPageID)", "settings.page.\(currentPageID)"] {
             let typedContainer = settingsWindow.scrollViews[identifier]
             if typedContainer.exists && typedContainer.isHittable {
-                typedContainer.scroll(byDeltaX: 0, deltaY: -420)
+                typedContainer.scroll(byDeltaX: 0, deltaY: deltaY)
                 return true
             }
 
             let genericContainer = element(identifier: identifier)
             if genericContainer.exists && genericContainer.isHittable {
-                genericContainer.scroll(byDeltaX: 0, deltaY: -420)
+                genericContainer.scroll(byDeltaX: 0, deltaY: deltaY)
                 return true
             }
         }

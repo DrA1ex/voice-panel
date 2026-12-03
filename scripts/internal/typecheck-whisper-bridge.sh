@@ -133,6 +133,8 @@ int64_t whisper_full_get_segment_t1(struct whisper_context * ctx, int i_segment)
 const char * whisper_full_get_segment_text(struct whisper_context * ctx, int i_segment);
 int whisper_full_n_tokens(struct whisper_context * ctx, int i_segment);
 const char * whisper_full_get_token_text(struct whisper_context * ctx, int i_segment, int i_token);
+whisper_token whisper_full_get_token_id(struct whisper_context * ctx, int i_segment, int i_token);
+whisper_token whisper_token_eot(struct whisper_context * ctx);
 whisper_token_data whisper_full_get_token_data(struct whisper_context * ctx, int i_segment, int i_token);
 float whisper_full_get_token_p(struct whisper_context * ctx, int i_segment, int i_token);
 float whisper_full_get_segment_no_speech_prob(struct whisper_context * ctx, int i_segment);

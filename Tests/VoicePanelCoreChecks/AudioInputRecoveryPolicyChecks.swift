@@ -1,6 +1,28 @@
 import VoicePanelCore
 
 let audioInputRecoveryPolicyChecks: [CheckCase] = [
+    CheckCase(name: "Automatic microphone prefers built-in then other hardware over Bluetooth") {
+        try expectEqual(
+            AudioInputRecoveryPolicy.automaticDefault(
+                systemDefault: 4, bluetoothIDs: [4], builtInIDs: [2], otherHardwareIDs: [3]), 2)
+        try expectEqual(
+            AudioInputRecoveryPolicy.automaticDefault(
+                systemDefault: 4, bluetoothIDs: [4], builtInIDs: [], otherHardwareIDs: [3]), 3)
+        try expectEqual(
+            AudioInputRecoveryPolicy.automaticDefault(
+                systemDefault: 4, bluetoothIDs: [4], builtInIDs: [], otherHardwareIDs: []), 4)
+        try expectEqual(
+            AudioInputRecoveryPolicy.automaticDefault(
+                systemDefault: 3, bluetoothIDs: [4], builtInIDs: [2], otherHardwareIDs: [3]), 3)
+    },
+    CheckCase(name: "Explicit Bluetooth microphone stays selected") {
+        let decision = AudioInputRecoveryPolicy.decision(
+            preferredSelection: 4, availableDeviceIDs: [2, 4], defaultDeviceID: 2,
+            currentRequestedSelection: 4, currentResolvedDeviceID: 4,
+            hasActiveSession: true, isCapturing: true, change: .defaultInputChanged)
+        try expectEqual(decision.reconnectSelection, 4)
+        try expect(!decision.shouldReconnect, "Explicit Bluetooth input must not be overridden")
+    },
     CheckCase(name: "Unrelated input removal rebinds an active capture") {
         let decision = AudioInputRecoveryPolicy.decision(
             preferredSelection: 42,
