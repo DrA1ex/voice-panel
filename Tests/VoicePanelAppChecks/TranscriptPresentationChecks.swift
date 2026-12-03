@@ -212,11 +212,15 @@ private struct TranscriptPresentationChecks {
         state.finalizeResult(processedText: "rewritten again", preOutputTransformationText: "original again")
         state.resetForNewSession()
         state.restorePreOutputTransformationText()
-        try require(state.preOutputTransformationText == nil && state.editableText.isEmpty, "New session leaked script text")
+        try require(
+            state.preOutputTransformationText == nil && state.editableText.isEmpty, "New session leaked script text"
+        )
         state.finalizeResult(processedText: "rewritten again", preOutputTransformationText: "original again")
         state.discardTranscriptContent()
         state.restorePreOutputTransformationText()
-        try require(state.preOutputTransformationText == nil && state.editableText.isEmpty, "Dismissal leaked script text")
+        try require(
+            state.preOutputTransformationText == nil && state.editableText.isEmpty, "Dismissal leaked script text"
+        )
         print("PASS  Script result review, restoration, and session isolation")
     }
 

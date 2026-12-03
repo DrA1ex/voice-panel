@@ -527,7 +527,9 @@ final class AppState: ObservableObject {
     }
 
     var resultDeliverySnapshot: ResultDeliverySnapshot {
-        ResultDeliverySnapshot(phase: phase, editableText: editableText, preOutputTransformationText: preOutputTransformationText)
+        ResultDeliverySnapshot(
+            phase: phase, editableText: editableText, preOutputTransformationText: preOutputTransformationText
+        )
     }
 
     var resultTextForDelivery: String {

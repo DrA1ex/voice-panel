@@ -2486,7 +2486,8 @@ final class TranscriptionCoordinator {
             if state.phase == .result {
                 state.completionPresentation = .interactive
                 state.statusMessage =
-                    state.preOutputTransformationText == nil ? "Transcript changed · copy again" : "Review transformed transcript"
+                    state.preOutputTransformationText == nil
+                    ? "Transcript changed · copy again" : "Review transformed transcript"
             }
             return false
         }
