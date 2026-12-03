@@ -52,7 +52,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         let modelBenchmark: ModelBenchmarkRunner?
         #if DEBUG
             if AppRuntimeEnvironment.isUITesting {
-                let runner = ModelBenchmarkRunner(monitorsAudioInputDevices: false)
+                let runner = ModelBenchmarkRunner(coordinator: coordinator, monitorsAudioInputDevices: false)
                 runner.configurePreview(
                     visualization: VoicePanelPreviewData.pipelineVisualization,
                     summary: VoicePanelPreviewData.pipelineSummary,
