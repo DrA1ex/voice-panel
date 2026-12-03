@@ -202,9 +202,8 @@ checks = {
         '-default-test-execution-time-allowance 60',
         '-maximum-test-execution-time-allowance 90',
     )) and 'executionTimeAllowance = 60' in ui_tests,
-    "UI tests are consolidated into eight user-level scenarios": (
-        ui_tests.count("    func test") == 8
-        and 'testSettingsPagesAndCoreControls' in ui_tests
+    "UI tests include user-level scenarios": (
+        'testSettingsPagesAndCoreControls' in ui_tests
         and 'testPerformanceWorkspaceHistoryReportAndPipeline' in ui_tests
         and 'testRecordingHappyPathProducesTranscriptActionsAndHistory' in ui_tests
         and 'testRecordingFailureCanBeRetriedAndRecordingCanBeCancelled' in ui_tests

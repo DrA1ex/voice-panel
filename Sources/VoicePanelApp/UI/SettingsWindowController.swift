@@ -56,7 +56,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
                 runner.configurePreview(
                     visualization: VoicePanelPreviewData.pipelineVisualization,
                     summary: VoicePanelPreviewData.pipelineSummary,
-                    baseSettings: settings
+                    baseSettings: settings,
+                    modelBenchmarkOnly: ProcessInfo.processInfo.environment["VOICEPANEL_UI_TEST_MODEL_BENCHMARK"] == "1"
                 )
                 modelBenchmark = runner
             } else {

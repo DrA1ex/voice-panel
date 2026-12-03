@@ -2166,7 +2166,8 @@ extension Duration {
         func configurePreview(
             visualization: PerformancePipelineVisualization,
             summary: RecognitionPipelineValidationSummary,
-            baseSettings: AppSettings
+            baseSettings: AppSettings,
+            modelBenchmarkOnly: Bool = false
         ) {
             let olderSettings = AppSettings.makeIsolatedPerformanceCopy(of: baseSettings)
             olderSettings.recognitionProfile = .recommended
@@ -2192,7 +2193,7 @@ extension Duration {
                     profile: olderSettings.recognitionProfile.title,
                     language: "English",
                     configuration: [
-                        "performanceTestMode": PerformanceTestMode.pipelineValidation.rawValue,
+                        "performanceTestMode": (modelBenchmarkOnly ? PerformanceTestMode.modelBenchmark : .pipelineValidation).rawValue,
                         "performanceSetupSnapshot": olderSnapshot,
                         "pipeline.strategy": "Phrase segmentation",
                         "whisper.reusePreviousChunkContext": "false",
@@ -2201,7 +2202,7 @@ extension Duration {
                 sampleDuration: visualization.duration,
                 processingDurations: [0.78, 0.74, 0.76],
                 transcript: "The benchmark shows the exact text recognized for every generated chunk.",
-                pipelineSummary: summary
+                pipelineSummary: modelBenchmarkOnly ? nil : summary
             )
             let latestRun = RecognitionValidationRun(
                 testedAt: Date().addingTimeInterval(-90),
@@ -2213,7 +2214,7 @@ extension Duration {
                     profile: latestSettings.recognitionProfile.title,
                     language: "English",
                     configuration: [
-                        "performanceTestMode": PerformanceTestMode.pipelineValidation.rawValue,
+                        "performanceTestMode": (modelBenchmarkOnly ? PerformanceTestMode.modelBenchmark : .pipelineValidation).rawValue,
                         "performanceSetupSnapshot": latestSnapshot,
                         "pipeline.strategy": "Phrase segmentation",
                         "whisper.reusePreviousChunkContext": "true",
@@ -2223,7 +2224,7 @@ extension Duration {
                 sampleDuration: visualization.duration,
                 processingDurations: [0.62, 0.60, 0.64],
                 transcript: "The benchmark now shows the exact text recognized for every generated chunk.",
-                pipelineSummary: summary
+                pipelineSummary: modelBenchmarkOnly ? nil : summary
             )
 
             recordedSamples = Array(repeating: 0.08, count: 1_600)
@@ -2236,9 +2237,9 @@ extension Duration {
             )
             result = latestRun
             runs = [olderRun, latestRun]
-            pipelineVisualization = visualization
-            pipelineSummary = summary
-            pipelineVisualizations = [
+            pipelineVisualization = modelBenchmarkOnly ? nil : visualization
+            pipelineSummary = modelBenchmarkOnly ? nil : summary
+            pipelineVisualizations = modelBenchmarkOnly ? [:] : [
                 olderRun.id: visualization,
                 latestRun.id: visualization,
             ]

@@ -237,6 +237,26 @@ final class VoicePanelUITests: XCTestCase {
         )
     }
 
+    func testPerformanceModelBenchmarkComparison() {
+        assertPage(name: "Performance Testing", id: "performance")
+        let current = performanceHistoryButtons(role: "current", action: "compare")
+        let previous = performanceHistoryButtons(role: "previous", action: "compare")
+        XCTAssertTrue(waitUntil(timeout: 4) { current.count == 1 && previous.count == 1 })
+        current.element.click()
+        previous.element.click()
+
+        let compare = element(identifier: "performance.compare-selected")
+        XCTAssertTrue(compare.isHittable)
+        compare.click()
+        let diff = element(identifier: "performance.vad-comparison.transcript-diff")
+        XCTAssertTrue(existsOrWait(diff, timeout: 3))
+        XCTAssertFalse(element(identifier: "performance.vad-comparison.timeline-a").exists)
+        XCTAssertFalse(element(identifier: "performance.vad-comparison.timeline-b").exists)
+        XCTAssertTrue(element(identifier: "performance.transcript-comparison").exists)
+        settingsWindow.buttons["Done"].click()
+        XCTAssertTrue(waitForDisappearance(diff, timeout: 3))
+    }
+
     func testPerformanceWorkspaceHistoryReportAndPipeline() {
         assertPage(name: "Performance Testing", id: "performance")
 
@@ -533,6 +553,13 @@ final class VoicePanelUITests: XCTestCase {
         XCTAssertTrue(existsOrWait(count, timeout: 2))
         XCTAssertTrue(count.accessibilityText.contains("1 saved"))
 
+        let copy = historyWindow.buttons["history-window.copy"]
+        XCTAssertTrue(existsOrWait(copy, timeout: 2))
+        let originalFrame = copy.frame
+        copy.click()
+        XCTAssertEqual(NSPasteboard.general.string(forType: .string), deterministicTranscript)
+        XCTAssertEqual(copy.frame, originalFrame, "Copy feedback must not move or resize the button")
+
         let close = historyWindow.buttons[XCUIIdentifierCloseWindow]
         XCTAssertTrue(existsOrWait(close, timeout: 2))
         close.click()
@@ -647,6 +674,9 @@ final class VoicePanelUITests: XCTestCase {
 
     private var scenarioEnvironmentForCurrentTest: [String: String] {
         var environment: [String: String] = [:]
+        if name.contains("PerformanceModelBenchmarkComparison") {
+            environment["VOICEPANEL_UI_TEST_MODEL_BENCHMARK"] = "1"
+        }
         if name.contains("AudioImportFixture") {
             environment["VOICEPANEL_UI_TEST_IMPORT_FIXTURE"] = "1"
         }
