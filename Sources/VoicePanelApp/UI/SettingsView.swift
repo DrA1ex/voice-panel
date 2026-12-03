@@ -5283,7 +5283,6 @@ private struct PerformancePipelineComparisonSheet: View {
             )
         }
         .frame(minHeight: 180, idealHeight: 220)
-        .accessibilityIdentifier("performance.transcript-comparison")
     }
 
     private func transcriptColumn(

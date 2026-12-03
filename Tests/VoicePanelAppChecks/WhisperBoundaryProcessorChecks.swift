@@ -1061,6 +1061,34 @@ private func checkLowSignalArtifactsPreserveRealSpeechAndRejectedEvidence() asyn
         "hallucination guard did not request native segment boundaries")
 }
 
+private func checkWhisperNoSpeechConfidenceFiltersNoisyTail() async throws {
+    let real = WhisperSegmentEvidence(
+        text: "Настоящая речь.", startTime: 0, endTime: 1, noSpeechProbability: 0.01, tokens: [])
+    let artifact = WhisperSegmentEvidence(
+        text: "Thank you.", startTime: 2, endTime: 3.5, noSpeechProbability: 0.91, tokens: [])
+    let mixed = WhisperTranscriptionResult(
+        text: real.text + " " + artifact.text, segments: [real, artifact],
+        detectedLanguage: "ru", inferenceDuration: 0.1)
+    let recorder = InferenceRecorder([.success(mixed)])
+    let processor = WhisperBoundaryProcessor(
+        configuration: configuration(strategy: .standard), languageCode: "ru",
+        hallucinationGuardConfiguration: .init(isEnabled: true),
+        transcribe: { samples, language, configuration, prompt, metadata in
+            try await recorder.transcribe(
+                samples: samples, languageCode: language,
+                configuration: configuration, initialPrompt: prompt, metadataLevel: metadata)
+        })
+    let source = chunk(
+        samples: Array(repeating: Float(0.1), count: 100) + Array(repeating: 0.006, count: 300),
+        sampleRate: 100, boundaryReason: .stopped,
+        speechRange: 0..<100, speechEvidenceAnalyzed: true
+    )
+    let output = await processor.process(chunk: source, sequence: 0)
+    try require(output.revisions.map(\.text) == [real.text], "noisy silent tail entered the published result")
+    try require(output.failure == nil, "filtering noisy tail failed the whole decode")
+    try require(output.diagnostics.inferenceCount == 1, "unexpected inference count")
+}
+
 private func checkDigitalSilenceSkipsInferenceAndClearsContinuity() async throws {
     let first = evidenceResult("first genuine phrase")
     let next = evidenceResult("next genuine phrase")
@@ -1080,7 +1108,15 @@ private func checkDigitalSilenceSkipsInferenceAndClearsContinuity() async throws
     try require(skipped.failure == nil, "silence became an inference failure")
     try require(skipped.diagnostics.inferenceCount == 0, "silence counted as an inference")
     try require(skipped.diagnostics.reasonCode == .baselineEmpty, "silence diagnostic was not empty")
-    let accepted = await processor.process(chunk: chunk(boundaryReason: .stopped), sequence: 2)
+    let microphoneNoise = chunk(
+        samples: Array(repeating: 0.0001, count: 16_000), boundaryReason: .maximumDuration,
+        speechEvidenceAnalyzed: true
+    )
+    let quietSkipped = await processor.process(chunk: microphoneNoise, sequence: 2)
+    try require(quietSkipped.baseline == nil && quietSkipped.revisions.isEmpty, "VAD silence fabricated a transcript")
+    try require(quietSkipped.failure == nil, "VAD silence became an inference failure")
+    try require(quietSkipped.diagnostics.inferenceCount == 0, "VAD silence invoked the decoder")
+    let accepted = await processor.process(chunk: chunk(boundaryReason: .stopped), sequence: 3)
     try require(accepted.revisions.map(\.text) == [next.text], "silence contaminated the next result")
     let requests = await recorder.requests
     try require(requests.count == 2, "silence invoked the decoder or retained context")
@@ -1133,6 +1169,7 @@ private struct WhisperBoundaryProcessorChecksMain {
     static func main() async {
         do {
             try await checkLowSignalArtifactsPreserveRealSpeechAndRejectedEvidence()
+            try await checkWhisperNoSpeechConfidenceFiltersNoisyTail()
             try await checkDigitalSilenceSkipsInferenceAndClearsContinuity()
             try await checkRepetitionTrimPreservesPrefixAndBreaksRepairContinuity()
             try await checkStandardUsesOneIndependentBaseline()

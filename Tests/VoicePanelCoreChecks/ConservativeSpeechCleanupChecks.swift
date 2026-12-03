@@ -8,6 +8,10 @@ let conservativeSpeechCleanupChecks: [CheckCase] = [
         for language in ["ru", "auto"] {
             let cleanup = ConservativeSpeechCleanup(removesFillers: true, languageCode: language)
             try expectEqual(cleanup.process(input), expected)
+            try expectEqual(cleanup.process("Короче, давай проверим."), "Давай проверим.")
+            try expectEqual(cleanup.process("Это самое мы попробуем."), "Мы попробуем.")
+            try expectEqual(cleanup.process("Ну ну нет, я не согласен."), "Нет, я не согласен.")
+            try expectEqual(cleanup.process("Да да да да я согласен"), "Да я согласен")
             for literal in [
                 "Это самое важное.", "Сделай короче на метр.", "Слушай музыку.",
                 "Ну и что?", "Да, да, я согласен.", "Как бы это сделать?", "Собственно говоря, это верно.",
