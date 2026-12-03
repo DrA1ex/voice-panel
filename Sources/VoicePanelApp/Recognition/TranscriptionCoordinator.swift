@@ -2767,7 +2767,7 @@ final class TranscriptionCoordinator {
                 self.state.pendingRecognitionWork.failedChunkCount == 0,
                 self.settings.textNaturalizationConfiguration == naturalizationConfiguration,
                 !self.settings.outputScriptEnabled,
-                TextNaturalization.requestBody(original: finalText, configuration: naturalizationConfiguration) != nil
+                TextNaturalization.prompt(original: finalText, configuration: naturalizationConfiguration) != nil
             {
                 self.state.statusMessage = "Naturalizing transcript…"
                 let input = finalText

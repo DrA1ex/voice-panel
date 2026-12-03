@@ -52,6 +52,15 @@ cp "$ROOT_DIR/Resources/Info.plist" "$CONTENTS_DIR/Info.plist"
 cp "$APP_ICON_FILE" "$RESOURCES_DIR/VoicePanel.icns"
 cp "$ROOT_DIR/LICENSE" "$RESOURCES_DIR/LICENSE"
 cp "$ROOT_DIR/THIRD_PARTY_NOTICES.md" "$RESOURCES_DIR/THIRD_PARTY_NOTICES.md"
+NATURALIZER_BUILD_DIR="$(bash "$ROOT_DIR/scripts/internal/build-naturalizer.sh" "$VOICEPANEL_SWIFT_ARCH")"
+cp "$NATURALIZER_BUILD_DIR/helper/voicepanel-naturalizer" "$MACOS_DIR/voicepanel-naturalizer"
+cp "$NATURALIZER_BUILD_DIR/_deps/llama_cpp-src/LICENSE" "$RESOURCES_DIR/LICENSE-llama.cpp"
+chmod +x "$MACOS_DIR/voicepanel-naturalizer"
+lipo "$MACOS_DIR/voicepanel-naturalizer" -verify_arch "$VOICEPANEL_SWIFT_ARCH"
+if [[ "$CONFIGURATION" == "release" ]]; then
+    strip -S "$MACOS_DIR/voicepanel-naturalizer" >&2
+fi
+codesign "${NESTED_CODE_SIGN_ARGS[@]}" "$MACOS_DIR/voicepanel-naturalizer" >&2
 plutil -lint "$CONTENTS_DIR/Info.plist" >/dev/null
 plutil -lint "$ENTITLEMENTS_FILE" >/dev/null
 

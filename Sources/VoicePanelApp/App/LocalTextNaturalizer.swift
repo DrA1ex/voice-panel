@@ -1,18 +1,8 @@
 import Foundation
 import VoicePanelCore
 
-/// Only the explicitly enabled loopback provider receives the final text.
-/// Never follow redirects, use stored credentials, or retry on a failure.
+/// The signed bundled helper uses statically linked llama.cpp, not a local server.
 enum LocalTextNaturalizer {
-    private final class NoRedirect: NSObject, URLSessionTaskDelegate {
-        func urlSession(
-            _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-            newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
-        ) {
-            completionHandler(nil)
-        }
-    }
-
     static func run(
         original: String, configuration: TextNaturalization.Configuration
     ) async -> TextNaturalization.Result {
@@ -20,42 +10,33 @@ enum LocalTextNaturalizer {
             TextNaturalization.Result(text: original, outcome: outcome)
         }
         guard !Task.isCancelled else { return fallback(.cancelled) }
-        guard let body = TextNaturalization.requestBody(original: original, configuration: configuration),
-            let url = URL(string: "http://127.0.0.1:11434/api/chat")
+        guard let prompt = TextNaturalization.prompt(original: original, configuration: configuration)
         else { return fallback(.skipped) }
+        let model = configuration.model
+        guard NaturalizationModelManager.isInstalled(model),
+            let helper = Bundle.main.url(forAuxiliaryExecutable: "voicepanel-naturalizer"),
+            FileManager.default.isExecutableFile(atPath: helper.path)
+        else { return fallback(.unavailable) }
 
-        let sessionConfiguration = URLSessionConfiguration.ephemeral
-        sessionConfiguration.timeoutIntervalForRequest = TextNaturalization.timeout
-        sessionConfiguration.timeoutIntervalForResource = TextNaturalization.timeout
-        sessionConfiguration.httpShouldSetCookies = false
-        sessionConfiguration.urlCredentialStorage = nil
-        sessionConfiguration.connectionProxyDictionary = [
-            "HTTPEnable": 0, "HTTPSEnable": 0, "SOCKSEnable": 0,
-            "ProxyAutoConfigEnable": 0, "ProxyAutoDiscoveryEnable": 0,
-        ]
-        let session = URLSession(configuration: sessionConfiguration, delegate: NoRedirect(), delegateQueue: nil)
-        defer { session.invalidateAndCancel() }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = body
-
-        do {
-            let (bytes, response) = try await session.bytes(for: request)
-            guard let http = response as? HTTPURLResponse, http.statusCode == 200,
-                http.url == url,
-                http.expectedContentLength <= Int64(TextNaturalization.maximumResponseBytes)
-            else { return fallback(.unavailable) }
-            var data = Data()
-            for try await byte in bytes {
-                guard !Task.isCancelled else { return fallback(.cancelled) }
-                guard data.count < TextNaturalization.maximumResponseBytes else { return fallback(.rejected) }
-                data.append(byte)
-            }
-            guard !Task.isCancelled else { return fallback(.cancelled) }
+        let modelPath = NaturalizationModelManager.modelURL(model).path
+        let worker = Task.detached(priority: .userInitiated) {
+            LocalOutputScriptRunner.runProcess(
+                input: prompt, executablePath: helper.path, arguments: [modelPath],
+                timeoutMilliseconds: TextNaturalization.timeoutMilliseconds
+            ) { Task.isCancelled }
+        }
+        let execution = await withTaskCancellationHandler {
+            await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
+        guard !Task.isCancelled else { return fallback(.cancelled) }
+        switch execution {
+        case .cancelled: return fallback(.cancelled)
+        case .timedOut: return fallback(.timedOut)
+        case .failed: return fallback(.unavailable)
+        case .success(let data):
             return TextNaturalization.evaluate(original: original, configuration: configuration, response: data)
-        } catch {
-            return fallback(Task.isCancelled ? .cancelled : .unavailable)
         }
     }
 }

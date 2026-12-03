@@ -796,10 +796,10 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(textNaturalizationEnabled, forKey: Key.textNaturalizationEnabled) }
     }
 
-    @Published var textNaturalizationModel: String {
+    @Published var textNaturalizationModel: NaturalizationModel {
         didSet {
             if oldValue != textNaturalizationModel { textNaturalizationEnabled = false }
-            defaults.set(textNaturalizationModel, forKey: Key.textNaturalizationModel)
+            defaults.set(textNaturalizationModel.rawValue, forKey: Key.textNaturalizationModel)
         }
     }
 
@@ -1297,7 +1297,9 @@ final class AppSettings: ObservableObject {
         removeSpeechFillersEnabled = defaults.object(forKey: Key.removeSpeechFillersEnabled) as? Bool ?? false
         spokenFormattingEnabled = defaults.object(forKey: Key.spokenFormattingEnabled) as? Bool ?? false
         textNaturalizationEnabled = defaults.bool(forKey: Key.textNaturalizationEnabled)
-        textNaturalizationModel = defaults.string(forKey: Key.textNaturalizationModel) ?? TextNaturalization.defaultModel
+        textNaturalizationModel =
+            NaturalizationModel(rawValue: defaults.string(forKey: Key.textNaturalizationModel) ?? "")
+            ?? TextNaturalization.defaultModel
         outputScriptEnabled = defaults.object(forKey: Key.outputScriptEnabled) as? Bool ?? false
         outputScriptPath = defaults.string(forKey: Key.outputScriptPath) ?? ""
         outputScriptArguments = defaults.string(forKey: Key.outputScriptArguments) ?? ""

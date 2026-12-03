@@ -2,10 +2,10 @@ import Foundation
 
 /// A conservative optional rewrite of the final transcript, never of live drafts.
 public enum TextNaturalization {
-    public static let defaultModel = "qwen2.5:3b"
+    public static let defaultModel: NaturalizationModel = .balanced
     public static let maximumInputBytes = 8_192
     public static let maximumResponseBytes = 65_536
-    public static let timeout: TimeInterval = 8
+    public static let timeoutMilliseconds = 8_000
 
     public struct Configuration: Equatable, Sendable {
         public var enabled = false
@@ -13,19 +13,10 @@ public enum TextNaturalization {
         public var protectedTerms: [String] = []
 
         public init() {}
-
-        public var hasValidModel: Bool {
-            !model.isEmpty && model.utf8.count <= 128
-                && model.utf8.allSatisfy {
-                    (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0)
-                        || [45, 46, 58, 95].contains($0)
-                }
-                && !model.lowercased().contains("cloud")
-        }
     }
 
     public enum Outcome: String, Sendable {
-        case skipped, unavailable, cancelled, rejected, unchanged, applied
+        case skipped, unavailable, cancelled, timedOut, rejected, unchanged, applied
     }
 
     public struct Result: Sendable {
@@ -47,38 +38,30 @@ public enum TextNaturalization {
         when needed after a deletion. When unsure, retain the original. Return only the cleaned transcript.
         """
 
-    public static func requestBody(original: String, configuration: Configuration) -> Data? {
-        guard configuration.enabled, configuration.hasValidModel, original.utf8.count <= maximumInputBytes,
+    public static func prompt(original: String, configuration: Configuration) -> String? {
+        guard configuration.enabled, original.utf8.count <= maximumInputBytes,
             original.contains(where: \.isLetter), !original.contains("\0"),
+            !original.contains("<|"), !original.contains("<think>"), !original.contains("</think>"),
             configuration.protectedTerms.count <= 512,
             ConservativeSpeechCleanup.preservesProtectedSpans(original, original)
         else { return nil }
 
-        let messages = [
-            ["role": "system", "content": instructions],
-            ["role": "user", "content": original],
-        ]
-        let request: [String: Any] = [
-            "model": configuration.model,
-            "messages": messages,
-            "stream": false,
-            "options": ["temperature": 0, "num_predict": 2048],
-        ]
-        return try? JSONSerialization.data(withJSONObject: request)
+        // All catalog models use Qwen3 ChatML. Prefill an empty thinking block.
+        return "<|im_start|>system\n" + instructions + "<|im_end|>\n"
+            + "<|im_start|>user\n" + original + "<|im_end|>\n"
+            + "<|im_start|>assistant\n<think>\n\n</think>\n\n"
     }
 
     public static func evaluate(
         original: String, configuration: Configuration, response: Data
     ) -> Result {
-        guard requestBody(original: original, configuration: configuration) != nil else {
+        guard prompt(original: original, configuration: configuration) != nil else {
             return Result(text: original, outcome: .skipped)
         }
         guard response.count <= maximumResponseBytes,
-            let decoded = try? JSONDecoder().decode(Response.self, from: response),
-            decoded.done, decoded.done_reason == "stop", decoded.message.role == "assistant"
+            let candidate = String(data: response, encoding: .utf8)
         else { return Result(text: original, outcome: .rejected) }
 
-        let candidate = decoded.message.content
         if original.utf8.elementsEqual(candidate.utf8) {
             return Result(text: original, outcome: .unchanged)
         }
@@ -86,17 +69,6 @@ public enum TextNaturalization {
             return Result(text: original, outcome: .rejected)
         }
         return Result(text: candidate, outcome: .applied)
-    }
-
-    private struct Response: Decodable {
-        struct Message: Decodable {
-            let role: String
-            let content: String
-        }
-
-        let done: Bool
-        let done_reason: String?
-        let message: Message
     }
 
     private static func isSafeCandidate(_ candidate: String, original: String, protectedTerms: [String]) -> Bool {
@@ -129,7 +101,7 @@ public enum TextNaturalization {
         }
     }
 
-    private static func significantSymbols(_ text: String) -> [Character] {
+    private static func significantSymbols(_ text: String) -> String {
         text.filter { !$0.isLetter && !$0.isNumber && !$0.isWhitespace && !".,…".contains($0) }
     }
 
