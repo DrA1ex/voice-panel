@@ -1343,6 +1343,7 @@ struct SettingsView: View {
     private func performanceHistoryRow(_ run: RecognitionValidationRun) -> some View {
         let isSelected = run.id == effectiveSelectedPerformanceRunID
         let isCurrent = run.id == modelBenchmark.result?.id
+        let historyIdentifier = "performance.history.\(isCurrent ? "current" : "previous").\(run.id.uuidString)"
 
         let isCompared = comparedPerformanceRunIDs.contains(run.id)
         return HStack(spacing: 8) {
@@ -1358,6 +1359,7 @@ struct SettingsView: View {
                 .accessibilityLabel(
                     isCompared ? "Selected for comparison" : "Select for comparison"
                 )
+                .accessibilityIdentifier("\(historyIdentifier).compare")
             } else {
                 Color.clear.frame(width: 16, height: 16)
             }
@@ -1409,9 +1411,9 @@ struct SettingsView: View {
                 )
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("\(historyIdentifier).open")
             .disabled(modelBenchmark.isRunning)
         }
-        .accessibilityIdentifier(isCurrent ? "performance.history.current" : "performance.history.previous")
         .disabled(modelBenchmark.isRunning)
     }
 
