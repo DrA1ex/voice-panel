@@ -8,15 +8,18 @@ let recognitionHallucinationGuardChecks: [CheckCase] = [
         let step: Float = 1.0 / 32_767.0
         for samples: [Float] in [[0, 0], [0, step, -step]] {
             let chunk = artifactChunk(samples)
-            try expect(policy.shouldSkipDecoding(chunk, configuration: enabled))
-            try expect(!policy.shouldSkipDecoding(chunk, configuration: .disabled))
+            try expect(policy.shouldSkipDecoding(chunk, configuration: enabled), "digital silence was not skipped")
+            try expect(!policy.shouldSkipDecoding(chunk, configuration: .disabled), "disabled guard skipped decoding")
         }
         for samples: [Float] in [[], [0.001], [0, step * 2], [0, .nan], [0, .infinity], [0, 0.1]] {
-            try expect(!policy.shouldSkipDecoding(artifactChunk(samples), configuration: enabled))
+            try expect(
+                !policy.shouldSkipDecoding(artifactChunk(samples), configuration: enabled),
+                "non-silent or invalid PCM was skipped")
         }
         try expect(
             !policy.shouldSkipDecoding(
-                AudioChunk(samples: [0], sampleRate: 0, boundaryReason: .stopped), configuration: enabled))
+                AudioChunk(samples: [0], sampleRate: 0, boundaryReason: .stopped), configuration: enabled),
+            "invalid sample rate was treated as silence")
     },
     CheckCase(name: "Independent offline fragments preserve real speech before merging") {
         let policy = RecognitionHallucinationGuard()

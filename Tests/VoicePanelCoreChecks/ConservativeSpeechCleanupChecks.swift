@@ -311,11 +311,13 @@ let conservativeSpeechCleanupChecks: [CheckCase] = [
         for text in ["", " ", "5 м", "Эм, Qwen", "новая строка", "\"эм\""] {
             try expect(!cleanup.isFillerOnly(text), text)
         }
-        try expect(!ConservativeSpeechCleanup().isFillerOnly("Эм."))
+        try expect(!ConservativeSpeechCleanup().isFillerOnly("Эм."), "disabled cleanup classified speech as filler")
         let en = ConservativeSpeechCleanup(removesFillers: true, languageCode: "en")
-        try expect(en.isFillerOnly("Um, uh..."))
-        try expect(!en.isFillerOnly("UM"))
-        try expect(!ConservativeSpeechCleanup(removesFillers: true, languageCode: "auto").isFillerOnly("um"))
+        try expect(en.isFillerOnly("Um, uh..."), "English filler-only speech was not detected")
+        try expect(!en.isFillerOnly("UM"), "uppercase acronym was classified as filler")
+        try expect(
+            !ConservativeSpeechCleanup(removesFillers: true, languageCode: "auto").isFillerOnly("um"),
+            "ambiguous Latin word was classified as filler in auto mode")
     },
     CheckCase(name: "Opt-in spoken boundary line breaks survive output normalization") {
         try expectEqual(ConservativeSpeechCleanup.deliveryText("\nHello\n\n", preservesLineBreaks: true), "\nHello\n\n")
