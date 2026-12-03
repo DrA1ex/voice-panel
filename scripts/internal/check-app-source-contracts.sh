@@ -457,12 +457,8 @@ grep -Fq 'beginModelLoad' "$DIAGNOSTIC_FILE" \
     || fail "model-load crash breadcrumbs are missing"
 grep -Fq 'Open Logs Folder' "$APP_DELEGATE_FILE" \
     || fail "the menu must expose the diagnostics folder"
-grep -Fq 'StatusMenuAdvancedItemsPolicy.shouldShow' "$APP_DELEGATE_FILE" \
-    || fail "advanced menu actions must be gated by the Option modifier"
-grep -Fq 'advancedMenuSeparator.isHidden = true' "$APP_DELEGATE_FILE" \
-    || fail "advanced menu actions must start hidden"
-grep -Fq 'func menuDidClose(_ menu: NSMenu)' "$APP_DELEGATE_FILE" \
-    || fail "advanced menu actions must return to hidden state after the menu closes"
+# Option-menu visibility and lifecycle are covered by the policy checks and the
+# real status-menu UI scenario, not by matching implementation details.
 grep -Fq -- '--safe-mode' "$APP_DELEGATE_FILE" \
     || fail "safe startup must be supported after native model crashes"
 [[ -x "$ROOT_DIR/scripts/run-safe.sh" ]] \
