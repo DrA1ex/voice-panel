@@ -20,24 +20,6 @@ public enum LocalOutputScriptRunner {
         }
     }
 
-    /// Bounded stdin/stdout transport for an application-owned helper. The caller
-    /// owns authorization and output validation; no shell is involved.
-    public static func runProcess(
-        input: String, executablePath: String, arguments: [String], timeoutMilliseconds: Int,
-        isCancelled: () -> Bool = { false }
-    ) -> CustomOutputTransformation.Execution {
-        var configuration = CustomOutputTransformation.Configuration()
-        configuration.executablePath = executablePath
-        configuration.arguments = arguments
-        configuration.timeoutMilliseconds = timeoutMilliseconds
-        guard configuration.hasValidExecutableCommand, !input.isEmpty,
-            input.utf8.count <= CustomOutputTransformation.maximumBytes, !input.contains("\0"),
-            (100...30_000).contains(timeoutMilliseconds)
-        else { return .failed }
-        guard !isCancelled() else { return .cancelled }
-        return execute(original: input, configuration: configuration, isCancelled: isCancelled)
-    }
-
     private static func execute(
         original: String,
         configuration: CustomOutputTransformation.Configuration,

@@ -92,50 +92,88 @@ let textNaturalizationChecks: [CheckCase] = [
         configuration.enabled = false
         try checkNaturalization(original, "Run the tests.", .skipped, configuration: configuration)
     },
-    CheckCase(name: "Naturalization helper transport accepts only complete successful stdout") {
-        let input = "Well, let's check Qwen 12.5."
-        let candidate = "Let's check Qwen 12.5."
-        let configuration = naturalizationConfiguration()
-        let prompt = TextNaturalization.prompt(original: input, configuration: configuration) ?? ""
-        let result = LocalOutputScriptRunner.runProcess(
-            input: prompt, executablePath: "/bin/sh",
-            arguments: ["-c", "cat >/dev/null; printf '%s' \"$1\"", "helper", candidate],
-            timeoutMilliseconds: 2_000
-        )
-        guard case .success(let output) = result else {
-            throw CheckFailure(description: "Complete helper result was not received")
-        }
-        try expectEqual(output, Data(candidate.utf8))
-        try expectEqual(
-            TextNaturalization.evaluate(original: input, configuration: configuration, response: output).outcome,
-            .applied
-        )
-
-        let partial = LocalOutputScriptRunner.runProcess(
-            input: prompt, executablePath: "/bin/sh",
-            arguments: ["-c", "cat >/dev/null; printf '%s' \"$1\"; exit 1", "helper", candidate],
-            timeoutMilliseconds: 2_000
-        )
-        guard case .failed = partial else {
-            throw CheckFailure(description: "Nonzero helper exit was accepted")
+    CheckCase(name: "Naturalization idle policy deadlines restart after each completed request") {
+        let first = ContinuousClock.now
+        let second = first.advanced(by: .seconds(10))
+        try expectEqual(NaturalizationUnloadPolicy.recommended, .after1Minute)
+        try expectEqual(NaturalizationUnloadPolicy.never.deadline(after: first), nil)
+        for (policy, seconds) in [
+            (NaturalizationUnloadPolicy.after15Seconds, 15),
+            (.after1Minute, 60),
+            (.after30Minutes, 1800),
+        ] {
+            try expectEqual(policy.deadline(after: first), first.advanced(by: .seconds(seconds)))
+            try expectEqual(policy.deadline(after: second), second.advanced(by: .seconds(seconds)))
+            try expectEqual(NaturalizationUnloadPolicy(rawValue: policy.rawValue), policy)
         }
     },
-    CheckCase(name: "Naturalization helper transport stops on deadline or cancellation") {
-        let input = "test prompt"
-        let timeout = LocalOutputScriptRunner.runProcess(
-            input: input, executablePath: "/bin/sh", arguments: ["-c", "sleep 5"], timeoutMilliseconds: 200
-        )
+    CheckCase(name: "Naturalization helper stays resident and restarts after unload") {
+        let script = """
+            binmode STDIN; binmode STDOUT; $| = 1;
+            my $counter = 0;
+            while (read(STDIN, my $header, 4) == 4) {
+                my $length = unpack("N", $header);
+                my $body = "";
+                while (length($body) < $length) {
+                    my $n = read(STDIN, my $part, $length - length($body));
+                    exit 1 unless $n;
+                    $body .= $part;
+                }
+                my $response = ++$counter . ":" . $body;
+                print pack("N", length($response)), $response;
+            }
+            """
+        func makeHelper() throws -> NaturalizationHelperProcess {
+            try NaturalizationHelperProcess(executablePath: "/usr/bin/perl", arguments: ["-e", script])
+        }
+        func expectResponse(_ process: NaturalizationHelperProcess, _ input: String, _ expected: String) throws {
+            let result = process.request(input, deadline: .now.advanced(by: .seconds(2)))
+            guard case .success(let output) = result else {
+                throw CheckFailure(description: "Complete helper response was not received")
+            }
+            try expectEqual(String(data: output, encoding: .utf8), expected)
+        }
+
+        let helper = try makeHelper()
+        try expectResponse(helper, "one", "1:one")
+        try expectResponse(helper, "two", "2:two")
+        helper.unload()
+        guard case .failed = helper.request("three", deadline: .now.advanced(by: .seconds(2))) else {
+            throw CheckFailure(description: "Unloaded helper accepted a request")
+        }
+
+        let replacement = try makeHelper()
+        try expectResponse(replacement, "three", "1:three")
+        replacement.unload()
+    },
+    CheckCase(name: "Naturalization helper rejects incomplete and oversized frames") {
+        for script in [
+            "print pack('N', 12), 'partial'; exit 1;",
+            "print pack('N', 8193); sleep 5;",
+        ] {
+            let helper = try NaturalizationHelperProcess(executablePath: "/usr/bin/perl", arguments: ["-e", script])
+            let result = helper.request("prompt", deadline: .now.advanced(by: .seconds(2)))
+            guard case .failed = result else {
+                throw CheckFailure(description: "Invalid helper frame accepted")
+            }
+        }
+    },
+    CheckCase(name: "Naturalization helper stops on deadline or cancellation") {
+        let helper = try NaturalizationHelperProcess(executablePath: "/bin/sh", arguments: ["-c", "sleep 5"])
+        let timeout = helper.request("prompt", deadline: .now.advanced(by: .milliseconds(200)))
         guard case .timedOut = timeout else {
             throw CheckFailure(description: "Helper did not time out")
         }
+        let other = try NaturalizationHelperProcess(executablePath: "/bin/sh", arguments: ["-c", "sleep 5"])
         let start = ContinuousClock.now
-        let cancelled = LocalOutputScriptRunner.runProcess(
-            input: input, executablePath: "/bin/sh", arguments: ["-c", "sleep 5"], timeoutMilliseconds: 2_000
-        ) {
+        let cancelled = other.request("prompt", deadline: .now.advanced(by: .seconds(2))) {
             start.duration(to: .now) >= .milliseconds(50)
         }
         guard case .cancelled = cancelled else {
             throw CheckFailure(description: "Helper was not cancelled")
+        }
+        guard case .failed = other.request("prompt", deadline: .now.advanced(by: .seconds(2))) else {
+            throw CheckFailure(description: "Cancelled helper retained its process")
         }
     },
 ]

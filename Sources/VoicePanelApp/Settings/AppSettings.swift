@@ -416,6 +416,7 @@ final class AppSettings: ObservableObject {
         static let spokenFormattingEnabled = "spokenFormattingEnabledV1"
         static let textNaturalizationEnabled = "textNaturalizationEnabledV1"
         static let textNaturalizationModel = "textNaturalizationModelV1"
+        static let textNaturalizationUnloadPolicy = "textNaturalizationUnloadPolicyV1"
         static let outputScriptEnabled = "outputScriptEnabledV1"
         static let outputScriptPath = "outputScriptPathV1"
         static let outputScriptArguments = "outputScriptArgumentsV1"
@@ -801,6 +802,10 @@ final class AppSettings: ObservableObject {
             if oldValue != textNaturalizationModel { textNaturalizationEnabled = false }
             defaults.set(textNaturalizationModel.rawValue, forKey: Key.textNaturalizationModel)
         }
+    }
+
+    @Published var textNaturalizationUnloadPolicy: NaturalizationUnloadPolicy {
+        didSet { defaults.set(textNaturalizationUnloadPolicy.rawValue, forKey: Key.textNaturalizationUnloadPolicy) }
     }
 
     var textNaturalizationConfiguration: TextNaturalization.Configuration {
@@ -1300,6 +1305,9 @@ final class AppSettings: ObservableObject {
         textNaturalizationModel =
             NaturalizationModel(rawValue: defaults.string(forKey: Key.textNaturalizationModel) ?? "")
             ?? TextNaturalization.defaultModel
+        textNaturalizationUnloadPolicy =
+            NaturalizationUnloadPolicy(rawValue: defaults.string(forKey: Key.textNaturalizationUnloadPolicy) ?? "")
+            ?? .recommended
         outputScriptEnabled = defaults.object(forKey: Key.outputScriptEnabled) as? Bool ?? false
         outputScriptPath = defaults.string(forKey: Key.outputScriptPath) ?? ""
         outputScriptArguments = defaults.string(forKey: Key.outputScriptArguments) ?? ""

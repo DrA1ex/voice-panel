@@ -2392,6 +2392,14 @@ struct SettingsView: View {
             }
             Toggle("Naturalize completed dictations", isOn: $settings.textNaturalizationEnabled)
                 .disabled(!settings.textNaturalizationEnabled && !installed)
+            Picker("Unload model when idle", selection: $settings.textNaturalizationUnloadPolicy) {
+                ForEach(NaturalizationUnloadPolicy.allCases) { policy in
+                    Text(policy.title).tag(policy)
+                }
+            }
+            Text("Measured from the end of the last model request. Never keeps the selected model in memory.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
             Text(
                 "Runs entirely on this Mac with the bundled llama.cpp runtime. "
                     + "Changed text requires review; errors keep the original. Timeout: 8 seconds. "

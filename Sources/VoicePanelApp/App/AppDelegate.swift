@@ -241,6 +241,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        coordinator?.unloadNaturalizationModel()
         coordinator?.closeLingeringMicrophone()
         if state.phase == .result || state.phase == .failed {
             coordinator?.dismissResult()

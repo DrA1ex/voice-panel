@@ -45,6 +45,7 @@ final class TranscriptionCoordinator {
     var onHideFullTranscript: (() -> Void)?
 
     private let dictationDelivery = DictationDeliveryService()
+    private let textNaturalizer = LocalTextNaturalizer()
     private(set) var dictationTarget: DictationTarget?
     private var lastDictation = ""
     private var applicationSession = ApplicationDictationSession<AppSettings.DictationSessionConfiguration>()
@@ -198,6 +199,22 @@ final class TranscriptionCoordinator {
                 if !enabled { self?.state.clearVocabularyLearning() }
             }
             .store(in: &cancellables)
+        settings.$textNaturalizationUnloadPolicy
+            .sink { [weak self] policy in self?.textNaturalizer.setUnloadPolicy(policy) }
+            .store(in: &cancellables)
+        settings.$textNaturalizationEnabled.dropFirst()
+            .sink { [weak self] enabled in
+                if !enabled { self?.textNaturalizer.unload() }
+            }
+            .store(in: &cancellables)
+        settings.$textNaturalizationModel.dropFirst()
+            .sink { [weak self] _ in self?.textNaturalizer.unload() }
+            .store(in: &cancellables)
+        settings.$outputScriptEnabled.dropFirst()
+            .sink { [weak self] enabled in
+                if enabled { self?.textNaturalizer.unload() }
+            }
+            .store(in: &cancellables)
         settings.$voiceProcessingEnabled.dropFirst()
             .sink { [weak self] _ in
                 self?.audioCapture.closeLingeringMicrophone()
@@ -223,6 +240,10 @@ final class TranscriptionCoordinator {
             .sink { [weak self] _ in self?.audioCapture.closeLingeringMicrophone() }
             .store(in: &cancellables)
         observeRuntimePreparation()
+    }
+
+    func unloadNaturalizationModel() {
+        textNaturalizer.unload()
     }
 
     func closeLingeringMicrophone() {
@@ -2773,7 +2794,7 @@ final class TranscriptionCoordinator {
                 self.state.statusMessage = "Naturalizing transcript…"
                 let input = finalText
                 let worker = Task {
-                    await LocalTextNaturalizer.run(original: input, configuration: naturalizationConfiguration)
+                    await self.textNaturalizer.run(original: input, configuration: naturalizationConfiguration)
                 }
                 let revocation = self.settings.$textNaturalizationEnabled.sink { enabled in
                     if !enabled { worker.cancel() }
