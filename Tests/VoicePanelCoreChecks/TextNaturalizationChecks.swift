@@ -149,7 +149,7 @@ let textNaturalizationChecks: [CheckCase] = [
     CheckCase(name: "Naturalization helper rejects incomplete and oversized frames") {
         for script in [
             "print pack('N', 12), 'partial'; exit 1;",
-            "print pack('N', 8193); sleep 5;",
+            "$| = 1; print pack('N', 8193); sleep 5;",
         ] {
             let helper = try NaturalizationHelperProcess(executablePath: "/usr/bin/perl", arguments: ["-e", script])
             let result = helper.request("prompt", deadline: .now.advanced(by: .seconds(2)))
