@@ -2342,7 +2342,8 @@ struct SettingsView: View {
         Section("Speech Cleanup") {
             Toggle("Remove hesitations and filler phrases", isOn: $settings.removeSpeechFillersEnabled)
             Text(
-                "Removes English hesitation sounds in English mode, and Russian sounds, contextual filler phrases and long verbal stutters in Russian or Automatic mode."
+                "Removes English hesitation sounds in English mode, and Russian sounds, contextual filler phrases "
+                    + "and long verbal stutters in Russian or Automatic mode."
             )
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -5270,13 +5271,15 @@ private struct PerformancePipelineComparisonSheet: View {
                 title: "A · \(left.run.target.profile)",
                 run: left.run,
                 tokens: comparison.left,
-                highlight: .red
+                highlight: .red,
+                accessibilityIdentifier: "performance.comparison.transcript-a"
             )
             transcriptColumn(
                 title: "B · \(right.run.target.profile)",
                 run: right.run,
                 tokens: comparison.right,
-                highlight: .green
+                highlight: .green,
+                accessibilityIdentifier: "performance.comparison.transcript-b"
             )
         }
         .frame(minHeight: 180, idealHeight: 220)
@@ -5287,7 +5290,8 @@ private struct PerformancePipelineComparisonSheet: View {
         title: String,
         run: RecognitionValidationRun,
         tokens: [TranscriptComparison.Token],
-        highlight: Color
+        highlight: Color,
+        accessibilityIdentifier: String
     ) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
@@ -5297,7 +5301,9 @@ private struct PerformancePipelineComparisonSheet: View {
                 .foregroundStyle(.secondary)
             Text(String(format: "%.2f s · RTF %.2f", run.processingDuration, run.realTimeFactor))
                 .font(.caption.monospacedDigit())
-            if let accuracy = RecognitionTranscriptScorer.score(reference: referenceTranscript, hypothesis: run.transcript) {
+            if let accuracy = RecognitionTranscriptScorer.score(
+                reference: referenceTranscript, hypothesis: run.transcript
+            ) {
                 Text(
                     String(
                         format: "WER %.1f%% · CER %.1f%%",
@@ -5307,6 +5313,7 @@ private struct PerformancePipelineComparisonSheet: View {
                 .font(.caption.monospacedDigit())
             }
             Text(attributedTranscript(tokens, highlight: highlight))
+                .accessibilityIdentifier(accessibilityIdentifier)
                 .font(.body)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
                 .textSelection(.enabled)

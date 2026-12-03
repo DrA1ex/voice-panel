@@ -343,9 +343,9 @@ struct HistoryView: View {
                                 Text(copiedID == record.id ? "Copied" : "Copy")
                             }
                         }
-                        .accessibilityLabel(copiedID == record.id ? "Copied" : "Copy")
                     }
                     .buttonStyle(.borderedProminent)
+                    .accessibilityLabel(copiedID == record.id ? "Copied" : "Copy")
                     .accessibilityIdentifier("history-window.copy")
                     .keyboardShortcut(.defaultAction)
                 }

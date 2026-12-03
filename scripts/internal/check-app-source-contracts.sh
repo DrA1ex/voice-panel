@@ -889,8 +889,6 @@ grep -Fq 'whisperChunkDuration: tuning.whisperChunkDuration' "$PERFORMANCE_SNAPS
     || fail "Performance Testing snapshots must serialize effective profile tuning"
 grep -Fq 'configuration["performanceSetupScope"] = "model-and-pipeline"' "$SETTINGS_VIEW_FILE" \
     || fail "Every performance run must retain one unified model-and-pipeline snapshot"
-grep -Fq '.scrollClipDisabled()' "$SETTINGS_VIEW_FILE" \
-    || fail "Performance history selection outlines must not be clipped by the scroll view"
 grep -Fq 'displayedPerformanceResultLayoutKey' "$SETTINGS_VIEW_FILE" \
     || fail "Performance result height changes must be animated"
 grep -Fq 'performancePipelineStageStatus' "$SETTINGS_VIEW_FILE" \

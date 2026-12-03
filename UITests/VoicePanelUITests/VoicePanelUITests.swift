@@ -252,7 +252,12 @@ final class VoicePanelUITests: XCTestCase {
         XCTAssertTrue(existsOrWait(diff, timeout: 3))
         XCTAssertFalse(element(identifier: "performance.vad-comparison.timeline-a").exists)
         XCTAssertFalse(element(identifier: "performance.vad-comparison.timeline-b").exists)
-        XCTAssertTrue(element(identifier: "performance.transcript-comparison").exists)
+        let left = element(identifier: "performance.comparison.transcript-a")
+        let right = element(identifier: "performance.comparison.transcript-b")
+        XCTAssertTrue(existsOrWait(left, timeout: 2))
+        XCTAssertTrue(existsOrWait(right, timeout: 2))
+        XCTAssertTrue(left.accessibilityText.contains("the benchmark shows"))
+        XCTAssertTrue(right.accessibilityText.contains("the benchmark now shows"))
         settingsWindow.buttons["Done"].click()
         XCTAssertTrue(waitForDisappearance(diff, timeout: 3))
     }

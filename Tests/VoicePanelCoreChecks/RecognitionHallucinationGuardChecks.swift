@@ -6,12 +6,15 @@ let recognitionHallucinationGuardChecks: [CheckCase] = [
         let policy = RecognitionHallucinationGuard()
         let enabled = RecognitionHallucinationGuard.Configuration(isEnabled: true)
         let samples = Array(repeating: Float(0.001), count: 300)
-        let silent = AudioChunk(samples: samples, sampleRate: 100, boundaryReason: .stopped, speechEvidenceAnalyzed: true)
+        let silent = AudioChunk(
+            samples: samples, sampleRate: 100, boundaryReason: .stopped, speechEvidenceAnalyzed: true
+        )
         let voiced = AudioChunk(
             samples: samples, sampleRate: 100, boundaryReason: .stopped,
             speechRange: 100..<180, speechEvidenceAnalyzed: true
         )
-        try expect(policy.shouldSkipDecoding(silent, configuration: enabled), "confirmed quiet microphone noise decoded")
+        try expect(
+            policy.shouldSkipDecoding(silent, configuration: enabled), "confirmed quiet microphone noise decoded")
         try expect(!policy.shouldSkipDecoding(voiced, configuration: enabled), "quiet speech was skipped")
         try expect(!policy.shouldSkipDecoding(artifactChunk(samples), configuration: enabled), "unknown VAD skipped")
         try expect(!policy.shouldSkipDecoding(silent, configuration: .disabled), "disabled guard skipped decoding")
@@ -29,20 +32,24 @@ let recognitionHallucinationGuardChecks: [CheckCase] = [
             samples: samples, sampleRate: 100, boundaryReason: .stopped,
             speechRange: 0..<100, speechEvidenceAnalyzed: true
         )
-        try expectEqual(policy.filteringLowSignalArtifacts(from: result, chunk: chunk, configuration: enabled).text, real.text)
+        try expectEqual(
+            policy.filteringLowSignalArtifacts(from: result, chunk: chunk, configuration: enabled).text, real.text)
         let spoken = AudioChunk(
             samples: samples, sampleRate: 100, boundaryReason: .stopped,
             speechRange: 0..<350, speechEvidenceAnalyzed: true
         )
         try expectEqual(policy.filteringLowSignalArtifacts(from: result, chunk: spoken, configuration: enabled), result)
         try expectEqual(
-            policy.filteringLowSignalArtifacts(from: result, chunk: artifactChunk(samples), configuration: enabled), result)
-        try expectEqual(policy.filteringLowSignalArtifacts(from: result, chunk: chunk, configuration: .disabled), result)
+            policy.filteringLowSignalArtifacts(
+                from: result, chunk: artifactChunk(samples), configuration: enabled), result)
+        try expectEqual(
+            policy.filteringLowSignalArtifacts(from: result, chunk: chunk, configuration: .disabled), result)
         var quiet = Array(repeating: Float(0.001), count: 300)
         quiet[40] = 0.2
         let click = AudioChunk(samples: quiet, sampleRate: 100, boundaryReason: .stopped, speechEvidenceAnalyzed: true)
         try expectEqual(policy.filteringIndependentText("Thank you.", chunk: click, configuration: enabled), "")
-        try expectEqual(policy.filteringIndependentText("Thank you.", chunk: artifactChunk(quiet), configuration: enabled), "Thank you.")
+        try expectEqual(
+            policy.filteringIndependentText("Thank you.", chunk: artifactChunk(quiet), configuration: enabled), "Thank you.")
     },
     CheckCase(name: "Digital silence skips decoding only when enabled and unambiguously silent") {
         let policy = RecognitionHallucinationGuard()

@@ -2181,6 +2181,7 @@ extension Duration {
             latestSettings.voiceActivityDetectionMode = .hybrid
             latestSettings.voiceEndSilenceDuration = 0.70
 
+            let mode: PerformanceTestMode = modelBenchmarkOnly ? .modelBenchmark : .pipelineValidation
             let olderSnapshot = olderSettings.encodedPerformanceConfigurationSnapshot() ?? ""
             let latestSnapshot = latestSettings.encodedPerformanceConfigurationSnapshot() ?? ""
             let olderRun = RecognitionValidationRun(
@@ -2193,7 +2194,7 @@ extension Duration {
                     profile: olderSettings.recognitionProfile.title,
                     language: "English",
                     configuration: [
-                        "performanceTestMode": (modelBenchmarkOnly ? PerformanceTestMode.modelBenchmark : .pipelineValidation).rawValue,
+                        "performanceTestMode": mode.rawValue,
                         "performanceSetupSnapshot": olderSnapshot,
                         "pipeline.strategy": "Phrase segmentation",
                         "whisper.reusePreviousChunkContext": "false",
@@ -2214,7 +2215,7 @@ extension Duration {
                     profile: latestSettings.recognitionProfile.title,
                     language: "English",
                     configuration: [
-                        "performanceTestMode": (modelBenchmarkOnly ? PerformanceTestMode.modelBenchmark : .pipelineValidation).rawValue,
+                        "performanceTestMode": mode.rawValue,
                         "performanceSetupSnapshot": latestSnapshot,
                         "pipeline.strategy": "Phrase segmentation",
                         "whisper.reusePreviousChunkContext": "true",
@@ -2239,11 +2240,14 @@ extension Duration {
             runs = [olderRun, latestRun]
             pipelineVisualization = modelBenchmarkOnly ? nil : visualization
             pipelineSummary = modelBenchmarkOnly ? nil : summary
-            pipelineVisualizations = modelBenchmarkOnly ? [:] : [
-                olderRun.id: visualization,
-                latestRun.id: visualization,
-            ]
-            status = "Pipeline validation complete"
+            pipelineVisualizations =
+                modelBenchmarkOnly
+                ? [:]
+                : [
+                    olderRun.id: visualization,
+                    latestRun.id: visualization,
+                ]
+            status = modelBenchmarkOnly ? "Benchmark complete" : "Pipeline validation complete"
             isRunning = false
             isRecordingSample = false
             showsDeterminateProgress = false
