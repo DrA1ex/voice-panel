@@ -3753,15 +3753,13 @@ struct SettingsView: View {
                 .textFieldStyle(.roundedBorder)
                 .accessibilityIdentifier("workflow.application-bundle-id")
                 .onSubmit { addApplicationProfile(newApplicationBundleIdentifier) }
-            HStack {
-                Button("Add") { addApplicationProfile(newApplicationBundleIdentifier) }
-                    .buttonStyle(.bordered)
-                    .disabled(newApplicationBundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .accessibilityIdentifier("workflow.application-add")
-                Button("Choose Application…", action: chooseApplicationProfile)
-                    .buttonStyle(.bordered)
-                    .accessibilityIdentifier("workflow.application-choose")
-            }
+            Button("Add") { addApplicationProfile(newApplicationBundleIdentifier) }
+                .buttonStyle(.bordered)
+                .disabled(newApplicationBundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .accessibilityIdentifier("workflow.application-add")
+            Button("Choose Application…", action: chooseApplicationProfile)
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("workflow.application-choose")
             if settings.applicationDictationProfiles.isEmpty {
                 Text("Choose an application or enter its bundle ID to create a profile.")
                     .font(.caption)
@@ -3836,6 +3834,7 @@ struct SettingsView: View {
                     Text("Unavailable (uses global)").tag(Optional(key))
                 }
             }
+            .accessibilityIdentifier("workflow.application-recognition-profile.\(identifier)")
             Picker("Hot-key completion", selection: profile.hotKeyCompletion) {
                 Text("Global").tag(String?.none)
                 ForEach(AppSettings.HotKeyCompletionBehavior.allCases) { item in

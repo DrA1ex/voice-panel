@@ -184,7 +184,6 @@ checks = {
     "hidden Option-menu items are not treated as an open normal menu": (
         'XCTAssertFalse(app.menuItems["Open Logs Folder"].isHittable)' in ui_tests
         and 'XCTAssertFalse(app.menuItems["Open Logs Folder"].exists)' not in ui_tests
-        and 'The advanced status menu did not close after Escape.' in ui_tests
     ),
     "transcript scenario closes the actual transcript window": (
         'transcriptWindow.buttons[XCUIIdentifierCloseWindow]' in ui_tests

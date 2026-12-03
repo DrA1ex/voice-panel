@@ -105,15 +105,41 @@ final class VoicePanelUITests: XCTestCase {
             releaseTail.click()
             XCTAssertTrue(reveal(identifier: "workflow.release-tail-controls").exists)
 
+            let identifier = "com.apple.TextEdit"
             let bundleID = reveal(identifier: "workflow.application-bundle-id", requireHittable: true)
-            XCTAssertTrue(bundleID.isEnabled)
+            XCTAssertTrue(bundleID.isEnabled && bundleID.isHittable)
             bundleID.click()
-            bundleID.typeText("com.apple.TextEdit")
+            bundleID.typeKey("a", modifierFlags: .command)
+            bundleID.typeText(identifier)
+            XCTAssertEqual(bundleID.value as? String, identifier, "The bundle ID field did not receive the intended text.")
             let addProfile = reveal(identifier: "workflow.application-add", requireHittable: true)
-            XCTAssertTrue(addProfile.isEnabled)
+            XCTAssertTrue(addProfile.isEnabled && addProfile.isHittable)
             addProfile.click()
-            let removeProfile = reveal(identifier: "workflow.application-remove.com.apple.TextEdit", maxScrolls: 4)
+
+            let removeID = "workflow.application-remove.\(identifier)"
+            let removeProfile = reveal(identifier: removeID, maxScrolls: 4, requireHittable: true)
             XCTAssertTrue(removeProfile.exists, "Adding a profile must create an editable row")
+            let picker = reveal(
+                identifier: "workflow.application-recognition-profile.\(identifier)",
+                maxScrolls: 4,
+                requireHittable: true
+            )
+            XCTAssertTrue(picker.isEnabled && picker.isHittable, "The new application's recognition profile is not editable.")
+            picker.click()
+            let quality = app.menuItems["Quality"]
+            XCTAssertTrue(existsOrWait(quality, timeout: 2))
+            quality.click()
+            XCTAssertTrue(
+                waitUntil(timeout: 2) { picker.accessibilityText.contains("quality") },
+                "The per-application profile selection did not change."
+            )
+            // Editing may scroll the top of the row out of view. Search upward
+            // before removing rather than clicking a non-visible accessibility node.
+            for _ in 0..<4 {
+                if removeProfile.exists && removeProfile.isHittable { break }
+                if !scrollPageContainer(byDeltaY: 420) { break }
+            }
+            XCTAssertTrue(removeProfile.isHittable)
             removeProfile.click()
             XCTAssertTrue(waitForDisappearance(removeProfile, timeout: 2))
 
@@ -223,12 +249,17 @@ final class VoicePanelUITests: XCTestCase {
                 "The visible benchmark configuration section did not expose a stable anchor."
             )
             XCTAssertTrue(existsOrWait(modePicker, timeout: 3))
+            let sidebar = element(identifier: "performance.sample-sidebar")
+            let configurationPanel = element(identifier: "performance.configuration-panel")
+            XCTAssertTrue(existsOrWait(sidebar, timeout: 3))
+            XCTAssertTrue(existsOrWait(configurationPanel, timeout: 3))
+            let left = sidebar.frame
+            let right = configurationPanel.frame
+            // The independently scrolling columns must be beside one another.
+            // A particular control in either column need not share a vertical band.
+            XCTAssertLessThanOrEqual(left.maxX, right.minX + 1)
+            XCTAssertGreaterThan(min(left.maxY, right.maxY) - max(left.minY, right.minY), 0)
             XCTAssertLessThan(resultCard.frame.maxX, configurationAnchor.frame.minX)
-            XCTAssertGreaterThan(
-                min(resultCard.frame.maxY, configurationAnchor.frame.maxY)
-                    - max(resultCard.frame.minY, configurationAnchor.frame.minY),
-                0
-            )
             XCTAssertLessThanOrEqual(configurationAnchor.frame.maxX, settingsWindow.frame.maxX + 1)
         }
 
@@ -443,13 +474,12 @@ final class VoicePanelUITests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 2) { self.app.menuItems["Open Logs Folder"].isHittable })
         XCTAssertTrue(app.menuItems["Reset Settings and Quit…"].isHittable)
         app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
-        XCTAssertTrue(
-            waitUntil(timeout: 1) { !self.app.menuItems["Reset Settings and Quit…"].isHittable },
-            "The advanced status menu did not close after Escape."
-        )
 
+        // AppKit can leave stale AX menu nodes after tracking ends. Reopen
+        // normally, then verify the visible menu no longer has advanced actions.
         openStatusMenu()
         XCTAssertFalse(app.menuItems["Open Logs Folder"].isHittable)
+        XCTAssertFalse(app.menuItems["Reset Settings and Quit…"].isHittable)
         let settingsItem = app.menuItems["Settings…"]
         XCTAssertTrue(existsOrWait(settingsItem, timeout: 2))
         settingsItem.click()
@@ -725,17 +755,20 @@ final class VoicePanelUITests: XCTestCase {
         if currentPageID == "performance" {
             return scrollPerformanceConfigurationDown()
         }
+        return scrollPageContainer(byDeltaY: -420)
+    }
 
+    private func scrollPageContainer(byDeltaY deltaY: CGFloat) -> Bool {
         for identifier in ["settings.form.\(currentPageID)", "settings.page.\(currentPageID)"] {
             let typedContainer = settingsWindow.scrollViews[identifier]
             if typedContainer.exists && typedContainer.isHittable {
-                typedContainer.scroll(byDeltaX: 0, deltaY: -420)
+                typedContainer.scroll(byDeltaX: 0, deltaY: deltaY)
                 return true
             }
 
             let genericContainer = element(identifier: identifier)
             if genericContainer.exists && genericContainer.isHittable {
-                genericContainer.scroll(byDeltaX: 0, deltaY: -420)
+                genericContainer.scroll(byDeltaX: 0, deltaY: deltaY)
                 return true
             }
         }
