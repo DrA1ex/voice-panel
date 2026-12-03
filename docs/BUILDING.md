@@ -74,3 +74,7 @@ installed at runtime and are not bundled in the app.
 Check [Troubleshooting](TROUBLESHOOTING.md) for stale SwiftPM artifacts,
 framework checksum failures, and missing modules. Use `./scripts/clean.sh` when
 you intentionally want to remove generated build output.
+
+## Native naturalization helper
+
+The app bundle builder also builds the isolated llama.cpp helper. Install CMake and Git on the build Mac (for example via Homebrew); the first build fetches the pinned llama.cpp source. `scripts/internal/build-naturalizer.sh arm64` or `x86_64` builds it with the macOS 14 deployment target. The helper links llama.cpp and ggml statically to avoid collisions with the existing Whisper framework; the bundled Metal source is embedded. The helper is signed before the outer bundle. No model is downloaded during compilation. Bare SwiftPM executables without the bundled helper fall back to the original transcript.

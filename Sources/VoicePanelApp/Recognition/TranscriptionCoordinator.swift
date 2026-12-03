@@ -45,6 +45,7 @@ final class TranscriptionCoordinator {
     var onHideFullTranscript: (() -> Void)?
 
     private let dictationDelivery = DictationDeliveryService()
+    private let textNaturalizer = LocalTextNaturalizer()
     private(set) var dictationTarget: DictationTarget?
     private var lastDictation = ""
     private var applicationSession = ApplicationDictationSession<AppSettings.DictationSessionConfiguration>()
@@ -198,6 +199,22 @@ final class TranscriptionCoordinator {
                 if !enabled { self?.state.clearVocabularyLearning() }
             }
             .store(in: &cancellables)
+        settings.$textNaturalizationUnloadPolicy
+            .sink { [weak self] policy in self?.textNaturalizer.setUnloadPolicy(policy) }
+            .store(in: &cancellables)
+        settings.$textNaturalizationEnabled.dropFirst()
+            .sink { [weak self] enabled in
+                if !enabled { self?.textNaturalizer.unload() }
+            }
+            .store(in: &cancellables)
+        settings.$textNaturalizationModel.dropFirst()
+            .sink { [weak self] _ in self?.textNaturalizer.unload() }
+            .store(in: &cancellables)
+        settings.$outputScriptEnabled.dropFirst()
+            .sink { [weak self] enabled in
+                if enabled { self?.textNaturalizer.unload() }
+            }
+            .store(in: &cancellables)
         settings.$voiceProcessingEnabled.dropFirst()
             .sink { [weak self] _ in
                 self?.audioCapture.closeLingeringMicrophone()
@@ -223,6 +240,10 @@ final class TranscriptionCoordinator {
             .sink { [weak self] _ in self?.audioCapture.closeLingeringMicrophone() }
             .store(in: &cancellables)
         observeRuntimePreparation()
+    }
+
+    func unloadNaturalizationModel() {
+        textNaturalizer.unload()
     }
 
     func closeLingeringMicrophone() {
@@ -2486,7 +2507,8 @@ final class TranscriptionCoordinator {
             if state.phase == .result {
                 state.completionPresentation = .interactive
                 state.statusMessage =
-                    state.preOutputScriptText == nil ? "Transcript changed · copy again" : "Review output script result"
+                    state.preOutputTransformationText == nil
+                    ? "Transcript changed · copy again" : "Review transformed transcript"
             }
             return false
         }
@@ -2522,8 +2544,8 @@ final class TranscriptionCoordinator {
                     self.currentResultText.utf8.elementsEqual(text.utf8)
                 else { return }
                 if outcome == .copied {
-                    if snapshot.preOutputScriptText != nil {
-                        self.state.acceptOutputScriptReview()
+                    if snapshot.preOutputTransformationText != nil {
+                        self.state.acceptOutputTransformationReview()
                         self.persistEditedResultIfNeeded()
                     }
                     self.state.statusMessage = "Copied"
@@ -2670,6 +2692,8 @@ final class TranscriptionCoordinator {
             applicationConfiguration?.usesRussianCorrection ?? settings.usesGigaAMRussianCorrection
         let speechCleanup = settings.conservativeSpeechCleanup
         let scriptConfiguration = settings.outputScriptConfiguration
+        let naturalizationConfiguration = settings.textNaturalizationConfiguration
+        let naturalizationEligible = importedAudioDuration == nil && !scriptConfiguration.enabled
         recognitionState.statusMessage =
             cleanupConfiguration.isEnabled
             ? "Cleaning up transcript…"
@@ -2760,7 +2784,39 @@ final class TranscriptionCoordinator {
             await recovery?.value
             await finalEngine?.cancelAndDrain()
             guard !Task.isCancelled, self.operationID == finalizationOperationID else { return }
-            var preOutputScriptText: String?
+            var preOutputTransformationText: String?
+            if naturalizationEligible, naturalizationConfiguration.enabled,
+                self.state.pendingRecognitionWork.failedChunkCount == 0,
+                self.settings.textNaturalizationConfiguration == naturalizationConfiguration,
+                !self.settings.outputScriptEnabled,
+                TextNaturalization.prompt(original: finalText, configuration: naturalizationConfiguration) != nil
+            {
+                self.state.statusMessage = "Naturalizing transcript…"
+                let input = finalText
+                let worker = Task {
+                    await self.textNaturalizer.run(original: input, configuration: naturalizationConfiguration)
+                }
+                let revocation = self.settings.$textNaturalizationEnabled.sink { enabled in
+                    if !enabled { worker.cancel() }
+                }
+                defer { revocation.cancel() }
+                let result = await withTaskCancellationHandler {
+                    await worker.value
+                } onCancel: {
+                    worker.cancel()
+                }
+                guard !Task.isCancelled,
+                    self.operationID == finalizationOperationID,
+                    self.state.phase == .finalizing
+                else { return }
+                if !worker.isCancelled, self.settings.textNaturalizationConfiguration == naturalizationConfiguration,
+                    !self.settings.outputScriptEnabled, result.outcome == .applied
+                {
+                    preOutputTransformationText = input
+                    finalText = result.text
+                }
+                self.diagnostics.info("Text naturalization completed", metadata: ["outcome": result.outcome.rawValue])
+            }
             if scriptConfiguration.enabled, !finalText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                 self.state.pendingRecognitionWork.failedChunkCount == 0,
                 self.settings.outputScriptConfiguration == scriptConfiguration
@@ -2790,7 +2846,7 @@ final class TranscriptionCoordinator {
                 if !worker.isCancelled, self.settings.outputScriptConfiguration == scriptConfiguration,
                     result.outcome == .applied, result.text != result.original
                 {
-                    preOutputScriptText = result.original
+                    preOutputTransformationText = result.original
                     finalText = result.text
                 }
                 self.diagnostics.info(
@@ -2802,7 +2858,7 @@ final class TranscriptionCoordinator {
             self.state.finalizeResult(
                 finalizedSegmentsOnly: finalizedSegmentsOnly,
                 processedText: finalText,
-                preOutputScriptText: preOutputScriptText,
+                preOutputTransformationText: preOutputTransformationText,
                 preservesSpokenLineBreaks: speechCleanup.formatsSpokenCommands
             )
             self.state.beginVocabularyLearning(
@@ -2843,9 +2899,9 @@ final class TranscriptionCoordinator {
         let completionOperation = operationID
         let hasText = !currentResultText.isEmpty
         let hasChunkFailures = state.pendingRecognitionWork.failedChunkCount > 0
-        if state.preOutputScriptText != nil {
+        if state.preOutputTransformationText != nil {
             state.completionPresentation = .interactive
-            state.statusMessage = "Review output script result"
+            state.statusMessage = "Review transformed transcript"
             onHideCompactPanel?()
             onShowFullTranscript?()
             return

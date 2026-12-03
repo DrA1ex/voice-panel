@@ -382,3 +382,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## llama.cpp and Qwen3 naturalization
+
+The optional naturalization helper statically links llama.cpp (MIT), pinned to commit `a7a98e0fffed794396b3fbad4dcdbbc184963645` (b6500) from https://github.com/ggml-org/llama.cpp. The upstream license is included in the application resources. The Qwen3 0.6B, 1.7B and 4B models (Apache-2.0) are downloaded only on request, from `unsloth/Qwen3-0.6B-GGUF`, `unsloth/Qwen3-1.7B-GGUF` and `Qwen/Qwen3-4B-GGUF` respectively. The Q4_K_M file names and SHA-256 identities are recorded in `NaturalizationModel.swift`. No model weights are distributed with the application.

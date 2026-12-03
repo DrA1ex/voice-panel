@@ -68,6 +68,17 @@ else
 fi
 SCRIPT
 
+cat > "$FAKE_BIN/cmake" <<'SCRIPT'
+#!/usr/bin/env bash
+if [[ "$1" == "--build" ]]; then
+    mkdir -p "$2/helper" "$2/_deps/llama_cpp-src"
+    printf '#!/usr/bin/env bash\nexit 0\n' > "$2/helper/voicepanel-naturalizer"
+    chmod +x "$2/helper/voicepanel-naturalizer"
+    printf 'MIT license\n' > "$2/_deps/llama_cpp-src/LICENSE"
+fi
+SCRIPT
+chmod +x "$FAKE_BIN/cmake"
+
 cat > "$FAKE_BIN/plutil" <<'SCRIPT'
 #!/usr/bin/env bash
 exit 0
@@ -118,7 +129,7 @@ printf '#!/usr/bin/env bash\nexit 0\n' > "$FAKE_SWIFT_BIN/VoicePanel"
 chmod +x "$FAKE_SWIFT_BIN/VoicePanel"
 
 EXPECTED_APP="$ROOT_DIR/.build/app/VoicePanel.app"
-BUILD_STDOUT="$(PATH="$FAKE_BIN:$PATH" XCRUN_BIN="$FAKE_BIN/xcrun" VOICEPANEL_SKIP_TOOLCHAIN_CHECK=1 "$ROOT_DIR/scripts/build-app.sh" 2>"$TMP_DIR/build.stderr")"
+BUILD_STDOUT="$(PATH="$FAKE_BIN:$PATH" XCRUN_BIN="$FAKE_BIN/xcrun" VOICEPANEL_SKIP_TOOLCHAIN_CHECK=1 VOICEPANEL_NATURALIZER_BUILD_DIR="$TMP_DIR/naturalizer" "$ROOT_DIR/scripts/build-app.sh" 2>"$TMP_DIR/build.stderr")"
 
 [[ "$BUILD_STDOUT" == "$EXPECTED_APP" ]] || {
     echo "build-app.sh stdout was not the exact application path" >&2
@@ -129,6 +140,8 @@ BUILD_STDOUT="$(PATH="$FAKE_BIN:$PATH" XCRUN_BIN="$FAKE_BIN/xcrun" VOICEPANEL_SK
     echo "build-app.sh did not assemble the application bundle" >&2
     exit 1
 }
+[[ -x "$EXPECTED_APP/Contents/MacOS/voicepanel-naturalizer" ]]
+[[ -f "$EXPECTED_APP/Contents/Resources/LICENSE-llama.cpp" ]]
 [[ -d "$EXPECTED_APP/Contents/Frameworks/whisper.framework" ]] || {
     echo "build-app.sh did not embed the required dynamic Whisper framework" >&2
     exit 1
@@ -138,7 +151,7 @@ if find "$EXPECTED_APP/Contents/Frameworks" -maxdepth 1 \( -iname '*sherpa*' -o 
     exit 1
 fi
 
-PATH="$FAKE_BIN:$PATH" XCRUN_BIN="$FAKE_BIN/xcrun" VOICEPANEL_SKIP_TOOLCHAIN_CHECK=1 "$ROOT_DIR/scripts/run-dev.sh" >/dev/null 2>"$TMP_DIR/run.stderr"
+PATH="$FAKE_BIN:$PATH" XCRUN_BIN="$FAKE_BIN/xcrun" VOICEPANEL_SKIP_TOOLCHAIN_CHECK=1 VOICEPANEL_NATURALIZER_BUILD_DIR="$TMP_DIR/naturalizer" "$ROOT_DIR/scripts/run-dev.sh" >/dev/null 2>"$TMP_DIR/run.stderr"
 [[ "$(cat "$OPEN_LOG")" == "$EXPECTED_APP" ]] || {
     echo "run-dev.sh did not pass the exact application path to open" >&2
     exit 1

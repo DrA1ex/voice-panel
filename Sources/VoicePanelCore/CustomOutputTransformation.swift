@@ -76,8 +76,7 @@ public struct CustomOutputTransformation: Sendable {
                 !output.unicodeScalars.contains(where: {
                     CharacterSet.controlCharacters.contains($0) && ![9, 10, 13].contains($0.value)
                 }),
-                protectedTokens(in: original) == protectedTokens(in: output),
-                configuration.protectedTerms.allSatisfy({ count($0, in: original) == count($0, in: output) })
+                preservesProtectedContent(original, output, terms: configuration.protectedTerms)
             else { return fallback(.rejected) }
             return Result(original: original, text: output, outcome: .applied)
         }
@@ -86,6 +85,11 @@ public struct CustomOutputTransformation: Sendable {
     public enum Execution: Sendable {
         case success(Data)
         case failed, timedOut, cancelled
+    }
+
+    static func preservesProtectedContent(_ original: String, _ candidate: String, terms: [String]) -> Bool {
+        protectedTokens(in: original) == protectedTokens(in: candidate)
+            && terms.allSatisfy { count($0, in: original) == count($0, in: candidate) }
     }
 
     private static func protectedTokens(in text: String) -> [Data] {

@@ -158,6 +158,7 @@ struct SettingsView: View {
     @State private var speechAuthorizationStatus = SFSpeechRecognizer.authorizationStatus()
     @State private var showsInstalledModels = false
     @State private var asksToDisableHistory = false
+    @StateObject private var naturalizationModels = NaturalizationModelManager.shared
     @State private var reviewedOutputScript: CustomOutputTransformation.Configuration?
     @State private var showsContextEditor = false
     @State private var showsVocabularyEditor = false
@@ -2358,7 +2359,56 @@ struct SettingsView: View {
             .font(.caption)
             .foregroundStyle(.secondary)
         }
+        textNaturalizationSection
         outputScriptSection
+    }
+
+    private var textNaturalizationSection: some View {
+        Section("LLM Text Naturalization (Experimental)") {
+            Picker("Model · Q4_K_M", selection: $settings.textNaturalizationModel) {
+                ForEach(NaturalizationModel.allCases) { model in
+                    Text(model.title).tag(model)
+                }
+            }
+            .disabled(naturalizationModels.downloading != nil)
+            let model = settings.textNaturalizationModel
+            let installed = naturalizationModels.installed.contains(model)
+            HStack {
+                if installed {
+                    Text("Installed").foregroundStyle(.secondary)
+                    Button("Remove") {
+                        settings.textNaturalizationEnabled = false
+                        naturalizationModels.remove(model)
+                    }
+                    .disabled(naturalizationModels.downloading != nil)
+                } else if naturalizationModels.downloading != nil {
+                    Button("Cancel download") { naturalizationModels.cancel() }
+                } else {
+                    Button("Download model") { naturalizationModels.install(model) }
+                }
+                if !naturalizationModels.status.isEmpty {
+                    Text(naturalizationModels.status).foregroundStyle(.secondary)
+                }
+            }
+            Toggle("Naturalize completed dictations", isOn: $settings.textNaturalizationEnabled)
+                .disabled(!settings.textNaturalizationEnabled && !installed)
+            Picker("Unload model when idle", selection: $settings.textNaturalizationUnloadPolicy) {
+                ForEach(NaturalizationUnloadPolicy.allCases) { policy in
+                    Text(policy.title).tag(policy)
+                }
+            }
+            Text("Measured from the end of the last model request. Never keeps the selected model in memory.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text(
+                "Runs entirely on this Mac with the bundled llama.cpp runtime. "
+                    + "Changed text requires review; errors keep the original. Timeout: 8 seconds. "
+                    + "Not used for file imports or when an output script is enabled."
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+        .onAppear { naturalizationModels.refresh() }
     }
 
     private var pronunciationReplacementEditor: some View {

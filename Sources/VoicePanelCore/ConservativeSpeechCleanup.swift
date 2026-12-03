@@ -54,6 +54,11 @@ public struct ConservativeSpeechCleanup: Sendable {
         text.trimmingCharacters(in: preservesLineBreaks ? .whitespaces : .whitespacesAndNewlines)
     }
 
+    static func preservesProtectedSpans(_ original: String, _ candidate: String) -> Bool {
+        guard let source = protect(original), let output = protect(candidate) else { return false }
+        return source.spans.map { Data($0.utf8) } == output.spans.map { Data($0.utf8) }
+    }
+
     private static let protectedMarker: Character = "\u{E000}"
 
     private static func protect(_ text: String) -> (text: String, spans: [String])? {

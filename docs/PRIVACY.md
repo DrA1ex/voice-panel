@@ -27,7 +27,7 @@ configured path. The app supplies no audio and does not log script content.
 Changed output opens the editor for review before clipboard delivery, with
 the pre-script text restorable for the current result. History retains the
 pre-script result until a successful explicit Copy. Closing the review without
-copying retains the original; Restore Before Script resumes ordinary editing.
+copying retains the original; Restore Original resumes ordinary editing.
 No additional original record is persisted.
 
 ## Optional vocabulary correction review
@@ -39,7 +39,7 @@ local vocabulary replacement preferences. These preferences are not encrypted
 history: do not approve sensitive terms. The review baseline and pending
 proposal are discarded on session reset, result dismissal or opt-out.
 A changed script result disables vocabulary learning for that result,
-including after Restore Before Script or acceptance. No other application
+including after Restore Original or acceptance. No other application
 or focused field is read, and no context is transmitted.
 
 ## Audio
@@ -147,3 +147,7 @@ See [Local models](MODELS.md) for model subdirectories. Logs are intended to
 exclude audio and transcript content, but error messages and native crash
 reports can include local paths or system information. Inspect logs, benchmark
 exports, screenshots, and audio before attaching them to a public issue.
+
+## Optional LLM text naturalization
+
+Disabled by default. Model downloads occur only when requested in Settings; the selected GGUF is verified against a pinned SHA-256. Inference is entirely local in a bundled llama.cpp process. Only the final cleaned interactive dictation is passed on stdin; no transcript is put in command-line arguments, logs, network requests or temporary files. No audio, screen context, history or dictionary contents are sent to the helper. There is no model server or HTTP inference endpoint. The process is stopped on cancellation or deadline. Only the model weights are retained between requests; each dictation uses a new inference context, which is destroyed before returning the result. The configurable idle policy releases the process and model memory. Changed output is not delivered automatically or persisted as the accepted transcript before review.

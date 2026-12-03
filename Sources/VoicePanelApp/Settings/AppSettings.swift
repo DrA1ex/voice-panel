@@ -414,6 +414,9 @@ final class AppSettings: ObservableObject {
         static let finalTranscriptCleanupEnabled = "finalTranscriptCleanupEnabledV1"
         static let removeSpeechFillersEnabled = "removeSpeechFillersEnabledV1"
         static let spokenFormattingEnabled = "spokenFormattingEnabledV1"
+        static let textNaturalizationEnabled = "textNaturalizationEnabledV1"
+        static let textNaturalizationModel = "textNaturalizationModelV1"
+        static let textNaturalizationUnloadPolicy = "textNaturalizationUnloadPolicyV1"
         static let outputScriptEnabled = "outputScriptEnabledV1"
         static let outputScriptPath = "outputScriptPathV1"
         static let outputScriptArguments = "outputScriptArgumentsV1"
@@ -788,6 +791,31 @@ final class AppSettings: ObservableObject {
             formatsSpokenCommands: spokenFormattingEnabled,
             languageCode: activeLanguageIdentifier
         )
+    }
+
+    @Published var textNaturalizationEnabled: Bool {
+        didSet { defaults.set(textNaturalizationEnabled, forKey: Key.textNaturalizationEnabled) }
+    }
+
+    @Published var textNaturalizationModel: NaturalizationModel {
+        didSet {
+            if oldValue != textNaturalizationModel { textNaturalizationEnabled = false }
+            defaults.set(textNaturalizationModel.rawValue, forKey: Key.textNaturalizationModel)
+        }
+    }
+
+    @Published var textNaturalizationUnloadPolicy: NaturalizationUnloadPolicy {
+        didSet { defaults.set(textNaturalizationUnloadPolicy.rawValue, forKey: Key.textNaturalizationUnloadPolicy) }
+    }
+
+    var textNaturalizationConfiguration: TextNaturalization.Configuration {
+        var configuration = TextNaturalization.Configuration()
+        configuration.enabled = textNaturalizationEnabled
+        configuration.model = textNaturalizationModel
+        let canonicalTerms = recognitionVocabularyReplacements.components(separatedBy: .newlines)
+            .compactMap { PronunciationDictionary.Mapping(line: $0)?.canonical }
+        configuration.protectedTerms = vocabularyTerms + canonicalTerms
+        return configuration
     }
 
     @Published var outputScriptEnabled: Bool {
@@ -1273,6 +1301,13 @@ final class AppSettings: ObservableObject {
             defaults.object(forKey: Key.hallucinationProtectionEnabled) as? Bool ?? false
         removeSpeechFillersEnabled = defaults.object(forKey: Key.removeSpeechFillersEnabled) as? Bool ?? false
         spokenFormattingEnabled = defaults.object(forKey: Key.spokenFormattingEnabled) as? Bool ?? false
+        textNaturalizationEnabled = defaults.bool(forKey: Key.textNaturalizationEnabled)
+        textNaturalizationModel =
+            NaturalizationModel(rawValue: defaults.string(forKey: Key.textNaturalizationModel) ?? "")
+            ?? TextNaturalization.defaultModel
+        textNaturalizationUnloadPolicy =
+            NaturalizationUnloadPolicy(rawValue: defaults.string(forKey: Key.textNaturalizationUnloadPolicy) ?? "")
+            ?? .recommended
         outputScriptEnabled = defaults.object(forKey: Key.outputScriptEnabled) as? Bool ?? false
         outputScriptPath = defaults.string(forKey: Key.outputScriptPath) ?? ""
         outputScriptArguments = defaults.string(forKey: Key.outputScriptArguments) ?? ""
