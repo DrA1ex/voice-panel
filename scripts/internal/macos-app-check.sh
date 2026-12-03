@@ -11,10 +11,13 @@ fi
 source "$ROOT_DIR/scripts/internal/swift-toolchain-env.sh"
 
 cd "$ROOT_DIR"
-"$SWIFT_BIN" build \
-    "${VOICEPANEL_SWIFT_BUILD_ARGS[@]}" \
-    -c release \
-    --product VoicePanel \
-    -Xswiftc -warnings-as-errors
+# Compile DEBUG-only code as well as the production release configuration.
+for configuration in release debug; do
+    "$SWIFT_BIN" build \
+        "${VOICEPANEL_SWIFT_BUILD_ARGS[@]}" \
+        -c "$configuration" \
+        --product VoicePanel \
+        -Xswiftc -warnings-as-errors
 
-echo "macOS VoicePanel release compilation passed with warnings as errors."
+    echo "macOS VoicePanel $configuration compilation passed with warnings as errors."
+done
